@@ -33,6 +33,7 @@ def list_products(
         Product.deleted_at.is_(None),
         Store.status == "active",
         Merchant.status == "approved",
+        Merchant.qualification_status == "approved",
         Category.is_active.is_(True),
     ]
     if store_id is not None:
@@ -76,6 +77,7 @@ def get_product(product_id: uuid.UUID, db: DbSession):
             Product.deleted_at.is_(None),
             Store.status == "active",
             Merchant.status == "approved",
+            Merchant.qualification_status == "approved",
             Category.is_active.is_(True),
         )
     )
