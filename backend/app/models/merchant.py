@@ -1,0 +1,29 @@
+"""Business account associated with a registered user."""
+
+import uuid
+
+from sqlalchemy import CheckConstraint, ForeignKey, Index, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.dialects.postgresql import UUID
+
+from app.db.base import Base
+from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
+
+
+class Merchant(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "merchants"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'suspended')",
+            name="ck_merchants_status",
+        ),
+        Index("ix_merchants_owner_user_id", "owner_user_id"),
+    )
+
+    owner_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    business_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    contact_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="pending")
