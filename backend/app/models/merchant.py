@@ -2,7 +2,8 @@
 
 import uuid
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, String, Text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, Text
+from datetime import datetime
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.dialects.postgresql import UUID
 
@@ -17,6 +18,10 @@ class Merchant(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "status IN ('pending', 'approved', 'suspended')",
             name="ck_merchants_status",
         ),
+        CheckConstraint(
+            "qualification_status IN ('unverified', 'pending', 'approved', 'rejected')",
+            name="ck_merchants_qualification_status",
+        ),
         Index("ix_merchants_owner_user_id", "owner_user_id"),
     )
 
@@ -27,3 +32,5 @@ class Merchant(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     contact_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="pending")
+    qualification_status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="unverified")
+    qualification_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

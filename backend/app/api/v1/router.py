@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from app.api.v1.routes import categories, merchant, products, stores
+from app.api.v1.routes import categories, merchant, products, qualification, stores
 
 
 api_router = APIRouter(prefix="/api/v1")
@@ -10,3 +10,5 @@ api_router.include_router(categories.router)
 api_router.include_router(stores.router)
 api_router.include_router(products.router)
 api_router.include_router(merchant.router)
+api_router.include_router(qualification.merchant_router)
+api_router.include_router(qualification.platform_router)

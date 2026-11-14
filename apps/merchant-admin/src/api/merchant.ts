@@ -4,7 +4,8 @@ import type { Page, Product, Store } from './catalog'
 export type ProductStatus = 'draft' | 'on_sale' | 'off_sale'
 export interface MerchantProduct extends Product { sku: string; status: ProductStatus }
 export interface MerchantStore extends Store { status: 'draft' | 'active' | 'inactive' }
-export interface MerchantProfile { user_id: string; email: string; merchant_id: string; business_name: string; stores: MerchantStore[] }
+export type QualificationStatus = 'unverified' | 'pending' | 'approved' | 'rejected'
+export interface MerchantProfile { user_id: string; email: string; merchant_id: string; business_name: string; qualification_status: QualificationStatus; stores: MerchantStore[] }
 export interface ProductCreate {
   store_id: string; category_id: string; sku: string; name: string
   description: string | null; unit: string; price: string; list_price: string | null

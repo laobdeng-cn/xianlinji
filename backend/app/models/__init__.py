@@ -6,5 +6,6 @@ from app.models.merchant import Merchant
 from app.models.product import Product
 from app.models.store import Store
 from app.models.user import User
+from app.models.qualification import QualificationApplication, QualificationDocument
 
-__all__ = ["User", "Merchant", "Store", "Category", "Product", "InventoryMovement"]
+__all__ = ["User", "Merchant", "Store", "Category", "Product", "InventoryMovement", "QualificationApplication", "QualificationDocument"]

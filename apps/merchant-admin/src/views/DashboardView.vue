@@ -44,6 +44,8 @@ onMounted(load)
       <span class="data-badge"><span class="data-indicator" />已连接商家 API</span>
     </div>
 
+    <div v-if="merchantSession.profile && merchantSession.profile.qualification_status !== 'approved'" class="qualification-callout"><strong>店铺资质尚未审核通过</strong><p>当前商家可维护商品与库存，但店铺及商品暂不会在公开商城展示。<RouterLink to="/qualification" class="text-link">前往认证中心 →</RouterLink></p></div>
+
     <section class="welcome-banner">
       <div class="welcome-banner-content">
         <span class="banner-kicker"><AppIcon name="sparkle" :size="16" /> FRESH FROM THE FARM</span>
@@ -57,8 +59,8 @@ onMounted(load)
     <div v-if="error" class="alert-error"><AppIcon name="info" /><span>{{ error }} 请确认 FastAPI 已在 127.0.0.1:8000 启动。</span><button type="button" @click="load">重试</button></div>
 
     <section class="metric-grid" aria-label="经营数据">
-      <article class="metric-card"><span class="metric-icon metric-icon--green"><AppIcon name="package" :size="21" /></span><span class="metric-name">在售商品</span><strong>{{ loading ? '—' : onSaleProducts.length }}<small>件</small></strong><p><span class="metric-live">●</span> 当前商家已上架商品</p></article>
-      <article class="metric-card"><span class="metric-icon metric-icon--orange"><AppIcon name="store" :size="21" /></span><span class="metric-name">展示店铺</span><strong>{{ loading ? '—' : stores.filter((store) => store.status === 'active').length }}<small>家</small></strong><p><span class="metric-live">●</span> 当前商家正常营业店铺</p></article>
+      <article class="metric-card"><span class="metric-icon metric-icon--green"><AppIcon name="package" :size="21" /></span><span class="metric-name">公开在售商品</span><strong>{{ loading ? '—' : merchantSession.profile?.qualification_status === 'approved' ? onSaleProducts.length : 0 }}<small>件</small></strong><p><span class="metric-live">●</span> 已通过资质认证的在售商品</p></article>
+      <article class="metric-card"><span class="metric-icon metric-icon--orange"><AppIcon name="store" :size="21" /></span><span class="metric-name">公开展示店铺</span><strong>{{ loading ? '—' : merchantSession.profile?.qualification_status === 'approved' ? stores.filter((store) => store.status === 'active').length : 0 }}<small>家</small></strong><p><span class="metric-live">●</span> 已通过认证的正常营业店铺</p></article>
       <article class="metric-card"><span class="metric-icon metric-icon--blue"><AppIcon name="grid" :size="21" /></span><span class="metric-name">商品分类</span><strong>{{ loading ? '—' : categories.length }}<small>类</small></strong><p><span class="metric-live">●</span> 当前可浏览分类</p></article>
       <article class="metric-card"><span class="metric-icon metric-icon--purple"><AppIcon name="chart" :size="21" /></span><span class="metric-name">低库存商品</span><strong>{{ loading ? '—' : lowStockCount }}<small>件</small></strong><p><span class="metric-muted-dot">●</span> 库存 ≤ 10 件的在售商品</p></article>
     </section>

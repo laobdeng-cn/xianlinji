@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { RouterLink } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import { ApiError, clearAccessToken, merchantApi, merchantSession, setAccessToken } from '../api/merchant'
 
@@ -38,6 +39,6 @@ async function submit() {
       <form @submit.prevent="submit"><label class="login-label" for="merchant-email">登录邮箱</label><div class="login-input"><input id="merchant-email" v-model="email" type="email" autocomplete="username" placeholder="请输入管理员邮箱" required /></div><label class="login-label" for="merchant-password">登录密码</label><div class="login-input"><input id="merchant-password" v-model="password" :type="showPassword ? 'text' : 'password'" autocomplete="current-password" placeholder="请输入管理员密码" required /><button type="button" @click="showPassword = !showPassword">{{ showPassword ? '隐藏' : '显示' }}</button></div>
         <p v-if="error" class="login-error" role="alert">{{ error }}</p><button class="login-submit" :disabled="loading" type="submit">{{ loading ? '正在验证...' : '安全登录' }}<AppIcon name="arrow" :size="18" /></button>
       </form><div class="login-note"><AppIcon name="info" :size="18" /><span>管理员账号由已有商家店铺通过本地初始化命令配置，不开放自助注册。</span></div>
-    </div></section>
+    <div class="review-entry"><RouterLink to="/platform-review">平台资质审核员入口 →</RouterLink></div></div></section>
   </div>
 </template>

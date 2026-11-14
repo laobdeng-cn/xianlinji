@@ -54,3 +54,6 @@ Thumbs.db
 # =========================
 *.log
 npm-debug.log*
+
+# Private merchant qualification evidence must never be committed.
+backend/.private/
