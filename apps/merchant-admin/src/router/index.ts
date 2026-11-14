@@ -9,11 +9,14 @@ const router = createRouter({
     { path: '/products', name: 'products', component: () => import('../views/ProductsView.vue'), meta: { title: '商品管理' } },
     { path: '/inventory', name: 'inventory', component: () => import('../views/InventoryView.vue'), meta: { title: '库存管理' } },
     { path: '/store', name: 'store', component: () => import('../views/StoreView.vue'), meta: { title: '店铺信息' } },
+    { path: '/qualification', name: 'qualification', component: () => import('../views/QualificationView.vue'), meta: { title: '资质认证' } },
+    { path: '/platform-review', name: 'platform-review', component: () => import('../views/PlatformReviewView.vue'), meta: { title: '平台资质审核' } },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
 
 router.beforeEach((to) => {
+  if (to.name === 'platform-review') return
   if (to.name !== 'login' && !merchantSession.token) return { name: 'login', query: { redirect: to.fullPath } }
   if (to.name === 'login' && merchantSession.token) return { name: 'dashboard' }
 })
