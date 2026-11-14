@@ -43,8 +43,8 @@ def fixture_client(monkeypatch):
         db.add_all([
             User(id=owner_id, email="owner@demo.invalid", nickname="测试商家", password_hash=hash_password("StrongPassword123!")),
             User(id=alien_id, email="other@demo.invalid", nickname="另一个商家"),
-            Merchant(id=merchant_id, owner_user_id=owner_id, business_name="商家A", status="approved"),
-            Merchant(id=alien_merchant_id, owner_user_id=alien_id, business_name="商家B", status="approved"),
+            Merchant(id=merchant_id, owner_user_id=owner_id, business_name="商家A", status="approved", qualification_status="approved"),
+            Merchant(id=alien_merchant_id, owner_user_id=alien_id, business_name="商家B", status="approved", qualification_status="approved"),
             Category(id=category_id, name="蔬菜", slug="vegetables-test", sort_order=1),
             Store(id=store_id, merchant_id=merchant_id, name="商家A门店", slug="store-a", status="active"),
             Store(id=alien_store_id, merchant_id=alien_merchant_id, name="商家B门店", slug="store-b", status="active"),
