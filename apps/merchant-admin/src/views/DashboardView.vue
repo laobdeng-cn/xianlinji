@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { catalogApi, money, type Category, type Product, type Store } from '../api/catalog'
+import { catalogApi, money, type Category } from '../api/catalog'
+import { merchantApi, merchantSession, type MerchantProduct, type MerchantStore } from '../api/merchant'
 import AppIcon from '../components/AppIcon.vue'
 import ProductVisual from '../components/ProductVisual.vue'
 
 const loading = ref(true)
 const error = ref('')
 const categories = ref<Category[]>([])
-const products = ref<Product[]>([])
-const stores = ref<Store[]>([])
+const products = ref<MerchantProduct[]>([])
+const stores = ref<MerchantStore[]>([])
+const onSaleProducts = computed(() => products.value.filter((product) => product.status === 'on_sale'))
 const activeStore = computed(() => stores.value[0] ?? null)
 const lowStockCount = computed(() => products.value.filter((product) => product.stock_quantity <= 10).length)
 const currentDate = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())
@@ -18,12 +20,13 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [categoryData, productData, storeData] = await Promise.all([
-      catalogApi.categories(), catalogApi.products(), catalogApi.stores(),
+    const [categoryData, productData, profile] = await Promise.all([
+      catalogApi.categories(), merchantApi.products(), merchantApi.me(),
     ])
     categories.value = categoryData
     products.value = productData.items
-    stores.value = storeData.items
+    stores.value = profile.stores
+    merchantSession.profile = profile
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : '无法加载经营概况。'
   } finally {
@@ -37,8 +40,8 @@ onMounted(load)
 <template>
   <div class="dashboard page-flow">
     <div class="page-heading">
-      <div><span class="eyebrow">OVERVIEW · 经营概况</span><h1>早上好，青禾农场 <span class="wave">🌿</span></h1><p>每一份新鲜，都值得被认真对待。{{ currentDate }}，一起看看店铺近况。</p></div>
-      <span class="data-badge"><span class="data-indicator" />数据来自实时 API</span>
+      <div><span class="eyebrow">OVERVIEW · 经营概况</span><h1>早上好，{{ merchantSession.profile?.business_name || '商家朋友' }} <span class="wave">🌿</span></h1><p>每一份新鲜，都值得被认真对待。{{ currentDate }}，一起看看店铺近况。</p></div>
+      <span class="data-badge"><span class="data-indicator" />已连接商家 API</span>
     </div>
 
     <section class="welcome-banner">
@@ -54,8 +57,8 @@ onMounted(load)
     <div v-if="error" class="alert-error"><AppIcon name="info" /><span>{{ error }} 请确认 FastAPI 已在 127.0.0.1:8000 启动。</span><button type="button" @click="load">重试</button></div>
 
     <section class="metric-grid" aria-label="经营数据">
-      <article class="metric-card"><span class="metric-icon metric-icon--green"><AppIcon name="package" :size="21" /></span><span class="metric-name">在售商品</span><strong>{{ loading ? '—' : products.length }}<small>件</small></strong><p><span class="metric-live">●</span> 公开商品接口实时统计</p></article>
-      <article class="metric-card"><span class="metric-icon metric-icon--orange"><AppIcon name="store" :size="21" /></span><span class="metric-name">展示店铺</span><strong>{{ loading ? '—' : stores.length }}<small>家</small></strong><p><span class="metric-live">●</span> 审核通过且正常营业</p></article>
+      <article class="metric-card"><span class="metric-icon metric-icon--green"><AppIcon name="package" :size="21" /></span><span class="metric-name">在售商品</span><strong>{{ loading ? '—' : onSaleProducts.length }}<small>件</small></strong><p><span class="metric-live">●</span> 当前商家已上架商品</p></article>
+      <article class="metric-card"><span class="metric-icon metric-icon--orange"><AppIcon name="store" :size="21" /></span><span class="metric-name">展示店铺</span><strong>{{ loading ? '—' : stores.filter((store) => store.status === 'active').length }}<small>家</small></strong><p><span class="metric-live">●</span> 当前商家正常营业店铺</p></article>
       <article class="metric-card"><span class="metric-icon metric-icon--blue"><AppIcon name="grid" :size="21" /></span><span class="metric-name">商品分类</span><strong>{{ loading ? '—' : categories.length }}<small>类</small></strong><p><span class="metric-live">●</span> 当前可浏览分类</p></article>
       <article class="metric-card"><span class="metric-icon metric-icon--purple"><AppIcon name="chart" :size="21" /></span><span class="metric-name">低库存商品</span><strong>{{ loading ? '—' : lowStockCount }}<small>件</small></strong><p><span class="metric-muted-dot">●</span> 库存 ≤ 10 件的在售商品</p></article>
     </section>
@@ -63,7 +66,7 @@ onMounted(load)
     <div class="dashboard-columns">
       <div class="dashboard-primary">
         <section class="panel product-panel">
-          <div class="panel-header"><div><span class="section-kicker">CATALOG</span><h3>商品速览 <small>当前在售商品</small></h3></div><RouterLink class="text-link" to="/products">查看全部 <AppIcon name="arrow" :size="17" /></RouterLink></div>
+          <div class="panel-header"><div><span class="section-kicker">CATALOG</span><h3>商品速览 <small>当前商家商品</small></h3></div><RouterLink class="text-link" to="/products">查看全部 <AppIcon name="arrow" :size="17" /></RouterLink></div>
           <div v-if="loading" class="state-placeholder">正在加载商品...</div>
           <div v-else-if="products.length === 0" class="state-placeholder">暂无可展示商品，或后端数据尚未初始化。</div>
           <div v-else class="product-preview-list">
@@ -71,7 +74,7 @@ onMounted(load)
               <ProductVisual :name="product.name" :image-url="product.image_url" />
               <div class="preview-product-main"><strong>{{ product.name }}</strong><span>{{ product.origin_place || '产地待完善' }} · {{ product.unit }}</span></div>
               <div class="preview-product-price">{{ money(product.price) }}<small>库存 {{ product.stock_quantity }}</small></div>
-              <span class="status-pill"><span />在售</span>
+              <span class="status-pill" :class="{ 'status-pill--muted': product.status !== 'on_sale' }"><span />{{ product.status === 'on_sale' ? '在售' : product.status === 'draft' ? '草稿' : '已下架' }}</span>
             </div>
           </div>
         </section>
@@ -84,13 +87,13 @@ onMounted(load)
         <section class="panel farm-panel">
           <div class="panel-header"><div><span class="section-kicker">YOUR FARM</span><h3>我的店铺</h3></div><RouterLink to="/store" class="icon-link" aria-label="查看店铺信息"><AppIcon name="arrow" :size="18" /></RouterLink></div>
           <div class="farm-cover"><div class="farm-cover-sun" /><span>🌱</span><div class="farm-cover-hill" /></div>
-          <div v-if="activeStore" class="farm-summary"><div class="farm-title-row"><div class="farm-identity"><span class="farm-logo">青</span><div><strong>{{ activeStore.name }}</strong><small>{{ activeStore.city || '本地农场' }} · 优选农产品</small></div></div><span class="status-pill"><span />营业中</span></div><p>{{ activeStore.description || '用心挑选每一份新鲜。' }}</p><div class="farm-location"><AppIcon name="location" :size="16" />{{ [activeStore.city, activeStore.district].filter(Boolean).join(' · ') || '地址待完善' }}</div></div>
+          <div v-if="activeStore" class="farm-summary"><div class="farm-title-row"><div class="farm-identity"><span class="farm-logo">青</span><div><strong>{{ activeStore.name }}</strong><small>{{ activeStore.city || '本地农场' }} · 优选农产品</small></div></div><span class="status-pill" :class="{ 'status-pill--muted': activeStore.status !== 'active' }"><span />{{ activeStore.status === 'active' ? '营业中' : '未营业' }}</span></div><p>{{ activeStore.description || '用心挑选每一份新鲜。' }}</p><div class="farm-location"><AppIcon name="location" :size="16" />{{ [activeStore.city, activeStore.district].filter(Boolean).join(' · ') || '地址待完善' }}</div></div>
           <div v-else class="state-placeholder">{{ loading ? '正在加载店铺...' : '暂无可展示店铺' }}</div>
           <RouterLink to="/store" class="farm-detail-button">查看店铺资料 <AppIcon name="chevron" :size="16" /></RouterLink>
         </section>
         <section class="panel todo-panel"><div class="panel-header"><div><span class="section-kicker">GET STARTED</span><h3>店铺运营小贴士</h3></div></div><ul class="todo-list"><li><span class="todo-check"><AppIcon name="check" :size="14" /></span><div><strong>完成商家基础数据</strong><small>商品、分类和店铺已可通过 API 查看</small></div></li><li><span class="todo-next">02</span><div><strong>接入商家身份认证</strong><small>后续开放商品编辑与库存管理</small></div></li><li><span class="todo-next">03</span><div><strong>开通订单与配送</strong><small>启用订单、履约与经营统计</small></div></li></ul></section>
       </div>
     </div>
-    <p class="page-footnote">当前为接口联调演示版：公开商品/店铺数据真实读取自后端；管理操作和经营流水尚未实现。</p>
+    <p class="page-footnote">商家商品与店铺数据来自受保护的管理 API；订单与销售流水将在后续阶段接入。</p>
   </div>
 </template>

@@ -1,9 +1,10 @@
 """Import model classes so Alembic sees all tables in Base.metadata."""
 
 from app.models.category import Category
+from app.models.inventory_movement import InventoryMovement
 from app.models.merchant import Merchant
 from app.models.product import Product
 from app.models.store import Store
 from app.models.user import User
 
-__all__ = ["User", "Merchant", "Store", "Category", "Product"]
+__all__ = ["User", "Merchant", "Store", "Category", "Product", "InventoryMovement"]

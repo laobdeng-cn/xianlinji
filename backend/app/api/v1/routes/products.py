@@ -30,6 +30,7 @@ def list_products(
 ):
     filters = [
         Product.status == "on_sale",
+        Product.deleted_at.is_(None),
         Store.status == "active",
         Merchant.status == "approved",
         Category.is_active.is_(True),
@@ -72,6 +73,7 @@ def get_product(product_id: uuid.UUID, db: DbSession):
         .where(
             Product.id == product_id,
             Product.status == "on_sale",
+            Product.deleted_at.is_(None),
             Store.status == "active",
             Merchant.status == "approved",
             Category.is_active.is_(True),

@@ -1,0 +1,227 @@
+"""Authenticated merchant workspace; all objects are filtered by merchant ownership."""
+
+import hashlib
+import uuid
+from datetime import datetime, timezone
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from redis.exceptions import RedisError
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.cache import redis_client
+from app.core.security import MerchantIdentity, create_access_token, get_current_merchant, hash_password, verify_password
+from app.db.session import get_db
+from app.models.category import Category
+from app.models.inventory_movement import InventoryMovement
+from app.models.merchant import Merchant
+from app.models.product import Product
+from app.models.store import Store
+from app.models.user import User
+from app.schemas.catalog import Page
+from app.schemas.merchant import (
+    InventoryMovementOut, LoginIn, MerchantProductOut, MerchantProfileOut,
+    ProductCreateIn, ProductUpdateIn, StockAdjustIn, TokenOut,
+)
+
+
+router = APIRouter(prefix="/merchant", tags=["商家管理"])
+DbSession = Annotated[Session, Depends(get_db)]
+MerchantAuth = Annotated[MerchantIdentity, Depends(get_current_merchant)]
+# A dummy hash keeps negative login attempts closer in timing to a real user lookup.
+_DUMMY_HASH = hash_password("no-such-merchant-login-user")
+
+
+def _attempt_key(email: str, remote_ip: str) -> str:
+    digest = hashlib.sha256(f"{email}|{remote_ip}".encode("utf-8")).hexdigest()
+    return f"xianlinji:auth:fail:{digest}"
+
+
+@router.post("/auth/login", response_model=TokenOut)
+def login(payload: LoginIn, request: Request, db: DbSession):
+    # Redis-backed lockout: 5 failed attempts in a 15-minute window per email/IP.
+    email = payload.email.strip().lower()
+    key = _attempt_key(email, request.client.host if request.client else "unknown")
+    try:
+        failures = int(redis_client.get(key) or 0)
+    except RedisError as exc:
+        raise HTTPException(status_code=503, detail="登录限流服务暂不可用") from exc
+    if failures >= 5:
+        raise HTTPException(status_code=429, detail="登录尝试过多，请 15 分钟后再试")
+
+    user = db.scalar(select(User).where(func.lower(User.email) == email))
+    merchant = db.scalars(select(Merchant).where(
+        Merchant.owner_user_id == user.id, Merchant.status == "approved",
+    ).order_by(Merchant.created_at, Merchant.id)).first() if user else None
+    verified = verify_password(payload.password, user.password_hash if user and user.password_hash else _DUMMY_HASH)
+    if not user or not verified or not user.is_active or not merchant or merchant.status != "approved":
+        try:
+            with redis_client.pipeline() as pipeline:
+                pipeline.incr(key)
+                pipeline.expire(key, 900, nx=True)
+                pipeline.execute()
+        except RedisError as exc:
+            raise HTTPException(status_code=503, detail="登录限流服务暂不可用") from exc
+        raise HTTPException(status_code=401, detail="账号或密码错误，或商家尚未通过审核")
+
+    token, expires_in = create_access_token(user.id, merchant.id)
+    try:
+        redis_client.delete(key)
+    except RedisError as exc:
+        raise HTTPException(status_code=503, detail="登录限流服务暂不可用") from exc
+    return {"access_token": token, "expires_in": expires_in}
+
+
+@router.get("/me", response_model=MerchantProfileOut)
+def my_profile(db: DbSession, auth: MerchantAuth):
+    stores = db.scalars(select(Store).where(Store.merchant_id == auth.merchant.id).order_by(Store.name)).all()
+    return {
+        "user_id": auth.user.id,
+        "email": auth.user.email or "",
+        "merchant_id": auth.merchant.id,
+        "business_name": auth.merchant.business_name,
+        "stores": stores,
+    }
+
+
+def _my_product(db: Session, merchant_id: uuid.UUID, product_id: uuid.UUID, *, lock: bool = False) -> Product:
+    stmt = (
+        select(Product).join(Store, Store.id == Product.store_id)
+        .where(Product.id == product_id, Store.merchant_id == merchant_id, Product.deleted_at.is_(None))
+    )
+    if lock:
+        stmt = stmt.with_for_update(of=Product)
+    product = db.scalar(stmt)
+    if product is None:
+        raise HTTPException(status_code=404, detail="商品不存在")
+    return product
+
+
+def _validate_category(db: Session, category_id: uuid.UUID) -> None:
+    if not db.scalar(select(Category.id).where(Category.id == category_id, Category.is_active.is_(True))):
+        raise HTTPException(status_code=422, detail="商品分类无效或未启用")
+
+
+def _commit_or_conflict(db: Session):
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="SKU 已被该店铺的其他商品占用") from exc
+
+
+@router.get("/products", response_model=Page[MerchantProductOut])
+def list_my_products(
+    db: DbSession, auth: MerchantAuth, store_id: uuid.UUID | None = None,
+    status: str | None = Query(default=None, pattern="^(draft|on_sale|off_sale)$"),
+    q: str | None = Query(default=None, max_length=80),
+    limit: int = Query(default=20, ge=1, le=100), offset: int = Query(default=0, ge=0),
+):
+    filters = [Store.merchant_id == auth.merchant.id, Product.deleted_at.is_(None)]
+    if store_id is not None:
+        filters.append(Product.store_id == store_id)
+    if status is not None:
+        filters.append(Product.status == status)
+    if q and q.strip():
+        filters.append(Product.name.ilike(f"%{q.strip()}%"))
+    source = select(Product).join(Store, Store.id == Product.store_id).where(*filters)
+    count = select(func.count(Product.id)).join(Store, Store.id == Product.store_id).where(*filters)
+    products = db.scalars(source.order_by(Product.created_at.desc(), Product.id).offset(offset).limit(limit)).all()
+    return {"items": products, "total": db.scalar(count) or 0, "limit": limit, "offset": offset}
+
+
+@router.post("/products", response_model=MerchantProductOut, status_code=201)
+def create_product(payload: ProductCreateIn, db: DbSession, auth: MerchantAuth):
+    store = db.scalar(select(Store).where(Store.id == payload.store_id, Store.merchant_id == auth.merchant.id))
+    if store is None:
+        raise HTTPException(status_code=404, detail="所属店铺不存在")
+    _validate_category(db, payload.category_id)
+    product = Product(**payload.model_dump())
+    db.add(product)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="SKU 已被该店铺的其他商品占用") from exc
+    if payload.stock_quantity:
+        db.add(InventoryMovement(
+            product_id=product.id, actor_user_id=auth.user.id,
+            request_id=uuid.uuid4(), delta=payload.stock_quantity,
+            quantity_before=0, quantity_after=payload.stock_quantity, reason="商品建档初始库存",
+        ))
+    _commit_or_conflict(db)
+    db.refresh(product)
+    return product
+
+
+@router.get("/products/{product_id}", response_model=MerchantProductOut)
+def get_my_product(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
+    return _my_product(db, auth.merchant.id, product_id)
+
+
+@router.patch("/products/{product_id}", response_model=MerchantProductOut)
+def update_product(product_id: uuid.UUID, payload: ProductUpdateIn, db: DbSession, auth: MerchantAuth):
+    product = _my_product(db, auth.merchant.id, product_id)
+    changes = payload.model_dump(exclude_unset=True)
+    required = {"category_id", "sku", "name", "unit", "price", "status"}
+    if any(key in changes and changes[key] is None for key in required):
+        raise HTTPException(status_code=422, detail="商品必填字段不可设置为空")
+    if "category_id" in changes:
+        _validate_category(db, changes["category_id"])
+    for key, value in changes.items():
+        setattr(product, key, value)
+    _commit_or_conflict(db)
+    db.refresh(product)
+    return product
+
+
+@router.delete("/products/{product_id}", status_code=204)
+def delete_product(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
+    product = _my_product(db, auth.merchant.id, product_id)
+    if product.status == "on_sale":
+        raise HTTPException(status_code=409, detail="请先下架商品，再删除")
+    product.status = "off_sale"
+    product.deleted_at = datetime.now(timezone.utc)
+    db.commit()
+
+
+@router.post("/products/{product_id}/inventory", response_model=InventoryMovementOut, status_code=201)
+def adjust_inventory(product_id: uuid.UUID, payload: StockAdjustIn, db: DbSession, auth: MerchantAuth):
+    product = _my_product(db, auth.merchant.id, product_id, lock=True)
+    previous = db.scalar(select(InventoryMovement).where(
+        InventoryMovement.product_id == product.id,
+        InventoryMovement.request_id == payload.request_id,
+    ))
+    if previous:
+        if previous.delta != payload.delta or previous.reason != payload.reason.strip():
+            raise HTTPException(status_code=409, detail="该请求编号已用于不同的库存调整")
+        return previous
+    after = product.stock_quantity + payload.delta
+    if after < 0 or after > 1_000_000_000:
+        raise HTTPException(status_code=409, detail="库存调整超出允许范围")
+    movement = InventoryMovement(
+        product_id=product.id, actor_user_id=auth.user.id, request_id=payload.request_id,
+        delta=payload.delta, quantity_before=product.stock_quantity,
+        quantity_after=after, reason=payload.reason.strip(),
+    )
+    product.stock_quantity = after
+    db.add(movement)
+    db.commit()
+    db.refresh(movement)
+    return movement
+
+
+@router.get("/products/{product_id}/inventory", response_model=Page[InventoryMovementOut])
+def list_inventory_movements(
+    product_id: uuid.UUID, db: DbSession, auth: MerchantAuth,
+    limit: int = Query(default=20, ge=1, le=100), offset: int = Query(default=0, ge=0),
+):
+    _my_product(db, auth.merchant.id, product_id)
+    filters = [InventoryMovement.product_id == product_id]
+    movements = db.scalars(select(InventoryMovement).where(*filters).order_by(
+        InventoryMovement.created_at.desc(), InventoryMovement.id.desc(),
+    ).offset(offset).limit(limit)).all()
+    total = db.scalar(select(func.count(InventoryMovement.id)).where(*filters)) or 0
+    return {"items": movements, "total": total, "limit": limit, "offset": offset}

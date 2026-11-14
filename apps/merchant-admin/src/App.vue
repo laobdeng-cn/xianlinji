@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import AppIcon from './components/AppIcon.vue'
+import { clearAccessToken, merchantApi, merchantSession } from './api/merchant'
 const route = useRoute()
 const router = useRouter()
 const keyword = ref('')
@@ -10,7 +11,7 @@ const navigation = [
   { label: '工作台', icon: 'grid', path: '/' },
   { label: '订单管理', icon: 'bag' },
   { label: '商品管理', icon: 'package', path: '/products' },
-  { label: '库存管理', icon: 'chart' },
+  { label: '库存管理', icon: 'chart', path: '/inventory' },
   { label: '配送履约', icon: 'truck' },
   { label: '营销中心', icon: 'tag' },
   { label: '数据分析', icon: 'chart' },
@@ -19,13 +20,24 @@ const navigation = [
   { label: '财务结算', icon: 'wallet' },
 ]
 const title = computed(() => route.meta.title ?? '工作台')
+const isLogin = computed(() => route.name === 'login')
+function logout() { clearAccessToken(); void router.replace({ name: 'login' }) }
+function onSessionExpired() { void router.replace({ name: 'login' }) }
+onMounted(() => {
+  window.addEventListener('merchant-auth-expired', onSessionExpired)
+  if (merchantSession.token) {
+    void merchantApi.me().then((profile) => { merchantSession.profile = profile }).catch(() => {})
+  }
+})
+onUnmounted(() => window.removeEventListener('merchant-auth-expired', onSessionExpired))
 function search() {
   void router.push({ path: '/products', query: keyword.value.trim() ? { q: keyword.value.trim() } : {} })
   showMobileMenu.value = false
 }
 </script>
 <template>
-  <div class="app-shell">
+  <RouterView v-if="isLogin" />
+  <div v-else class="app-shell">
     <div v-if="showMobileMenu" class="mobile-backdrop" @click="showMobileMenu = false" />
     <aside class="sidebar" :class="{ 'sidebar--open': showMobileMenu }">
       <RouterLink class="brand" to="/" @click="showMobileMenu = false">
@@ -54,7 +66,8 @@ function search() {
         <div class="topbar-right">
           <form class="global-search" @submit.prevent="search"><AppIcon name="search" :size="17" /><input v-model="keyword" type="search" placeholder="搜索商品名称..." aria-label="搜索商品" /><kbd>↵</kbd></form>
           <span class="demo-chip"><span class="demo-dot" />演示环境</span>
-          <div class="profile-chip"><span class="profile-avatar">青</span><span class="profile-name">青禾农场<small>商家体验账号</small></span></div>
+          <div class="profile-chip"><span class="profile-avatar">{{ merchantSession.profile?.business_name.slice(0, 1) || '商' }}</span><span class="profile-name">{{ merchantSession.profile?.business_name || '商家中心' }}<small>{{ merchantSession.profile?.email || '已登录' }}</small></span></div>
+          <button type="button" class="logout-button" @click="logout">退出</button>
         </div>
       </header>
       <main class="page-container"><RouterView /></main>
