@@ -29,6 +29,7 @@ from app.models.user import User
 HASH_ITERATIONS = 600_000
 TOKEN_AUDIENCE = "xianlinji-merchant"
 TOKEN_ISSUER = "xianlinji-api"
+PLATFORM_AUDIENCE = "xianlinji-platform"
 bearer = HTTPBearer(auto_error=False)
 
 
@@ -72,6 +73,41 @@ def create_access_token(user_id: uuid.UUID, merchant_id: uuid.UUID) -> tuple[str
         "jti": uuid.uuid4().hex, "type": "merchant_access",
     }
     return jwt.encode(claims, jwt_key(), algorithm="HS256"), expires
+
+
+def create_platform_access_token(user_id: uuid.UUID) -> tuple[str, int]:
+    expires = get_settings().jwt_access_minutes * 60
+    now = datetime.now(timezone.utc)
+    claims = {
+        "sub": str(user_id), "iss": TOKEN_ISSUER, "aud": PLATFORM_AUDIENCE,
+        "iat": now, "exp": now + timedelta(seconds=expires),
+        "jti": uuid.uuid4().hex, "type": "platform_access",
+    }
+    return jwt.encode(claims, jwt_key(), algorithm="HS256"), expires
+
+
+def get_current_platform_admin(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+    db: Annotated[Session, Depends(get_db)],
+) -> User:
+    unauthorized = HTTPException(status_code=401, detail="平台审核员登录已失效", headers={"WWW-Authenticate": "Bearer"})
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise unauthorized
+    try:
+        claims = jwt.decode(
+            credentials.credentials, jwt_key(), algorithms=["HS256"],
+            audience=PLATFORM_AUDIENCE, issuer=TOKEN_ISSUER,
+            options={"require": ["sub", "exp", "iat", "iss", "aud", "jti"]},
+        )
+        if claims.get("type") != "platform_access":
+            raise unauthorized
+        user_id = uuid.UUID(claims["sub"])
+    except (InvalidTokenError, ValueError, TypeError) as exc:
+        raise unauthorized from exc
+    user = db.get(User, user_id)
+    if user is None or not user.is_active or not user.is_platform_admin:
+        raise HTTPException(status_code=403, detail="无平台审核权限")
+    return user
 
 
 @dataclass(frozen=True)
