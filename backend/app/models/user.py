@@ -22,3 +22,4 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     nickname: Mapped[str] = mapped_column(String(80), nullable=False, server_default="微信用户")
     avatar_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    is_platform_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
