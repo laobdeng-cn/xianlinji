@@ -26,7 +26,7 @@ def list_stores(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ):
-    filters = [Store.status == "active", Merchant.status == "approved"]
+    filters = [Store.status == "active", Merchant.status == "approved", Merchant.qualification_status == "approved"]
     if city:
         filters.append(Store.city == city)
     if district:
@@ -50,7 +50,7 @@ def get_store(store_id: uuid.UUID, db: DbSession):
     stmt = (
         select(Store)
         .join(Merchant, Store.merchant_id == Merchant.id)
-        .where(Store.id == store_id, Store.status == "active", Merchant.status == "approved")
+        .where(Store.id == store_id, Store.status == "active", Merchant.status == "approved", Merchant.qualification_status == "approved")
     )
     store = db.scalar(stmt)
     if store is None:
