@@ -34,6 +34,7 @@ class MerchantProfileOut(BaseModel):
     email: str
     merchant_id: uuid.UUID
     business_name: str
+    qualification_status: Literal['unverified', 'pending', 'approved', 'rejected']
     stores: list[MerchantStoreOut]
 
 
