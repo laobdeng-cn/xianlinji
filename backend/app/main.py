@@ -5,6 +5,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.api.v1.router import api_router
 from app.core.cache import redis_client
 from app.db.session import engine
 
@@ -14,6 +15,8 @@ app = FastAPI(
     description="鲜邻集 - 本地农产品多商家销售平台",
     version="0.1.0",
 )
+
+app.include_router(api_router)
 
 
 @app.get("/", tags=["系统"])
