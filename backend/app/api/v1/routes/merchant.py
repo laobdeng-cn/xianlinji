@@ -82,6 +82,7 @@ def my_profile(db: DbSession, auth: MerchantAuth):
         "email": auth.user.email or "",
         "merchant_id": auth.merchant.id,
         "business_name": auth.merchant.business_name,
+        "qualification_status": auth.merchant.qualification_status,
         "stores": stores,
     }
 
@@ -134,6 +135,8 @@ def list_my_products(
 
 @router.post("/products", response_model=MerchantProductOut, status_code=201)
 def create_product(payload: ProductCreateIn, db: DbSession, auth: MerchantAuth):
+    if payload.status == "on_sale" and auth.merchant.qualification_status != "approved":
+        raise HTTPException(status_code=403, detail="商家资质审核通过后才能上架商品")
     store = db.scalar(select(Store).where(Store.id == payload.store_id, Store.merchant_id == auth.merchant.id))
     if store is None:
         raise HTTPException(status_code=404, detail="所属店铺不存在")
@@ -165,6 +168,8 @@ def get_my_product(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
 def update_product(product_id: uuid.UUID, payload: ProductUpdateIn, db: DbSession, auth: MerchantAuth):
     product = _my_product(db, auth.merchant.id, product_id)
     changes = payload.model_dump(exclude_unset=True)
+    if changes.get("status") == "on_sale" and auth.merchant.qualification_status != "approved":
+        raise HTTPException(status_code=403, detail="商家资质审核通过后才能上架商品")
     required = {"category_id", "sku", "name", "unit", "price", "status"}
     if any(key in changes and changes[key] is None for key in required):
         raise HTTPException(status_code=422, detail="商品必填字段不可设置为空")
