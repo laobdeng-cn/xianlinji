@@ -1,0 +1,32 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+const props = withDefaults(defineProps<{ name: string; size?: number }>(), { size: 20 })
+const paths: Record<string, string[]> = {
+  grid: ['M3 3h8v8H3z', 'M13 3h8v8h-8z', 'M3 13h8v8H3z', 'M13 13h8v8h-8z'],
+  bag: ['M4 8h16l-1.4 13H5.4z', 'M9 9V6a3 3 0 0 1 6 0v3'],
+  package: ['m12 2 9 5-9 5-9-5 9-5z', 'M3 7v10l9 5 9-5V7', 'M12 12v10'],
+  store: ['M3 9 5 3h14l2 6', 'M4 9v12h16V9', 'M9 21v-8h6v8', 'M3 9c0 3 4 4 6 1 2 3 4 3 6 0 2 3 6 2 6-1'],
+  chart: ['M3 3v18h18', 'M7 16v-5', 'M12 16V7', 'M17 16v-9'],
+  users: ['M16 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2', 'M9 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8', 'M22 20v-2a4 4 0 0 0-3-3.87'],
+  truck: ['M10 17H2V5h13v12', 'M15 9h4l3 4v4h-2', 'M7 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4', 'M18 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4'],
+  tag: ['M12 2H3v9l10 10a2 2 0 0 0 3 0l5-5a2 2 0 0 0 0-3L12 2z', 'M7.5 7.5h.01'],
+  wallet: ['M20 8V5a2 2 0 0 0-2-2H5a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3h15V8H5a3 3 0 0 1 0-6', 'M16 14h2'],
+  search: ['M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16', 'm21 21-4.3-4.3'],
+  chevron: ['m9 18 6-6-6-6'],
+  arrow: ['M5 12h14', 'm13 6 6 6-6 6'],
+  refresh: ['M20 11a8 8 0 0 0-14-5L3 9', 'M3 3v6h6', 'M4 13a8 8 0 0 0 14 5l3-3', 'M21 21v-6h-6'],
+  leaf: ['M20 4C9 4 4 9 4 16a4 4 0 0 0 4 4c7 0 12-5 12-16Z', 'M4 20c3-5 7-8 12-11'],
+  info: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20', 'M12 11v6', 'M12 7h.01'],
+  location: ['M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z', 'M12 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4'],
+  check: ['m20 6-11 11-5-5'],
+  menu: ['M4 6h16', 'M4 12h16', 'M4 18h16'],
+  sparkle: ['m12 3 1.6 5.4L19 10l-5.4 1.6L12 17l-1.6-5.4L5 10l5.4-1.6z', 'M19 17v4', 'M17 19h4'],
+  clock: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20', 'M12 6v6l4 2'],
+}
+const segments = computed(() => paths[props.name] ?? paths.grid ?? [])
+</script>
+<template>
+  <svg :width="size" :height="size" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path v-for="(segment, index) in segments" :key="index" :d="segment" />
+  </svg>
+</template>
