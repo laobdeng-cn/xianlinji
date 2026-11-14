@@ -12,6 +12,7 @@ from app.schemas.catalog import StoreOut
 
 Money = Annotated[Decimal, Field(ge=0, max_digits=10, decimal_places=2)]
 ProductStatus = Literal["draft", "on_sale", "off_sale"]
+ProductReviewStatus = Literal["unsubmitted", "pending", "approved", "rejected"]
 
 
 class LoginIn(BaseModel):
@@ -54,10 +55,15 @@ class MerchantProductOut(BaseModel):
     origin_place: str | None
     image_url: str | None
     status: ProductStatus
+    review_status: ProductReviewStatus
+    review_note: str | None
+    review_submitted_at: datetime | None
+    reviewed_at: datetime | None
+    has_image: bool = False
 
 
 class ProductCreateIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     store_id: uuid.UUID
     category_id: uuid.UUID
@@ -69,12 +75,10 @@ class ProductCreateIn(BaseModel):
     list_price: Money | None = None
     stock_quantity: int = Field(default=0, ge=0, le=1_000_000_000)
     origin_place: str | None = Field(default=None, max_length=150)
-    image_url: str | None = Field(default=None, max_length=2048)
-    status: ProductStatus = "draft"
 
 
 class ProductUpdateIn(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     category_id: uuid.UUID | None = None
     sku: str | None = Field(default=None, min_length=1, max_length=64)
@@ -84,8 +88,31 @@ class ProductUpdateIn(BaseModel):
     price: Money | None = None
     list_price: Money | None = None
     origin_place: str | None = Field(default=None, max_length=150)
-    image_url: str | None = Field(default=None, max_length=2048)
-    status: ProductStatus | None = None
+
+
+class ProductReviewDecisionIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    decision: Literal["approved", "rejected"]
+    note: str = Field(default="", max_length=1000)
+
+    @field_validator("note")
+    @classmethod
+    def rejection_reason(cls, value: str, info):
+        if info.data.get("decision") == "rejected" and len(value.strip()) < 5:
+            raise ValueError("驳回原因至少填写 5 个字符")
+        return value
+
+
+class ProductReviewEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    product_id: uuid.UUID
+    actor_user_id: uuid.UUID
+    action: str
+    note: str | None
+    created_at: datetime
 
 
 class StockAdjustIn(BaseModel):

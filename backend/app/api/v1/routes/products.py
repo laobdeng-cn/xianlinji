@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
+from app.core import product_images
 from app.models.category import Category
 from app.models.merchant import Merchant
 from app.models.product import Product
@@ -30,6 +31,7 @@ def list_products(
 ):
     filters = [
         Product.status == "on_sale",
+        Product.review_status == "approved",
         Product.deleted_at.is_(None),
         Store.status == "active",
         Merchant.status == "approved",
@@ -74,6 +76,7 @@ def get_product(product_id: uuid.UUID, db: DbSession):
         .where(
             Product.id == product_id,
             Product.status == "on_sale",
+            Product.review_status == "approved",
             Product.deleted_at.is_(None),
             Store.status == "active",
             Merchant.status == "approved",
@@ -85,3 +88,15 @@ def get_product(product_id: uuid.UUID, db: DbSession):
     if product is None:
         raise HTTPException(status_code=404, detail="商品不存在或已下架")
     return product
+
+
+@router.get("/{product_id}/image")
+def product_image(product_id: uuid.UUID, db: DbSession):
+    product = db.scalar(select(Product).join(Store, Product.store_id == Store.id).join(
+        Merchant, Store.merchant_id == Merchant.id,
+    ).where(Product.id == product_id, Product.deleted_at.is_(None),
+            Product.review_status == "approved", Product.status == "on_sale",
+            Store.status == "active", Merchant.status == "approved", Merchant.qualification_status == "approved"))
+    if product is None or not product.image_storage_key:
+        raise HTTPException(status_code=404, detail="商品图片不存在或尚未公开")
+    return product_images.image_response(product.image_storage_key)

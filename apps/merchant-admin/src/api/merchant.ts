@@ -2,16 +2,21 @@ import { reactive } from 'vue'
 import type { Page, Product, Store } from './catalog'
 
 export type ProductStatus = 'draft' | 'on_sale' | 'off_sale'
-export interface MerchantProduct extends Product { sku: string; status: ProductStatus }
+export type ProductReviewStatus = 'unsubmitted' | 'pending' | 'approved' | 'rejected'
+export interface MerchantProduct extends Product {
+  sku: string; status: ProductStatus; review_status: ProductReviewStatus; review_note: string | null
+  review_submitted_at: string | null; reviewed_at: string | null; has_image: boolean
+}
 export interface MerchantStore extends Store { status: 'draft' | 'active' | 'inactive' }
 export type QualificationStatus = 'unverified' | 'pending' | 'approved' | 'rejected'
 export interface MerchantProfile { user_id: string; email: string; merchant_id: string; business_name: string; qualification_status: QualificationStatus; stores: MerchantStore[] }
 export interface ProductCreate {
   store_id: string; category_id: string; sku: string; name: string
   description: string | null; unit: string; price: string; list_price: string | null
-  stock_quantity: number; origin_place: string | null; image_url: string | null; status: ProductStatus
+  stock_quantity: number; origin_place: string | null
 }
 export type ProductUpdate = Partial<Omit<ProductCreate, 'store_id' | 'stock_quantity'>>
+export interface ProductReviewEvent { id: string; product_id: string; actor_user_id: string; action: string; note: string | null; created_at: string }
 export interface Movement {
   id: string; product_id: string; request_id: string; delta: number
   quantity_before: number; quantity_after: number; reason: string; created_at: string
@@ -73,6 +78,23 @@ export const merchantApi = {
   createProduct: (data: ProductCreate) => request<MerchantProduct>('/products', { method: 'POST', body: JSON.stringify(data) }),
   updateProduct: (id: string, data: ProductUpdate) => request<MerchantProduct>(`/products/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   deleteProduct: (id: string) => request<void>(`/products/${id}`, { method: 'DELETE' }),
+  submitReview: (id: string) => request<MerchantProduct>(`/products/${id}/submit-review`, { method: 'POST' }),
+  publish: (id: string) => request<MerchantProduct>(`/products/${id}/publish`, { method: 'POST' }),
+  unpublish: (id: string) => request<MerchantProduct>(`/products/${id}/unpublish`, { method: 'POST' }),
+  reviewEvents: (id: string) => request<ProductReviewEvent[]>(`/products/${id}/review-events`),
+  uploadImage: async (id: string, file: File) => {
+    const body = new FormData(); body.set('file', file)
+    const response = await fetch(`/api/v1/merchant/products/${id}/image`, {
+      method: 'POST', headers: { Authorization: `Bearer ${merchantSession.token}` }, body,
+    })
+    if (!response.ok) { const data = await response.json().catch(() => ({})) as { detail?: string }; throw new ApiError(response.status, data.detail || `上传失败（HTTP ${response.status}）`) }
+    return await response.json() as MerchantProduct
+  },
+  imageBlob: async (id: string) => {
+    const response = await fetch(`/api/v1/merchant/products/${id}/image`, { headers: { Authorization: `Bearer ${merchantSession.token}` } })
+    if (!response.ok) throw new ApiError(response.status, `图片读取失败（HTTP ${response.status}）`)
+    return await response.blob()
+  },
   adjustStock: (id: string, data: { request_id: string; delta: number; reason: string }) => request<Movement>(`/products/${id}/inventory`, { method: 'POST', body: JSON.stringify(data) }),
   movements: (id: string) => request<Page<Movement>>(`/products/${id}/inventory?limit=30`),
 }

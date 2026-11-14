@@ -5,24 +5,26 @@ import uuid
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from redis.exceptions import RedisError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.cache import redis_client
+from app.core import product_images
 from app.core.security import MerchantIdentity, create_access_token, get_current_merchant, hash_password, verify_password
 from app.db.session import get_db
 from app.models.category import Category
 from app.models.inventory_movement import InventoryMovement
 from app.models.merchant import Merchant
 from app.models.product import Product
+from app.models.product_review_event import ProductReviewEvent
 from app.models.store import Store
 from app.models.user import User
 from app.schemas.catalog import Page
 from app.schemas.merchant import (
-    InventoryMovementOut, LoginIn, MerchantProductOut, MerchantProfileOut,
+    InventoryMovementOut, LoginIn, MerchantProductOut, MerchantProfileOut, ProductReviewEventOut,
     ProductCreateIn, ProductUpdateIn, StockAdjustIn, TokenOut,
 )
 
@@ -135,8 +137,6 @@ def list_my_products(
 
 @router.post("/products", response_model=MerchantProductOut, status_code=201)
 def create_product(payload: ProductCreateIn, db: DbSession, auth: MerchantAuth):
-    if payload.status == "on_sale" and auth.merchant.qualification_status != "approved":
-        raise HTTPException(status_code=403, detail="商家资质审核通过后才能上架商品")
     store = db.scalar(select(Store).where(Store.id == payload.store_id, Store.merchant_id == auth.merchant.id))
     if store is None:
         raise HTTPException(status_code=404, detail="所属店铺不存在")
@@ -166,15 +166,18 @@ def get_my_product(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
 
 @router.patch("/products/{product_id}", response_model=MerchantProductOut)
 def update_product(product_id: uuid.UUID, payload: ProductUpdateIn, db: DbSession, auth: MerchantAuth):
-    product = _my_product(db, auth.merchant.id, product_id)
+    product = _my_product(db, auth.merchant.id, product_id, lock=True)
+    if product.review_status == "pending":
+        raise HTTPException(status_code=409, detail="商品审核中不能修改资料，如需修改请等待审核结果")
     changes = payload.model_dump(exclude_unset=True)
-    if changes.get("status") == "on_sale" and auth.merchant.qualification_status != "approved":
-        raise HTTPException(status_code=403, detail="商家资质审核通过后才能上架商品")
-    required = {"category_id", "sku", "name", "unit", "price", "status"}
+    required = {"category_id", "sku", "name", "unit", "price"}
     if any(key in changes and changes[key] is None for key in required):
         raise HTTPException(status_code=422, detail="商品必填字段不可设置为空")
     if "category_id" in changes:
         _validate_category(db, changes["category_id"])
+    materially_changed = any(getattr(product, key) != value for key, value in changes.items())
+    if materially_changed and product.review_status == "approved":
+        _invalidate_approval(db, product, auth.user.id, "商家修改了已审核商品资料")
     for key, value in changes.items():
         setattr(product, key, value)
     _commit_or_conflict(db)
@@ -185,11 +188,113 @@ def update_product(product_id: uuid.UUID, payload: ProductUpdateIn, db: DbSessio
 @router.delete("/products/{product_id}", status_code=204)
 def delete_product(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
     product = _my_product(db, auth.merchant.id, product_id)
+    if product.review_status == "pending":
+        raise HTTPException(status_code=409, detail="审核中的商品不能删除")
     if product.status == "on_sale":
         raise HTTPException(status_code=409, detail="请先下架商品，再删除")
     product.status = "off_sale"
     product.deleted_at = datetime.now(timezone.utc)
     db.commit()
+
+
+def _invalidate_approval(db: Session, product: Product, actor_id: uuid.UUID, note: str) -> None:
+    product.status = "off_sale"
+    product.review_status = "unsubmitted"
+    product.review_note = None
+    product.reviewed_at = None
+    product.reviewer_user_id = None
+    db.add(ProductReviewEvent(product_id=product.id, actor_user_id=actor_id, action="revised", note=note))
+
+
+@router.post("/products/{product_id}/image", response_model=MerchantProductOut)
+def upload_product_image(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth, file: UploadFile = File(...)):
+    product = _my_product(db, auth.merchant.id, product_id, lock=True)
+    if product.review_status == "pending":
+        raise HTTPException(status_code=409, detail="审核中的商品不能更换图片")
+    key = product_images.save_product_image(file)
+    previous = product.image_storage_key
+    if product.review_status == "approved":
+        _invalidate_approval(db, product, auth.user.id, "商家更换了已审核商品图片")
+    product.image_storage_key = key
+    product.image_url = f"/api/v1/products/{product.id}/image"
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        (product_images.IMAGE_DIR / key).unlink(missing_ok=True)
+        raise
+    if previous:
+        (product_images.IMAGE_DIR / previous).unlink(missing_ok=True)
+    db.refresh(product)
+    return product
+
+
+@router.get("/products/{product_id}/image")
+def my_product_image(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
+    product = _my_product(db, auth.merchant.id, product_id)
+    if not product.image_storage_key:
+        raise HTTPException(status_code=404, detail="商品没有已上传的图片")
+    return product_images.image_response(product.image_storage_key)
+
+
+@router.post("/products/{product_id}/submit-review", response_model=MerchantProductOut)
+def submit_product_review(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
+    product = _my_product(db, auth.merchant.id, product_id, lock=True)
+    if auth.merchant.qualification_status != "approved":
+        raise HTTPException(status_code=403, detail="请先通过商家资质认证")
+    if product.review_status in ("pending", "approved"):
+        raise HTTPException(status_code=409, detail="商品已在审核中或已经审核通过")
+    store = db.get(Store, product.store_id)
+    if store.status != "active":
+        raise HTTPException(status_code=409, detail="所属店铺非营业状态，无法提交审核")
+    _validate_category(db, product.category_id)
+    if not product.image_storage_key:
+        raise HTTPException(status_code=422, detail="请先上传商品实拍图片后再提交审核")
+    product.status = "off_sale"
+    product.review_status = "pending"
+    product.review_note = None
+    product.review_submitted_at = datetime.now(timezone.utc)
+    db.add(ProductReviewEvent(product_id=product.id, actor_user_id=auth.user.id, action="submitted"))
+    db.commit()
+    db.refresh(product)
+    return product
+
+
+@router.post("/products/{product_id}/publish", response_model=MerchantProductOut)
+def publish_product(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
+    product = _my_product(db, auth.merchant.id, product_id, lock=True)
+    if product.review_status != "approved" or auth.merchant.qualification_status != "approved":
+        raise HTTPException(status_code=403, detail="商品与商家资质均审核通过后才能上架")
+    store = db.get(Store, product.store_id)
+    if store.status != "active":
+        raise HTTPException(status_code=409, detail="店铺已停业，无法上架商品")
+    _validate_category(db, product.category_id)
+    if product.status == "on_sale":
+        return product
+    product.status = "on_sale"
+    db.add(ProductReviewEvent(product_id=product.id, actor_user_id=auth.user.id, action="published"))
+    db.commit()
+    db.refresh(product)
+    return product
+
+
+@router.post("/products/{product_id}/unpublish", response_model=MerchantProductOut)
+def unpublish_product(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
+    product = _my_product(db, auth.merchant.id, product_id, lock=True)
+    if product.status == "on_sale":
+        product.status = "off_sale"
+        db.add(ProductReviewEvent(product_id=product.id, actor_user_id=auth.user.id, action="unpublished"))
+        db.commit()
+        db.refresh(product)
+    return product
+
+
+@router.get("/products/{product_id}/review-events", response_model=list[ProductReviewEventOut])
+def review_events(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
+    _my_product(db, auth.merchant.id, product_id)
+    return db.scalars(select(ProductReviewEvent).where(ProductReviewEvent.product_id == product_id).order_by(
+        ProductReviewEvent.created_at.desc(), ProductReviewEvent.id.desc(),
+    )).all()
 
 
 @router.post("/products/{product_id}/inventory", response_model=InventoryMovementOut, status_code=201)

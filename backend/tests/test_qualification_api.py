@@ -46,7 +46,7 @@ def context(tmp_path, monkeypatch):
             Merchant(id=other_merchant_id, owner_user_id=other_id, business_name="第二农场", status="approved"),
             Category(id=category_id, name="蔬菜", slug="vegetable-test"),
             Store(id=store_id, merchant_id=merchant_id, name="第一农场商铺", slug="farm-test", status="active"),
-            Product(id=product_id, store_id=store_id, category_id=category_id, sku="F-001", name="青菜", unit="500g", price=Decimal("12.80"), stock_quantity=10, status="on_sale"),
+            Product(id=product_id, store_id=store_id, category_id=category_id, sku="F-001", name="青菜", unit="500g", price=Decimal("12.80"), stock_quantity=10, status="on_sale", review_status="approved"),
         ])
         db.commit()
 
@@ -97,7 +97,7 @@ def test_human_review_gates_public_store_and_product(context):
     assert client.post("/api/v1/merchant/products", headers=merchant_auth, json={
         "store_id": str(ids["store_id"]), "category_id": str(ids["category_id"]),
         "sku": "F-002", "name": "新菜", "unit": "500g", "price": "2.00", "status": "on_sale",
-    }).status_code == 403
+    }).status_code == 422
     application_id = start(client, merchant_auth)
     assert client.post("/api/v1/merchant/qualification", headers=merchant_auth, json={
         "entity_type": "farmer", "legal_name": "张三", "contact_name": "张三", "contact_phone": "13800138000", "business_address": "重庆某农场123号",
