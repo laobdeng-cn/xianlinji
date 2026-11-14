@@ -1,6 +1,7 @@
 import { reactive } from 'vue'
 import { ApiError, merchantSession, type QualificationStatus } from './merchant'
 import type { Page } from './catalog'
+import type { MerchantProduct, ProductReviewEvent, ProductReviewStatus } from './merchant'
 
 export type EntityType = 'company' | 'sole_proprietor' | 'farmer'
 export type ApplicationStatus = 'draft' | 'submitted' | 'approved' | 'rejected'
@@ -18,6 +19,8 @@ export interface QualificationApplication extends QualificationForm {
 }
 export interface QualificationState { qualification_status: QualificationStatus; applications: QualificationApplication[] }
 export interface QueueItem { id: string; merchant_id: string; business_name: string; legal_name: string; entity_type: EntityType; status: ApplicationStatus; submitted_at: string | null }
+export interface ProductQueueItem { id: string; name: string; store_name: string; merchant_name: string; review_status: ProductReviewStatus; submitted_at: string | null }
+export interface ProductReviewDetail { product: MerchantProduct; store_name: string; merchant_name: string; qualification_status: QualificationStatus }
 
 const ADMIN_KEY = 'xianlinji.platform.access'
 export const platformSession = reactive({ token: sessionStorage.getItem(ADMIN_KEY) || '', email: '' })
@@ -73,4 +76,13 @@ export const platformApi = {
   detail: (id: string) => request<QualificationApplication>(`/verifications/${id}`, 'platform'),
   review: (id: string, decision: 'approved' | 'rejected', note: string) => request<QualificationApplication>(`/verifications/${id}/review`, 'platform', { method: 'POST', body: JSON.stringify({ decision, note }) }),
   download: (id: string, doc: QualificationDocument) => download(`/verifications/${id}/documents/${doc.id}`, 'platform', doc.original_filename),
+  products: (status: ProductReviewStatus | 'all') => request<Page<ProductQueueItem>>(`/products?status=${status}`, 'platform'),
+  productDetail: (id: string) => request<ProductReviewDetail>(`/products/${id}`, 'platform'),
+  productHistory: (id: string) => request<ProductReviewEvent[]>(`/products/${id}/events`, 'platform'),
+  reviewProduct: (id: string, decision: 'approved' | 'rejected', note: string) => request<MerchantProduct>(`/products/${id}/review`, 'platform', { method: 'POST', body: JSON.stringify({ decision, note }) }),
+  productImage: async (id: string) => {
+    const response = await fetch(`/api/v1/platform/products/${id}/image`, { headers: { Authorization: `Bearer ${platformSession.token}` } })
+    if (!response.ok) throw new ApiError(response.status, `图片读取失败（HTTP ${response.status}）`)
+    return await response.blob()
+  },
 }

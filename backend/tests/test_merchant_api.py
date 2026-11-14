@@ -48,8 +48,8 @@ def fixture_client(monkeypatch):
             Category(id=category_id, name="蔬菜", slug="vegetables-test", sort_order=1),
             Store(id=store_id, merchant_id=merchant_id, name="商家A门店", slug="store-a", status="active"),
             Store(id=alien_store_id, merchant_id=alien_merchant_id, name="商家B门店", slug="store-b", status="active"),
-            Product(id=product_id, store_id=store_id, category_id=category_id, sku="A-001", name="小白菜", unit="500g", price=Decimal("12.80"), stock_quantity=10, status="on_sale"),
-            Product(id=alien_product_id, store_id=alien_store_id, category_id=category_id, sku="B-001", name="外商水果", unit="1kg", price=Decimal("30.00"), stock_quantity=99, status="on_sale"),
+            Product(id=product_id, store_id=store_id, category_id=category_id, sku="A-001", name="小白菜", unit="500g", price=Decimal("12.80"), stock_quantity=10, status="on_sale", review_status="approved"),
+            Product(id=alien_product_id, store_id=alien_store_id, category_id=category_id, sku="B-001", name="外商水果", unit="1kg", price=Decimal("30.00"), stock_quantity=99, status="on_sale", review_status="approved"),
         ])
         db.commit()
 
@@ -95,7 +95,7 @@ def test_crud_with_soft_delete_and_store_isolation(fixture_client):
     payload = {
         "store_id": ids["store_id"], "category_id": ids["category_id"],
         "sku": "A-002", "name": "新鲜萝卜", "unit": "500g", "price": "5.60",
-        "stock_quantity": 5, "status": "on_sale",
+        "stock_quantity": 5,
     }
     unauthorized = client.post("/api/v1/merchant/products", json={**payload, "store_id": ids["alien_store_id"]}, headers=auth)
     assert unauthorized.status_code == 404
@@ -107,11 +107,12 @@ def test_crud_with_soft_delete_and_store_isolation(fixture_client):
     assert client.patch(f"/api/v1/merchant/products/{product_id}", json={"price": "-1.00"}, headers=auth).status_code == 422
     changed = client.patch(f"/api/v1/merchant/products/{product_id}", json={"name": "优选萝卜"}, headers=auth)
     assert changed.status_code == 200 and changed.json()["name"] == "优选萝卜"
-    assert client.delete(f"/api/v1/merchant/products/{product_id}", headers=auth).status_code == 409
-    assert client.patch(f"/api/v1/merchant/products/{product_id}", json={"status": "off_sale"}, headers=auth).status_code == 200
+    assert client.patch(f"/api/v1/merchant/products/{product_id}", json={"status": "on_sale"}, headers=auth).status_code == 422
     assert client.delete(f"/api/v1/merchant/products/{product_id}", headers=auth).status_code == 204
     assert client.get(f"/api/v1/merchant/products/{product_id}", headers=auth).status_code == 404
     assert client.get(f"/api/v1/products/{product_id}").status_code == 404
+    assert client.delete(f"/api/v1/merchant/products/{ids['product_id']}", headers=auth).status_code == 409
+    assert client.post(f"/api/v1/merchant/products/{ids['product_id']}/unpublish", headers=auth).status_code == 200
 
 
 def test_inventory_idempotency_and_no_negative_stock(fixture_client):
