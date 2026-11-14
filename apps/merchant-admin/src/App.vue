@@ -16,11 +16,12 @@ const navigation = [
   { label: '营销中心', icon: 'tag' },
   { label: '数据分析', icon: 'chart' },
   { label: '店铺信息', icon: 'store', path: '/store' },
+  { label: '资质认证', icon: 'check', path: '/qualification' },
   { label: '客户管理', icon: 'users' },
   { label: '财务结算', icon: 'wallet' },
 ]
 const title = computed(() => route.meta.title ?? '工作台')
-const isLogin = computed(() => route.name === 'login')
+const isLogin = computed(() => route.name === 'login' || route.name === 'platform-review')
 function logout() { clearAccessToken(); void router.replace({ name: 'login' }) }
 function onSessionExpired() { void router.replace({ name: 'login' }) }
 onMounted(() => {
