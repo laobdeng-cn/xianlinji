@@ -4,8 +4,7 @@
     <view v-else-if="!product" class="empty-panel"><text class="empty-icon">🥬</text><text class="empty-title">商品暂不可见</text><text class="empty-note">{{error || '可能已下架或尚未通过审核'}}</text><view class="back" @tap="back">返回</view></view>
     <template v-else>
       <view class="gallery">
-        <image v-if="product.image_url" class="cover" :src="imageUrl(product.image_url)" mode="aspectFill"/>
-        <text v-else class="gallery-emoji">{{ produceEmoji(product.name) }}</text>
+        <ProductCover :src="product.image_url" :name="product.name" :emoji-size="240" />
         <text class="gallery-label">鲜邻集 · 本地鲜选</text>
       </view>
       <view class="intro surface">
@@ -31,7 +30,8 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
-import { fetchProduct, fetchStore, imageUrl, produceEmoji, yuan, type Product, type Store } from '@/services/api'
+import { fetchProduct, fetchStore, yuan, type Product, type Store } from '@/services/api'
+import ProductCover from '@/components/ProductCover.vue'
 import { addToCart } from '@/services/cart'
 const product = ref<Product | null>(null)
 const store = ref<Store | null>(null)

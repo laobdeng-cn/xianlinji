@@ -9,8 +9,7 @@
       <view class="hint">已根据公开商品 API 刷新价格与库存，未上架商品不可结算。</view>
       <view v-for="item in items" :key="item.productId" class="cart-row surface">
         <view class="pic" @tap="detail(item.productId)">
-          <image v-if="item.imageUrl" :src="imageUrl(item.imageUrl)" mode="aspectFill" class="photo"/>
-          <text v-else class="emoji">{{produceEmoji(item.name)}}</text>
+          <ProductCover :src="item.imageUrl" :name="item.name" :emoji-size="77" />
         </view>
         <view class="content">
           <text class="title" @tap="detail(item.productId)">{{item.name}}</text>
@@ -35,7 +34,8 @@
 import { ref, computed } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import BottomNav from '@/components/BottomNav.vue'
-import {imageUrl,produceEmoji,yuan} from '@/services/api'
+import {yuan} from '@/services/api'
+import ProductCover from '@/components/ProductCover.vue'
 import {getCart,refreshCart,setCartQuantity,removeFromCart,cartTotal,type CartItem} from '@/services/cart'
 const items=ref<CartItem[]>([])
 const loading=ref(false)
