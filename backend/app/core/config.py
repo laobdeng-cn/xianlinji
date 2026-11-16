@@ -17,6 +17,11 @@ class Settings(BaseSettings):
     postgres_host: str = "127.0.0.1"
     postgres_port: int = 5432
     redis_url: str = "redis://127.0.0.1:6379/0"
+    # WeChat credentials remain server-side. Unconfigured code login returns 503.
+    wechat_appid: str | None = None
+    wechat_appsecret: SecretStr | None = None
+    # Explicit opt-in for developer-only credentials on loopback; never production.
+    consumer_dev_auth_enabled: bool = False
     # Merchant login is disabled until a strong key is set in backend/.env.
     jwt_secret: SecretStr | None = None
     jwt_access_minutes: int = Field(default=480, ge=15, le=1440)

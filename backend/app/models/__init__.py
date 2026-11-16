@@ -7,6 +7,8 @@ from app.models.product import Product
 from app.models.product_review_event import ProductReviewEvent
 from app.models.store import Store
 from app.models.user import User
+from app.models.consumer_address import ConsumerAddress
+from app.models.order import ConsumerOrder, MerchantOrder, OrderItem
 from app.models.qualification import QualificationApplication, QualificationDocument
 
-__all__ = ["User", "Merchant", "Store", "Category", "Product", "ProductReviewEvent", "InventoryMovement", "QualificationApplication", "QualificationDocument"]
+__all__ = ["User", "Merchant", "Store", "Category", "Product", "ProductReviewEvent", "InventoryMovement", "QualificationApplication", "QualificationDocument", "ConsumerAddress", "ConsumerOrder", "MerchantOrder", "OrderItem"]
