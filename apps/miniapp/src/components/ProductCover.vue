@@ -1,7 +1,17 @@
 <template>
   <view class="product-cover">
-    <image v-if="resolved" :src="resolved" class="product-image" mode="aspectFill" @error="onError"/>
-    <text v-else class="fallback" :style="{fontSize: emojiSize + 'rpx'}">{{produceEmoji(name)}}</text>
+    <image
+      v-if="resolved"
+      :src="resolved"
+      class="product-image"
+      mode="aspectFill"
+      @load="onLoad"
+      @error="onError"
+    />
+    <!-- Show a real placeholder until native image reports successful decode. -->
+    <text v-if="!loaded" class="fallback" :style="{fontSize: emojiSize + 'rpx'}">
+      {{ produceEmoji(name) }}
+    </text>
   </view>
 </template>
 
@@ -15,30 +25,38 @@ const props = withDefaults(defineProps<{
   name: string
   emojiSize?: number
 }>(), { emojiSize: 90 })
+
 const resolved = ref('')
+const loaded = ref(false)
 let sequence = 0
 
 watch(() => props.src, async src => {
   const current = ++sequence
+  loaded.value = false
   resolved.value = ''
   if (!src) return
   try {
     const url = await productImageSource(src)
     if (sequence === current) resolved.value = url
-  } catch {
-    // Never block commerce UI because an optional image did not load.
+  } catch (error) {
+    if (import.meta.env.DEV) console.warn('[鲜邻集] 图片加载地址获取失败', error)
     if (sequence === current) resolved.value = ''
   }
 }, { immediate: true })
 
-function onError() {
+function onLoad() {
+  loaded.value = true
+}
+
+function onError(event: Event) {
+  loaded.value = false
   const original = imageUrl(props.src)
-  // The downloaded temp path may be unusable on some simulator versions.
-  // Fall back to the previously working original only in local dev builds.
+  if (import.meta.env.DEV) {
+    console.warn('[鲜邻集] 商品图片解码失败', event, resolved.value)
+  }
   // #ifdef MP-WEIXIN
   if (import.meta.env.DEV && /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//i.test(original)
       && resolved.value !== original) {
-    console.warn('[鲜邻集] 本地临时图片无法显示，回退到模拟器 HTTP 图片预览')
     resolved.value = original
     return
   }
@@ -48,7 +66,8 @@ function onError() {
 </script>
 
 <style scoped>
-.product-cover{width:100%;height:100%;display:flex;justify-content:center;align-items:center}
+/* The WeChat custom-component host is separately sized by each parent. */
+.product-cover{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden}
 .product-image{width:100%;height:100%;display:block}
-.fallback{line-height:1}
+.fallback{position:absolute;left:0;top:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;line-height:1}
 </style>

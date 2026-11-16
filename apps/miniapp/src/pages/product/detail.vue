@@ -4,7 +4,7 @@
     <view v-else-if="!product" class="empty-panel"><text class="empty-icon">🥬</text><text class="empty-title">商品暂不可见</text><text class="empty-note">{{error || '可能已下架或尚未通过审核'}}</text><view class="back" @tap="back">返回</view></view>
     <template v-else>
       <view class="gallery">
-        <ProductCover :src="product.image_url" :name="product.name" :emoji-size="240" />
+        <ProductCover :src="product.image_url" :name="product.name" :emoji-size="240" style="display:block;width:100%;height:100%" />
         <text class="gallery-label">鲜邻集 · 本地鲜选</text>
       </view>
       <view class="intro surface">
