@@ -51,6 +51,8 @@ function checkout(){uni.showToast({title:'订单结算功能尚未接入',icon:'
 onShow(load)
 </script>
 <style scoped>
+/* Keep the checkout preview fully above the custom tab bar and iPhone safe area. */
+.page-root{padding-bottom:calc(300rpx + env(safe-area-inset-bottom))}
 .header{display:flex;justify-content:space-between;align-items:end;margin:12rpx 0 27rpx}
 .hint{background:#eef8e9;color:#4f8059;padding:20rpx 21rpx;font-size:21rpx;border-radius:19rpx;margin-bottom:21rpx;line-height:1.5}
 .cart-row{display:flex;align-items:center;padding:18rpx;margin-bottom:18rpx;gap:18rpx;position:relative}
@@ -69,7 +71,7 @@ onShow(load)
 .summary{padding:29rpx;display:flex;align-items:center;justify-content:space-between;font-size:26rpx;color:#4f6753}
 .not-ready{color:#9aa99b;font-size:21rpx;line-height:1.7;padding:30rpx 9rpx}
 .go-shopping{display:inline-block;background:#0d7d3a;color:#fff;border-radius:30rpx;padding:15rpx 33rpx;margin-top:25rpx}
-.cart-footer{position:fixed;bottom:113rpx;left:0;right:0;padding:18rpx 26rpx;background:#fff;border-top:1rpx solid #e5ebe5;display:flex;justify-content:space-between;align-items:center;z-index:12}
+.cart-footer{position:fixed;bottom:calc(120rpx + env(safe-area-inset-bottom));left:0;right:0;padding:18rpx 26rpx;background:#fff;border-top:1rpx solid #e5ebe5;display:flex;justify-content:space-between;align-items:center;z-index:12}
 .total-title{font-size:22rpx;color:#687a6a;margin-right:6rpx}
 .total{color:#f06025;font-size:35rpx;font-weight:900}
 .checkout{background:#d9e5d8;color:#6f866f;border-radius:40rpx;font-size:25rpx;font-weight:700;padding:21rpx 34rpx}
