@@ -71,7 +71,7 @@ def jpeg_preview_response(key: str) -> Response:
     local WebP files, especially in the desktop simulator. Serve JPEG bytes and
     a matching MIME type without modifying the original image or storage key.
     """
-    if not re.fullmatch(r"[0-9a-f]{48}\\.webp", key):
+    if not re.fullmatch(r"[0-9a-f]{48}\.webp", key):
         raise HTTPException(status_code=500, detail="商品图片存储编号异常")
     path = IMAGE_DIR / key
     if not path.is_file():
