@@ -87,7 +87,7 @@ class WechatPay:
                 raise GatewayError("Expired or malformed WeChat Pay signature")
             signed = f"{timestamp}\n{nonce}\n".encode() + raw + b"\n"
             self.public.verify(base64.b64decode(signature, validate=True), signed, padding.PKCS1v15(), hashes.SHA256())
-        except (ValueError, InvalidSignature, TypeError) as exc:
+        except (ValueError, binascii.Error, InvalidSignature, TypeError) as exc:
             raise GatewayError("Invalid WeChat Pay signature") from exc
 
     def verify_response(self, response: httpx.Response) -> None:
