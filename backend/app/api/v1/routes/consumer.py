@@ -172,6 +172,7 @@ def delete_address(address_id: uuid.UUID, db: Db, user: Auth):
     address = owned_address(db, user.id, address_id)
     was_default = address.is_default
     db.delete(address)
+    db.flush()  # Release unique default slot before promoting a replacement.
     if was_default:
         replacement = db.scalar(select(ConsumerAddress).where(
             ConsumerAddress.user_id == user.id,
