@@ -48,11 +48,11 @@ function onLoad() {
   loaded.value = true
 }
 
-function onError(event?: { detail?: { errMsg?: string } }) {
+function onError(event: Event) {
   loaded.value = false
   const original = imageUrl(props.src)
   if (import.meta.env.DEV) {
-    console.warn('[鲜邻集] 商品图片解码失败', event?.detail?.errMsg || '', resolved.value)
+    console.warn('[鲜邻集] 商品图片解码失败', event, resolved.value)
   }
   // #ifdef MP-WEIXIN
   if (import.meta.env.DEV && /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//i.test(original)
