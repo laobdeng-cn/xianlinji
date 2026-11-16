@@ -1,0 +1,81 @@
+"""Real WeChat Pay integration; fails closed with missing merchant credentials."""
+import re
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.consumer_auth import get_current_consumer
+from app.db.session import get_db
+from app.models.order import ConsumerOrder
+from app.models.user import User
+from app.services.payment_flow import apply_verified_payment, amount_cents, log_unknown_notification
+from app.services.wechatpay import GatewayError, WechatPay, configured
+
+
+router = APIRouter(tags=["微信支付"])
+Db = Annotated[Session, Depends(get_db)]
+Auth = Annotated[User, Depends(get_current_consumer)]
+
+
+@router.get("/payments/capabilities")
+def capabilities():
+    # Front end must not infer payment success from this readiness flag.
+    return {"wechat_pay_enabled": configured()}
+
+
+@router.post("/consumer/orders/{order_id}/wechat-prepay")
+def initiate_wechat_payment(order_id: uuid.UUID, db: Db, user: Auth):
+    gateway = WechatPay()
+    if user.wechat_openid is None or user.wechat_openid.startswith("dev:"):
+        raise HTTPException(403, "本地开发账号不能发起真实微信付款，请使用正式微信登录")
+    order = db.scalar(select(ConsumerOrder).where(
+        ConsumerOrder.id == order_id, ConsumerOrder.user_id == user.id,
+    ).with_for_update())
+    if not order:
+        raise HTTPException(404, "订单不存在")
+    if order.status != "pending_payment" or order.payment_initiated_at is not None:
+        raise HTTPException(409, "订单已发起过支付或状态已变化，请先进行查单/对账")
+    if order.expires_at <= datetime.now(timezone.utc) + timedelta(seconds=90):
+        raise HTTPException(409, "订单即将到期，请重新下单")
+    cents = amount_cents(order.total_amount)
+    # Commit the reservation marker BEFORE network I/O. If request times out,
+    # the order is held for remote reconciliation and cannot release stock.
+    order.payment_initiated_at = datetime.now(timezone.utc)
+    db.commit()
+    try:
+        return gateway.prepay(order.id.hex, cents, user.wechat_openid, order.expires_at)
+    except GatewayError as exc:
+        raise HTTPException(502, "微信预支付结果不确定；库存已保留，需先查单后再处理") from exc
+
+
+@router.post("/payments/wechat/notify", status_code=204)
+async def wechat_callback(request: Request, db: Db):
+    gateway = WechatPay()
+    raw = await request.body()
+    try:
+        event_id, data = gateway.decode_callback(request.headers, raw)
+    except GatewayError as exc:
+        # No audit of unverified data; never trust caller-provided amounts.
+        raise HTTPException(401, "微信支付通知验签或解密失败") from exc
+
+    raw_transaction = data.get("transaction_id")
+    safe_transaction = raw_transaction if isinstance(raw_transaction, str) and len(raw_transaction) <= 64 else None
+    trade = data.get("out_trade_no")
+    if not isinstance(trade, str) or not re.fullmatch(r"[0-9a-f]{32}", trade):
+        log_unknown_notification(db, event_id, "invalid_trade_number", safe_transaction)
+        db.commit()
+        return Response(status_code=204)
+    order_id = uuid.UUID(hex=trade)
+    order = db.scalar(select(ConsumerOrder).where(ConsumerOrder.id == order_id).with_for_update())
+    if not order:
+        log_unknown_notification(db, event_id, "order_not_found", safe_transaction)
+        db.commit()
+        return Response(status_code=204)
+    apply_verified_payment(db, order, data, merchant_id=gateway.mchid, appid=gateway.appid, event_id=event_id)
+    db.commit()
+    return Response(status_code=204)

@@ -22,6 +22,15 @@ class Settings(BaseSettings):
     wechat_appsecret: SecretStr | None = None
     # Explicit opt-in for developer-only credentials on loopback; never production.
     consumer_dev_auth_enabled: bool = False
+    # Real WeChat Pay is fail-closed until every credential and a public HTTPS callback is configured.
+    wechat_pay_enabled: bool = False
+    wechat_pay_mchid: str | None = None
+    wechat_pay_merchant_serial: str | None = None
+    wechat_pay_private_key_path: str | None = None
+    wechat_pay_public_key_id: str | None = None
+    wechat_pay_public_key_path: str | None = None
+    wechat_pay_apiv3_key: SecretStr | None = None
+    wechat_pay_notify_url: str | None = None
     # Merchant login is disabled until a strong key is set in backend/.env.
     jwt_secret: SecretStr | None = None
     jwt_access_minutes: int = Field(default=480, ge=15, le=1440)

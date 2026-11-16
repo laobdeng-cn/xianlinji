@@ -29,6 +29,10 @@ class ConsumerOrder(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    payment_initiated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    wx_transaction_id: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    payment_exception: Mapped[str | None] = mapped_column(String(120), nullable=True)
     # Snapshots prevent later address changes from mutating an order.
     recipient_name: Mapped[str] = mapped_column(String(80), nullable=False)
     recipient_phone: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -53,6 +57,10 @@ class MerchantOrder(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     store_name_snapshot: Mapped[str] = mapped_column(String(150), nullable=False)
     status: Mapped[str] = mapped_column(String(30), nullable=False, server_default="pending_payment")
     subtotal_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    shipping_carrier: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    shipping_tracking: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    shipped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class OrderItem(UUIDPrimaryKeyMixin, Base):

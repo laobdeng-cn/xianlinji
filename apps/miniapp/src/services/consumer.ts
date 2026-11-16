@@ -30,6 +30,10 @@ export interface StoreOrder {
   store_name: string
   status: string
   subtotal_amount: string
+  shipping_carrier?: string | null
+  shipping_tracking?: string | null
+  shipped_at?: string | null
+  completed_at?: string | null
   items: OrderItem[]
 }
 export interface ConsumerOrder {
@@ -112,6 +116,23 @@ export function createOrder(body: { client_request_id:string; address_id:string;
 export function fetchOrders() { return request<Page<ConsumerOrder>>('GET','/api/v1/consumer/orders') }
 export function fetchOrder(id: string) { return request<ConsumerOrder>('GET','/api/v1/consumer/orders/'+encodeURIComponent(id)) }
 export function cancelOrder(id: string) { return request<ConsumerOrder>('POST','/api/v1/consumer/orders/'+encodeURIComponent(id)+'/cancel') }
+
+export interface PaymentParameters {
+  timeStamp: string
+  nonceStr: string
+  package: string
+  signType: 'RSA'
+  paySign: string
+}
+export function paymentCapabilities() {
+  return request<{ wechat_pay_enabled: boolean }>('GET','/api/v1/payments/capabilities', undefined, false)
+}
+export function prepareWechatPayment(id: string) {
+  return request<PaymentParameters>('POST','/api/v1/consumer/orders/'+encodeURIComponent(id)+'/wechat-prepay')
+}
+export function confirmDelivery(id: string) {
+  return request<ConsumerOrder>('POST','/api/v1/consumer/merchant-orders/'+encodeURIComponent(id)+'/confirm-receipt')
+}
 export function newRequestId() {
   // Request identifiers are deduplication keys, not authentication secrets.
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c=>{

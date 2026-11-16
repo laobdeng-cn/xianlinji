@@ -82,6 +82,10 @@ class StoreOrderOut(BaseModel):
     store_name: str
     status: str
     subtotal_amount: Decimal
+    shipping_carrier: str | None = None
+    shipping_tracking: str | None = None
+    shipped_at: datetime | None = None
+    completed_at: datetime | None = None
     items: list[OrderItemOut]
 
 

@@ -22,6 +22,19 @@ export interface Movement {
   quantity_before: number; quantity_after: number; reason: string; created_at: string
 }
 
+export interface MerchantOrderLine {
+  product_id: string; name: string; quantity: number; unit: string
+  unit_price: string; line_total: string
+}
+export interface MerchantOrder {
+  id: string; consumer_order_id: string; store_id: string; store_name: string
+  status: string; subtotal_amount: string; created_at: string
+  shipping_carrier: string | null; shipping_tracking: string | null
+  shipped_at: string | null; completed_at: string | null
+  recipient: { name: string; phone: string; address: string; buyer_note: string | null } | null
+  items: MerchantOrderLine[]
+}
+
 const KEY = 'xianlinji.merchant.access'
 export const merchantSession = reactive({
   token: sessionStorage.getItem(KEY) || '',
@@ -97,4 +110,8 @@ export const merchantApi = {
   },
   adjustStock: (id: string, data: { request_id: string; delta: number; reason: string }) => request<Movement>(`/products/${id}/inventory`, { method: 'POST', body: JSON.stringify(data) }),
   movements: (id: string) => request<Page<Movement>>(`/products/${id}/inventory?limit=30`),
+  orders: () => request<Page<MerchantOrder>>("/orders?limit=100"),
+  shipOrder: (id: string, carrier: string, tracking_number: string) => request<MerchantOrder>(`/orders/${id}/ship`, {
+    method: "POST", body: JSON.stringify({carrier, tracking_number}),
+  }),
 }

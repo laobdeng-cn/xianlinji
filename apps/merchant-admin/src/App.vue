@@ -9,10 +9,10 @@ const keyword = ref('')
 const showMobileMenu = ref(false)
 const navigation = [
   { label: '工作台', icon: 'grid', path: '/' },
-  { label: '订单管理', icon: 'bag' },
+  { label: '订单管理', icon: 'bag', path: '/orders' },
   { label: '商品管理', icon: 'package', path: '/products' },
   { label: '库存管理', icon: 'chart', path: '/inventory' },
-  { label: '配送履约', icon: 'truck' },
+  { label: '配送履约', icon: 'truck', path: '/orders' },
   { label: '营销中心', icon: 'tag' },
   { label: '数据分析', icon: 'chart' },
   { label: '店铺信息', icon: 'store', path: '/store' },

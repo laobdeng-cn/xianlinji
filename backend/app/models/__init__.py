@@ -9,6 +9,7 @@ from app.models.store import Store
 from app.models.user import User
 from app.models.consumer_address import ConsumerAddress
 from app.models.order import ConsumerOrder, MerchantOrder, OrderItem
+from app.models.payment_notification import PaymentNotification
 from app.models.qualification import QualificationApplication, QualificationDocument
 
-__all__ = ["User", "Merchant", "Store", "Category", "Product", "ProductReviewEvent", "InventoryMovement", "QualificationApplication", "QualificationDocument", "ConsumerAddress", "ConsumerOrder", "MerchantOrder", "OrderItem"]
+__all__ = ["User", "Merchant", "Store", "Category", "Product", "ProductReviewEvent", "InventoryMovement", "QualificationApplication", "QualificationDocument", "ConsumerAddress", "ConsumerOrder", "MerchantOrder", "OrderItem", "PaymentNotification"]

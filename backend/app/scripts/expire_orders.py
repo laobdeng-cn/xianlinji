@@ -23,7 +23,7 @@ def main() -> None:
     now = datetime.now(timezone.utc)
     with SessionLocal() as db:
         count = db.scalar(select(func.count(ConsumerOrder.id)).where(
-            ConsumerOrder.status == "pending_payment", ConsumerOrder.expires_at <= now,
+            ConsumerOrder.status == "pending_payment", ConsumerOrder.payment_initiated_at.is_(None), ConsumerOrder.expires_at <= now,
         )) or 0
         if not args.apply:
             print(f"待释放超时订单: {count}；未修改数据库。")
@@ -36,6 +36,7 @@ def main() -> None:
             with db.begin():
                 order = db.scalar(select(ConsumerOrder).where(
                     ConsumerOrder.status == "pending_payment",
+                    ConsumerOrder.payment_initiated_at.is_(None),
                     ConsumerOrder.expires_at <= datetime.now(timezone.utc),
                 ).order_by(ConsumerOrder.expires_at, ConsumerOrder.id).with_for_update(skip_locked=True).limit(1))
                 if order is None:
