@@ -67,7 +67,7 @@ async def wechat_callback(request: Request, db: Db):
     safe_transaction = raw_transaction if isinstance(raw_transaction, str) and len(raw_transaction) <= 64 else None
     trade = data.get("out_trade_no")
     if not isinstance(trade, str) or not re.fullmatch(r"[0-9a-f]{32}", trade):
-        log_unknown_notification(db, event_id, "invalid_trade_number", data.get("transaction_id"))
+        log_unknown_notification(db, event_id, "invalid_trade_number", safe_transaction)
         db.commit()
         return Response(status_code=204)
     order_id = uuid.UUID(hex=trade)
