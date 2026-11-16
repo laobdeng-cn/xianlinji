@@ -225,6 +225,8 @@ def cancel_order(order_id: uuid.UUID, db: Db, user: Auth):
     if order.status not in ("pending_payment", "cancelled", "expired"):
         raise HTTPException(409, "订单当前不可取消")
     if order.status == "pending_payment":
+        if order.payment_initiated_at is not None:
+            raise HTTPException(409, "已发起微信支付，须由服务端完成查单与关单后才能释放库存")
         close_unpaid_order(db, order, expired=order.expires_at <= datetime.now(timezone.utc))
         db.commit()
     return snapshot(db, order)
