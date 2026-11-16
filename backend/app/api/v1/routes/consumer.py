@@ -126,6 +126,8 @@ def add_address(payload: AddressIn, db: Db, user: Auth):
     if payload.is_default or not existing:
         for entry in existing:
             entry.is_default = False
+        # Flush the old default before setting the new one (partial unique index).
+        db.flush()
     data = payload.model_dump()
     data["is_default"] = payload.is_default or not existing
     address = ConsumerAddress(user_id=user.id, **data)
@@ -148,16 +150,17 @@ def owned_address(db: Session, user_id: uuid.UUID, address_id: uuid.UUID):
 def edit_address(address_id: uuid.UUID, payload: AddressIn, db: Db, user: Auth):
     lock_user(db, user.id)
     address = owned_address(db, user.id, address_id)
+    all_addresses = db.scalars(select(ConsumerAddress).where(
+        ConsumerAddress.user_id == user.id,
+    ).order_by(ConsumerAddress.created_at, ConsumerAddress.id)).all()
     if payload.is_default:
-        for entry in db.scalars(select(ConsumerAddress).where(ConsumerAddress.user_id == user.id)):
+        for entry in all_addresses:
             entry.is_default = False
+        db.flush()
     for key, value in payload.model_dump().items():
         setattr(address, key, value)
-    # Never leave the account with no default address when it still has addresses.
-    if not db.scalar(select(ConsumerAddress.id).where(
-        ConsumerAddress.user_id == user.id, ConsumerAddress.is_default.is_(True),
-    ).limit(1)) and not address.is_default:
-        address.is_default = True
+    if not any(entry.is_default for entry in all_addresses):
+        all_addresses[0].is_default = True
     db.commit()
     db.refresh(address)
     return address
