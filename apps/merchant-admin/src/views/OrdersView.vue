@@ -8,6 +8,10 @@ const orders = ref<MerchantOrder[]>([])
 const filter = ref('all')
 const busyId = ref('')
 const inputs = ref<Record<string, { carrier: string; tracking: string }>>({})
+function shippingForm(id: string) {
+  if (!inputs.value[id]) inputs.value[id] = {carrier:'', tracking:''}
+  return inputs.value[id]!
+}
 const labels: Record<string,string> = {
   pending_payment: '待支付', cancelled: '已取消', expired: '已超时',
   awaiting_fulfillment: '待发货', shipped: '配送中', completed: '已完成',
@@ -57,8 +61,8 @@ onMounted(load)
       <div class="order-bottom"><strong>小计 ¥{{Number(row.subtotal_amount).toFixed(2)}}</strong><span>订单号 {{row.consumer_order_id.slice(0,8)}}…</span></div>
       <div v-if="row.recipient" class="recipient"><strong>收件信息（已核验支付）</strong><div>{{row.recipient.name}} · {{row.recipient.phone}}</div><div>{{row.recipient.address}}</div><div v-if="row.recipient.buyer_note">备注：{{row.recipient.buyer_note}}</div></div>
       <div v-if="row.status==='awaiting_fulfillment'" class="shipment">
-        <label>物流公司 <input v-model="inputs[row.id].carrier" maxlength="80" placeholder="例如 顺丰速运" /></label>
-        <label>运单号 <input v-model="inputs[row.id].tracking" maxlength="100" placeholder="字母/数字/横线" /></label>
+        <label>物流公司 <input v-model="shippingForm(row.id).carrier" maxlength="80" placeholder="例如 顺丰速运" /></label>
+        <label>运单号 <input v-model="shippingForm(row.id).tracking" maxlength="100" placeholder="字母/数字/横线" /></label>
         <button type="button" class="ship-button" :disabled="!!busyId" @click="ship(row)">{{busyId===row.id?'提交中…':'确认发货'}}</button>
       </div>
       <div v-if="row.status==='shipped'||row.status==='completed'" class="shipment-info">物流：{{row.shipping_carrier}} · {{row.shipping_tracking}} <span v-if="row.status==='completed'"> · 消费者已确认收货</span></div>
