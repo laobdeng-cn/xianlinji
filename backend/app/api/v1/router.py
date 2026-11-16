@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from app.api.v1.routes import categories, consumer, merchant, merchant_orders, payments, product_review, products, qualification, stores
+from app.api.v1.routes import categories, consumer, merchant, merchant_orders, payments, product_review, products, qualification, stores, order_followup, payment_investigations
 
 
 api_router = APIRouter(prefix="/api/v1")
@@ -13,6 +13,9 @@ api_router.include_router(merchant.router)
 api_router.include_router(consumer.router)
 api_router.include_router(payments.router)
 api_router.include_router(merchant_orders.router)
+api_router.include_router(order_followup.consumer_router)
+api_router.include_router(order_followup.merchant_router)
+api_router.include_router(payment_investigations.router)
 api_router.include_router(qualification.merchant_router)
 api_router.include_router(qualification.platform_router)
 api_router.include_router(product_review.router)
