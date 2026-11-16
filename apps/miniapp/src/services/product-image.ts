@@ -1,85 +1,61 @@
-/** Preview local HTTP product images without handing HTTP URLs to wx <image>.
+/** Public product image sources for the consumer mini program.
  *
- * Only WeChat DEV builds with a loopback backend use the binary -> local file
- * adapter. Release builds and non-loopback images remain standard HTTPS URLs.
- * Backend serves PUBLIC, approved product images here. Do not use for private
- * qualification documents, credentials, or other authenticated resources.
+ * In the WeChat desktop simulator the API uses loopback HTTP, which must never
+ * be used as a production image host. For development builds download the
+ * public image to a WeChat temporary path first. If that fails, fall back to
+ * the original direct URL so the simulator behaves like Phase 5 (with an HTTP
+ * warning) instead of hiding valid product photos entirely.
+ *
+ * Production uses the URL unchanged and requires the configured HTTPS domain.
  */
 import { imageUrl } from './api'
 
-// Minimal native WeChat FS typing; no global WeChat SDK typings are required
-// by uni-app's shared TypeScript build.
-declare const wx: {
-  env: { USER_DATA_PATH: string }
-  getFileSystemManager(): {
-    writeFile(options: {
-      filePath: string
-      data: ArrayBuffer
-      success(): void
-      fail(error: { errMsg?: string }): void
-    }): void
-  }
-}
-
-const pending = new Map<string, Promise<string>>()
-let fileSequence = 0
+const activeDownloads = new Map<string, Promise<string>>()
 
 function isLoopbackHttp(url: string): boolean {
   return /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//i.test(url)
 }
 
-function localImage(url: string): Promise<string> {
-  const previous = pending.get(url)
-  if (previous) return previous
+function downloadPreview(url: string): Promise<string> {
+  const current = activeDownloads.get(url)
+  if (current) return current
 
-  const task = new Promise<string>((resolve, reject) => {
-    uni.request({
+  const request = new Promise<string>((resolve, reject) => {
+    uni.downloadFile({
       url,
-      method: 'GET',
-      timeout: 12000,
-      responseType: 'arraybuffer',
-      success(res) {
-        if (res.statusCode !== 200 || !(res.data instanceof ArrayBuffer)) {
-          reject(new Error('商品图片请求失败或返回的不是图片数据'))
-          return
+      success(result) {
+        if (result.statusCode === 200 && result.tempFilePath) {
+          resolve(result.tempFilePath)
+        } else {
+          reject(new Error('商品图片下载未返回有效的本地文件（HTTP ' + result.statusCode + '）'))
         }
-        const headers = res.header as Record<string, string>
-        const mime = String(headers['content-type'] || headers['Content-Type'] || '').toLowerCase()
-        const type = /^image\/(jpeg|jpg|png|webp)(?:;|$)/.exec(mime)
-        if (!type || res.data.byteLength > 8 * 1024 * 1024) {
-          reject(new Error('商品图片格式无效或超过 8MB'))
-          return
-        }
-        const extension = type[1] === 'jpeg' || type[1] === 'jpg' ? 'jpg' : type[1]
-        // #ifdef MP-WEIXIN
-        const localPath = `${wx.env.USER_DATA_PATH}/xlj-preview-${Date.now()}-${++fileSequence}.${extension}`
-        wx.getFileSystemManager().writeFile({
-          filePath: localPath,
-          data: res.data,
-          success() { resolve(localPath) },
-          fail(error) { reject(new Error(error.errMsg || '本地图片写入失败')) }
-        })
-        // #endif
-        // #ifndef MP-WEIXIN
-        reject(new Error('此平台不支持本地图片文件写入'))
-        // #endif
       },
-      fail(error) { reject(new Error(error.errMsg || '商品图片请求失败')) }
+      fail(error) {
+        reject(new Error(error.errMsg || '商品图片下载失败'))
+      }
     })
   })
-  pending.set(url, task)
-  // Remove failures so the user can retry on a later page visit.
-  task.catch(() => { if (pending.get(url) === task) pending.delete(url) })
-  return task
+  activeDownloads.set(url, request)
+  // Do not retain temporary file paths indefinitely or cache an error.
+  const release = () => { if (activeDownloads.get(url) === request) activeDownloads.delete(url) }
+  request.then(release, release)
+  return request
 }
 
 export async function productImageSource(path: string | null | undefined): Promise<string> {
-  const absolute = imageUrl(path)
-  if (!absolute) return ''
+  const url = imageUrl(path)
+  if (!url) return ''
+
   // #ifdef MP-WEIXIN
-  if (import.meta.env.DEV && isLoopbackHttp(absolute)) {
-    return localImage(absolute)
+  if (import.meta.env.DEV && isLoopbackHttp(url)) {
+    try {
+      return await downloadPreview(url)
+    } catch (error) {
+      console.warn('[鲜邻集] 小程序模拟器本地图片下载失败，回退到原始 HTTP 图片地址', error)
+      return url
+    }
   }
   // #endif
-  return absolute
+
+  return url
 }
