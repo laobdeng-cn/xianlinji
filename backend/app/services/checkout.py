@@ -43,6 +43,8 @@ def snapshot(db: Session, order: ConsumerOrder) -> dict:
         result.append({
             "id": child.id, "store_id": child.store_id, "store_name": child.store_name_snapshot,
             "status": child.status, "subtotal_amount": child.subtotal_amount,
+            "shipping_carrier": child.shipping_carrier, "shipping_tracking": child.shipping_tracking,
+            "shipped_at": child.shipped_at, "completed_at": child.completed_at,
             "items": [{
                 "id": line.id, "product_id": line.product_id,
                 "name": line.product_name_snapshot, "unit": line.unit_snapshot,
