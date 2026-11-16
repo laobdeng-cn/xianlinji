@@ -186,5 +186,5 @@ class WechatPay:
             if not isinstance(decoded, dict):
                 raise GatewayError("Invalid callback payload")
             return event_id, decoded
-        except (ValueError, TypeError, KeyError, InvalidTag) as exc:
+        except (ValueError, binascii.Error, TypeError, KeyError, InvalidTag) as exc:
             raise GatewayError("Invalid encrypted WeChat Pay callback") from exc
