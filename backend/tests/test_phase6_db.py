@@ -5,9 +5,16 @@ Never run against a real merchant/consumer database.
 """
 
 import os
+import subprocess
+import sys
 import unittest
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from pathlib import Path
+
+from sqlalchemy import select
 
 from fastapi.testclient import TestClient
 
@@ -17,6 +24,8 @@ from app.main import app
 from app.models.category import Category
 from app.models.consumer_address import ConsumerAddress
 from app.models.merchant import Merchant
+from app.models.inventory_movement import InventoryMovement
+from app.models.order import ConsumerOrder
 from app.models.product import Product
 from app.models.store import Store
 from app.models.user import User
@@ -146,6 +155,84 @@ class OrderDatabaseTests(unittest.TestCase):
         self.assertEqual(addresses.status_code,200)
         self.assertEqual(sum(1 for a in addresses.json() if a["is_default"]),1)
         self.assertEqual(next(a["id"] for a in addresses.json() if a["is_default"]),create.json()["id"])
+
+
+    def movement_deltas(self, product_id):
+        with SessionLocal() as db:
+            rows = db.scalars(select(InventoryMovement).where(
+                InventoryMovement.product_id == product_id
+            ).order_by(InventoryMovement.created_at, InventoryMovement.id)).all()
+            return sorted(row.delta for row in rows)
+
+    def test_simultaneous_cancel_releases_stock_once(self):
+        order = self.client.post("/api/v1/consumer/orders", json=self.payload(), headers=self.headers)
+        self.assertEqual(order.status_code, 201, order.text)
+        self.assertEqual(self.stock(self.products[0]), 3)
+        url = "/api/v1/consumer/orders/" + order.json()["id"] + "/cancel"
+
+        def cancel():
+            with TestClient(app) as client:
+                return client.post(url, headers=self.headers)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: cancel(), (1, 2)))
+        self.assertTrue(all(result.status_code == 200 for result in results), [r.text for r in results])
+        self.assertTrue(all(result.json()["status"] == "cancelled" for result in results))
+        self.assertEqual(self.stock(self.products[0]), 5)
+        # One -2 reservation and exactly one +2 release, not two releases.
+        self.assertEqual(self.movement_deltas(self.products[0]), [-2, 2])
+
+    def test_expire_script_dry_run_and_repeat_are_idempotent(self):
+        order = self.client.post("/api/v1/consumer/orders", json=self.payload(), headers=self.headers)
+        self.assertEqual(order.status_code, 201, order.text)
+        order_id = uuid.UUID(order.json()["id"])
+        self.assertEqual(self.stock(self.products[0]), 3)
+        with SessionLocal() as db:
+            record = db.get(ConsumerOrder, order_id)
+            record.expires_at = datetime.now(timezone.utc) - timedelta(seconds=3)
+            db.commit()
+        command = [sys.executable, "-m", "app.scripts.expire_orders"]
+        cwd = Path(__file__).resolve().parents[1]
+
+        dry = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=25, check=True)
+        self.assertIn("待释放超时订单:", dry.stdout)
+        self.assertEqual(self.stock(self.products[0]), 3, "dry run must not release stock")
+
+        first = subprocess.run(command + ["--apply"], cwd=cwd, capture_output=True,
+                               text=True, timeout=25, check=True)
+        self.assertIn("本次已释放 1 个超时订单", first.stdout)
+        self.assertEqual(self.stock(self.products[0]), 5)
+        detail = self.client.get("/api/v1/consumer/orders/" + str(order_id), headers=self.headers)
+        self.assertEqual(detail.status_code, 200, detail.text)
+        self.assertEqual(detail.json()["status"], "expired")
+        self.assertEqual(detail.json()["stores"][0]["status"], "expired")
+
+        second = subprocess.run(command + ["--apply"], cwd=cwd, capture_output=True,
+                                text=True, timeout=25, check=True)
+        self.assertIn("本次已释放 0 个超时订单", second.stdout)
+        self.assertEqual(self.stock(self.products[0]), 5)
+        self.assertEqual(self.movement_deltas(self.products[0]), [-2, 2])
+
+    def test_multi_store_cancel_releases_each_product_once(self):
+        payload = self.payload([
+            {"product_id": str(self.products[0]), "quantity": 1},
+            {"product_id": str(self.products[1]), "quantity": 2},
+        ])
+        result = self.client.post("/api/v1/consumer/orders", json=payload, headers=self.headers)
+        self.assertEqual(result.status_code, 201, result.text)
+        self.assertEqual([self.stock(p) for p in self.products], [4, 1])
+        url = "/api/v1/consumer/orders/" + result.json()["id"] + "/cancel"
+        denied = self.client.post(url, headers=self.other_headers)
+        self.assertEqual(denied.status_code, 404)
+        self.assertEqual([self.stock(p) for p in self.products], [4, 1])
+
+        for _ in range(2):
+            cancel = self.client.post(url, headers=self.headers)
+            self.assertEqual(cancel.status_code, 200, cancel.text)
+            self.assertEqual(cancel.json()["status"], "cancelled")
+        self.assertEqual([self.stock(p) for p in self.products], [5, 3])
+        self.assertEqual(self.movement_deltas(self.products[0]), [-1, 1])
+        self.assertEqual(self.movement_deltas(self.products[1]), [-2, 2])
 
 
 if __name__ == "__main__":
