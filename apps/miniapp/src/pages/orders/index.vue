@@ -15,6 +15,7 @@
           <view v-if="store.status==='shipped'" class="confirm" @tap="receipt(store.id)">确认收货</view>
         </view>
         <view class="total-line"><text>总计 ¥{{yuan(order.total_amount)}}</text><view class="actions"><text v-if="order.status==='pending_payment' && paymentEnabled" class="pay" @tap="pay(order.id)">微信支付</text><text v-if="order.status==='pending_payment'" class="cancel" @tap="cancel(order.id)">取消订单</text></view></view>
+        <view class="detail-link" @tap="openDetail(order.id)">查看订单详情、物流与售后 ›</view>
         <text class="date">创建于 {{formatTime(order.created_at)}} · {{order.status==='pending_payment'?'付款截止 '+formatTime(order.expires_at):'当前状态 '+statusText(order.status)}}</text>
       </view>
     </view>
@@ -82,6 +83,7 @@ function receipt(id:string){
   catch(e){uni.showToast({title:e instanceof Error?e.message:'确认失败',icon:'none'})}
  }})
 }
+function openDetail(id:string){uni.navigateTo({url:'/pages/orders/detail?id='+encodeURIComponent(id)})}
 function home(){uni.reLaunch({url:'/pages/index/index'})}
 onLoad(()=>{})
 onShow(load)
@@ -98,5 +100,6 @@ onShow(load)
 .actions{display:flex;gap:12rpx;flex-wrap:wrap;justify-content:flex-end}
 .pay,.confirm{font-size:23rpx;color:#fff;background:#147e43;border-radius:25rpx;padding:12rpx 20rpx}
 .confirm{display:inline-block;margin:10rpx 0}
+.detail-link{padding:16rpx 0;text-align:right;color:#157f49;font-size:23rpx}
 .tracking{display:block;color:#62866e;font-size:22rpx;padding:10rpx 0}
 </style>
