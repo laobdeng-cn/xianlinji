@@ -64,6 +64,7 @@ class OrderDatabaseTests(unittest.TestCase):
             db.add_all([product1,product2,address])
             db.commit()
             self.user_id, self.other_id = buyer.id, stranger.id
+            self.owner_id, self.merchant_id = owner.id, merchant.id
             self.products = [product1.id,product2.id]
             self.stores = [store1.id,store2.id]
             self.address_id = address.id
