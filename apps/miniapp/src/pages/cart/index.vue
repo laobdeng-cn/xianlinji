@@ -9,7 +9,7 @@
       <view class="hint">已根据公开商品 API 刷新价格与库存，未上架商品不可结算。</view>
       <view v-for="item in items" :key="item.productId" class="cart-row surface">
         <view class="pic" @tap="detail(item.productId)">
-          <ProductCover :src="item.imageUrl" :name="item.name" :emoji-size="77" />
+          <ProductCover :src="item.imageUrl" :name="item.name" :emoji-size="77" style="display:block;width:100%;height:100%" />
         </view>
         <view class="content">
           <text class="title" @tap="detail(item.productId)">{{item.name}}</text>
