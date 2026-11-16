@@ -30,6 +30,8 @@ def main() -> None:
             return
         # One transaction per order, so one inconsistent record cannot roll back all.
         completed = 0
+        # The dry-run count already opened a read transaction.
+        db.rollback()
         while True:
             with db.begin():
                 order = db.scalar(select(ConsumerOrder).where(
