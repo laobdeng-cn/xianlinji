@@ -4,6 +4,7 @@ Never trust the miniapp's requestPayment callback as proof of settlement.
 Requires explicit activation, merchant RSA key and pinned WeChat Pay public key.
 """
 import base64
+import binascii
 import json
 import re
 import secrets
