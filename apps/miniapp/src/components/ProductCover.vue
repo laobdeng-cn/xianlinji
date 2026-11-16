@@ -7,7 +7,7 @@
 
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { produceEmoji } from '@/services/api'
+import { produceEmoji, imageUrl } from '@/services/api'
 import { productImageSource } from '@/services/product-image'
 
 const props = withDefaults(defineProps<{
@@ -31,7 +31,20 @@ watch(() => props.src, async src => {
   }
 }, { immediate: true })
 
-function onError() { resolved.value = '' }
+function onError() {
+  const original = imageUrl(props.src)
+  // The downloaded temp path may be unusable on some simulator versions.
+  // Fall back to the previously working original only in local dev builds.
+  // #ifdef MP-WEIXIN
+  if (import.meta.env.DEV && /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//i.test(original)
+      && resolved.value !== original) {
+    console.warn('[鲜邻集] 本地临时图片无法显示，回退到模拟器 HTTP 图片预览')
+    resolved.value = original
+    return
+  }
+  // #endif
+  resolved.value = ''
+}
 </script>
 
 <style scoped>
