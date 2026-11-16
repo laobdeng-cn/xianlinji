@@ -27,7 +27,12 @@ import {yuan} from '@/services/api'
 const orders=ref<ConsumerOrder[]>([])
 const loading=ref(true)
 const error=ref('')
-function formatTime(value:string){return value.replace('T',' ').slice(0,16)}
+function formatTime(value:string){
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '时间未知'
+  const pad = (n:number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
 function statusText(value:string){return ({pending_payment:'待支付（测试）',cancelled:'已取消',expired:'已超时',paid:'已支付'} as Record<string,string>)[value]||value}
 async function load(){
  if(!isLoggedIn()){loading.value=false;uni.navigateTo({url:'/pages/auth/login'});return}
