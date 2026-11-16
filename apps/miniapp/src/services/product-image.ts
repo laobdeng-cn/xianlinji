@@ -7,6 +7,20 @@
  */
 import { imageUrl } from './api'
 
+// Minimal native WeChat FS typing; no global WeChat SDK typings are required
+// by uni-app's shared TypeScript build.
+declare const wx: {
+  env: { USER_DATA_PATH: string }
+  getFileSystemManager(): {
+    writeFile(options: {
+      filePath: string
+      data: ArrayBuffer
+      success(): void
+      fail(error: { errMsg?: string }): void
+    }): void
+  }
+}
+
 const pending = new Map<string, Promise<string>>()
 let fileSequence = 0
 
