@@ -6,14 +6,9 @@
  * WeChat simulator: 127.0.0.1 refers to the Mac running Developer Tools.
  * Real devices: set VITE_API_BASE_URL to an accessible LAN/HTTPS host.
  */
+let defaultBase = 'http://127.0.0.1:8000'
 // #ifdef H5
-const defaultBase = ''
-// #endif
-// #ifdef MP-WEIXIN
-const defaultBase = 'http://127.0.0.1:8000'
-// #endif
-// #ifndef H5 || MP-WEIXIN
-const defaultBase = 'http://127.0.0.1:8000'
+defaultBase = ''
 // #endif
 
 export const API_BASE = String(import.meta.env.VITE_API_BASE_URL || defaultBase).replace(/\/+$/, '')
