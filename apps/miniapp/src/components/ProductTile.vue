@@ -1,7 +1,7 @@
 <template>
   <view class="product-tile" @tap="open">
     <view class="tile-image">
-      <ProductCover :src="product.image_url" :name="product.name" :emoji-size="115" />
+      <ProductCover :src="product.image_url" :name="product.name" :emoji-size="115" style="display:block;width:100%;height:100%" />
       <text class="origin" v-if="product.origin_place">{{ product.origin_place }}直供</text>
     </view>
     <view class="tile-body">
