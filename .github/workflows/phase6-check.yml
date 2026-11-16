@@ -88,6 +88,7 @@ jobs:
       - run: python -m alembic upgrade head
       - run: python -m unittest discover -s tests -p 'test_phase6_db.py' -v
       - run: python -m unittest discover -s tests -p 'test_phase6b_db.py' -v
+      - run: python -m unittest discover -s tests -p 'test_phase6b2_db.py' -v
 
   merchant-admin:
     runs-on: ubuntu-latest
