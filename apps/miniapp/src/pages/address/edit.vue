@@ -25,7 +25,7 @@ function setDefault(e:any){form.is_default=!!e.detail.value}
 onLoad(async params=>{
   if(typeof params?.id!=='string')return
   id.value=params.id
-  try{const addresses=await fetchAddresses();const a=addresses.find(x=>x.id===id.value);if(a)Object.assign(form,a)}
+  try{const addresses=await fetchAddresses();const a=addresses.find(x=>x.id===id.value);if(a){form.recipient_name=a.recipient_name;form.recipient_phone=a.recipient_phone;form.province=a.province;form.city=a.city;form.district=a.district;form.detail=a.detail;form.is_default=a.is_default}}
   catch(e){uni.showToast({title:e instanceof Error?e.message:'加载失败',icon:'none'})}
 })
 async function save(){
