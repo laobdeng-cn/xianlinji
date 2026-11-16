@@ -31,7 +31,7 @@ def after_sale_snapshot(db: Session, row: AfterSaleRequest | None) -> dict | Non
     return {
         "id": row.id, "merchant_order_id": row.merchant_order_id,
         "status": row.status, "reason": row.reason,
-        "requested_amount": row.requested_amount,
+        "requested_amount": str(row.requested_amount),
         "created_at": row.created_at,
         "review_note": row.review_note, "reviewed_at": row.reviewed_at,
         "events": [{
