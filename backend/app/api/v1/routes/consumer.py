@@ -18,7 +18,7 @@ from app.core.consumer_auth import create_consumer_token, get_current_consumer
 from app.core.security import hash_password, verify_password
 from app.db.session import get_db
 from app.models.consumer_address import ConsumerAddress
-from app.models.order import ConsumerOrder
+from app.models.order import ConsumerOrder, MerchantOrder
 from app.models.user import User
 from app.schemas.consumer import (
     AddressIn, AddressOut, ConsumerProfileOut, ConsumerTokenOut,
@@ -230,3 +230,28 @@ def cancel_order(order_id: uuid.UUID, db: Db, user: Auth):
         close_unpaid_order(db, order, expired=order.expires_at <= datetime.now(timezone.utc))
         db.commit()
     return snapshot(db, order)
+
+
+@router.post("/merchant-orders/{merchant_order_id}/confirm-receipt", response_model=OrderOut)
+def confirm_receipt(merchant_order_id: uuid.UUID, db: Db, user: Auth):
+    # Restrict by parent ownership before retrieving any delivery details.
+    visible = db.scalar(select(MerchantOrder).join(
+        ConsumerOrder, MerchantOrder.consumer_order_id == ConsumerOrder.id,
+    ).where(MerchantOrder.id == merchant_order_id, ConsumerOrder.user_id == user.id))
+    if visible is None:
+        raise HTTPException(404, "订单不存在")
+    parent = db.scalar(select(ConsumerOrder).where(
+        ConsumerOrder.id == visible.consumer_order_id,
+        ConsumerOrder.user_id == user.id,
+    ).with_for_update())
+    child = db.scalar(select(MerchantOrder).where(MerchantOrder.id == merchant_order_id).with_for_update())
+    if parent is None or child is None or parent.status != "paid":
+        raise HTTPException(409, "订单尚未验证支付成功")
+    if child.status == "completed":
+        return snapshot(db, parent)
+    if child.status != "shipped":
+        raise HTTPException(409, "商品尚未发货，不能确认收货")
+    child.status = "completed"
+    child.completed_at = datetime.now(timezone.utc)
+    db.commit()
+    return snapshot(db, parent)
