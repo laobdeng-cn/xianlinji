@@ -8,7 +8,7 @@
 </template>
 
 <script setup lang="ts">
-defineProps<{ current: string }>()
+const props = defineProps<{ current: string }>()
 const tabs = [
   { key: 'home', label: '首页', icon: '⌂', url: '/pages/index/index' },
   { key: 'category', label: '分类', icon: '▦', url: '/pages/category/index' },
@@ -17,7 +17,7 @@ const tabs = [
   { key: 'mine', label: '我的', icon: '♙', url: '/pages/mine/index' }
 ]
 function go(url: string, key: string) {
-  if (key === (getCurrentPages().slice(-1)[0]?.route || '').split('/')[1]) return
+  if (key === props.current) return
   uni.reLaunch({ url })
 }
 </script>
