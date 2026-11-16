@@ -22,6 +22,14 @@ export interface Movement {
   quantity_before: number; quantity_after: number; reason: string; created_at: string
 }
 
+export interface LogisticsMilestone { id: string; event_type: string; description: string; source: string; created_at: string }
+export interface AfterSaleHistory { id: string; action: string; note: string | null; created_at: string }
+export interface AfterSaleRequest {
+  id: string; merchant_order_id: string; status: 'requested'|'approved_pending_refund'|'rejected'
+  reason: string; requested_amount: string; created_at: string
+  review_note: string | null; reviewed_at: string | null
+  events: AfterSaleHistory[]; funds_settled: false; notice: string
+}
 export interface MerchantOrderLine {
   product_id: string; name: string; quantity: number; unit: string
   unit_price: string; line_total: string
@@ -32,6 +40,7 @@ export interface MerchantOrder {
   shipping_carrier: string | null; shipping_tracking: string | null
   shipped_at: string | null; completed_at: string | null
   recipient: { name: string; phone: string; address: string; buyer_note: string | null } | null
+  logistics: LogisticsMilestone[]; after_sale: AfterSaleRequest | null
   items: MerchantOrderLine[]
 }
 
@@ -111,6 +120,16 @@ export const merchantApi = {
   adjustStock: (id: string, data: { request_id: string; delta: number; reason: string }) => request<Movement>(`/products/${id}/inventory`, { method: 'POST', body: JSON.stringify(data) }),
   movements: (id: string) => request<Page<Movement>>(`/products/${id}/inventory?limit=30`),
   orders: () => request<Page<MerchantOrder>>("/orders?limit=100"),
+  orderDetail: (id:string) => request<MerchantOrder>(`/orders/${id}`),
+  addLogisticsEvent: (id:string, event_type:string, description:string) =>
+    request<{items:LogisticsMilestone[]}>(`/orders/${id}/logistics`, {
+      method:'POST', body:JSON.stringify({event_type,description}),
+    }),
+  afterSales: () => request<Page<AfterSaleRequest>>('/after-sales?limit=100'),
+  reviewAfterSale: (id:string, decision:'approved'|'rejected', note:string) =>
+    request<AfterSaleRequest>(`/after-sales/${id}/review`, {
+      method:'POST', body:JSON.stringify({decision,note}),
+    }),
   shipOrder: (id: string, carrier: string, tracking_number: string) => request<MerchantOrder>(`/orders/${id}/ship`, {
     method: "POST", body: JSON.stringify({carrier, tracking_number}),
   }),
