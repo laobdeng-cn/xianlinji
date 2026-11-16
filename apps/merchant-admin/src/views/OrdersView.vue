@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { merchantApi, type MerchantOrder } from '../api/merchant'
 
+const route = useRoute()
 const loading = ref(true)
 const error = ref('')
 const orders = ref<MerchantOrder[]>([])
-const filter = ref('all')
+const filter = ref(route.path === '/fulfillment' ? 'awaiting_fulfillment' : 'all')
+watch(() => route.path, path => { filter.value = path === '/fulfillment' ? 'awaiting_fulfillment' : 'all' })
 const busyId = ref('')
 const inputs = ref<Record<string, { carrier: string; tracking: string }>>({})
 function shippingForm(id: string) {
@@ -45,7 +48,7 @@ onMounted(load)
 <template>
   <div class="page-flow fulfillment">
     <div class="page-heading">
-      <div><span class="eyebrow">ORDERS · 履约中心</span><h1>订单管理</h1><p>仅展示当前商家所属店铺的订单；支付状态由服务端微信支付验签结果决定。</p></div>
+      <div><span class="eyebrow">ORDERS · 履约中心</span><h1>{{ route.path === '/fulfillment' ? '配送履约' : '订单管理' }}</h1><p>仅展示当前商家所属店铺的订单；支付状态由服务端微信支付验签结果决定。</p></div>
       <button class="btn" type="button" @click="load">刷新订单</button>
     </div>
     <div class="notice">安全规则：待支付、已取消、已超时的订单禁止发货。只有“待发货”状态可录入真实承运人和运单号。支付/退款对账尚需正式商户环境联调。</div>
