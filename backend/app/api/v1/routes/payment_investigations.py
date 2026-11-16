@@ -102,7 +102,7 @@ def signed_recheck(order_id: uuid.UUID, db: Db, admin: Admin):
     except GatewayError as exc:
         db.rollback()
         raise HTTPException(502, "微信支付查询失败，订单和库存保持不变") from exc
-    if remote.get("out_trade_no") != order.id.hex or remote.get("mchid") != gateway.mchid:
+    if remote.get("out_trade_no") != order.id.hex or remote.get("mchid") != gateway.mchid or remote.get("appid") != gateway.appid:
         db.rollback()
         raise HTTPException(502, "微信支付返回的订单号或商户号不匹配，拒绝更新")
     state = str(remote.get("trade_state", ""))[:32]
