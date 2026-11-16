@@ -73,7 +73,7 @@ async def wechat_callback(request: Request, db: Db):
     order_id = uuid.UUID(hex=trade)
     order = db.scalar(select(ConsumerOrder).where(ConsumerOrder.id == order_id).with_for_update())
     if not order:
-        log_unknown_notification(db, event_id, "order_not_found", data.get("transaction_id"))
+        log_unknown_notification(db, event_id, "order_not_found", safe_transaction)
         db.commit()
         return Response(status_code=204)
     apply_verified_payment(db, order, data, merchant_id=gateway.mchid, appid=gateway.appid, event_id=event_id)
