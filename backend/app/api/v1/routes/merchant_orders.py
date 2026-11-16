@@ -11,6 +11,9 @@ from sqlalchemy.orm import Session
 from app.core.security import MerchantIdentity, get_current_merchant
 from app.db.session import get_db
 from app.models.order import ConsumerOrder, MerchantOrder, OrderItem
+from app.models.logistics import LogisticsEvent
+from app.models.after_sales import AfterSaleRequest
+from app.services.order_followup import logistics_history, after_sale_for_child
 from app.models.store import Store
 
 router = APIRouter(prefix="/merchant/orders", tags=["商家订单"])
@@ -44,6 +47,7 @@ def detail(db: Session, row: MerchantOrder):
         "created_at": row.created_at,
         "shipping_carrier": row.shipping_carrier, "shipping_tracking": row.shipping_tracking,
         "shipped_at": row.shipped_at, "completed_at": row.completed_at,
+        "logistics": logistics_history(db, row.id), "after_sale": after_sale_for_child(db, row.id),
         "recipient": ({
             "name": parent.recipient_name, "phone": parent.recipient_phone,
             "address": " ".join([parent.province,parent.city,parent.district,parent.address_detail]),
@@ -84,9 +88,16 @@ def ship_order(merchant_order_id: uuid.UUID, payload: ShipmentIn, db: Db, auth: 
         return detail(db, row)
     if row.status != "awaiting_fulfillment":
         raise HTTPException(409, "当前订单状态不可发货或已使用其他运单发货")
+    if db.scalar(select(AfterSaleRequest.id).where(
+        AfterSaleRequest.merchant_order_id == row.id,
+        AfterSaleRequest.status.in_(("requested", "approved_pending_refund")),
+    )):
+        raise HTTPException(409, "该订单存在待处理或已同意的售后申请，暂不可发货")
     row.status = "shipped"
     row.shipping_carrier = payload.carrier
     row.shipping_tracking = payload.tracking_number
     row.shipped_at = datetime.now(timezone.utc)
+    db.add(LogisticsEvent(merchant_order_id=row.id, actor_user_id=auth.user.id,
+        event_type="shipped", description="商家已交付承运人，物流单号由商家录入"))
     db.commit()
     return detail(db, row)

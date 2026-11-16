@@ -69,6 +69,10 @@
       }
     },
     {
+      "path": "pages/orders/detail",
+      "style": { "navigationBarTitleText": "订单详情与售后" }
+    },
+    {
       "path": "pages/orders/index",
       "style": {
         "navigationBarTitleText": "我的订单"

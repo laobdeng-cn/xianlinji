@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import { merchantApi, type MerchantOrder } from '../api/merchant'
 
 const route = useRoute()
@@ -61,7 +61,7 @@ onMounted(load)
     <article v-for="row in rows" :key="row.id" class="order">
       <div class="order-top"><div><strong>{{row.store_name}}</strong><small>子订单 {{row.id.slice(0,8)}} · {{dateText(row.created_at)}}</small></div><span class="status" :class="row.status">{{labels[row.status] || row.status}}</span></div>
       <div v-for="item in row.items" :key="item.product_id" class="line"><span>{{item.name}} · {{item.unit}} × {{item.quantity}}</span><strong>¥{{Number(item.line_total).toFixed(2)}}</strong></div>
-      <div class="order-bottom"><strong>小计 ¥{{Number(row.subtotal_amount).toFixed(2)}}</strong><span>订单号 {{row.consumer_order_id.slice(0,8)}}…</span></div>
+      <div class="order-bottom"><strong>小计 ¥{{Number(row.subtotal_amount).toFixed(2)}}</strong><span>订单号 {{row.consumer_order_id.slice(0,8)}}…</span><RouterLink :to="'/orders/'+row.id">查看订单详情与售后 ›</RouterLink></div>
       <div v-if="row.recipient" class="recipient"><strong>收件信息（已核验支付）</strong><div>{{row.recipient.name}} · {{row.recipient.phone}}</div><div>{{row.recipient.address}}</div><div v-if="row.recipient.buyer_note">备注：{{row.recipient.buyer_note}}</div></div>
       <div v-if="row.status==='awaiting_fulfillment'" class="shipment">
         <label>物流公司 <input v-model="shippingForm(row.id).carrier" maxlength="80" placeholder="例如 顺丰速运" /></label>
@@ -85,7 +85,7 @@ onMounted(load)
 .status{border-radius:20px;padding:7px 12px;background:#fff2d8;color:#a26c1b;font-size:12px;font-weight:700}
 .status.awaiting_fulfillment{background:#e6f7e9;color:#1c7840}.status.shipped{background:#e5efff;color:#295da4}.status.completed{background:#e0f0e1;color:#287147}
 .line{padding:9px 0;font-size:14px;color:#496852}.line strong{color:#e8662b}
-.order-bottom{border-top:1px solid #eef2ee;margin-top:10px;padding-top:15px;color:#285a3e}.order-bottom span{font-size:12px;color:#92a194}
+.order-bottom{border-top:1px solid #eef2ee;margin-top:10px;padding-top:15px;color:#285a3e}.order-bottom span{font-size:12px;color:#92a194}.order-bottom a{color:#147e42;font-size:13px;text-decoration:none}
 .recipient{background:#f5faf4;padding:16px;border-radius:10px;color:#42654c;font-size:13px;line-height:1.8;margin-top:16px}
 .shipment{display:flex;gap:12px;flex-wrap:wrap;margin-top:18px;align-items:end}.shipment label{font-size:12px;color:#597b60;display:flex;flex-direction:column;gap:7px}.shipment input{border:1px solid #dbe8dc;border-radius:8px;padding:11px;font-size:14px;min-width:190px}
 .ship-button{padding:12px 22px;border:0;background:#0f7e42;color:white;border-radius:10px;cursor:pointer}.ship-button:disabled{opacity:.45}

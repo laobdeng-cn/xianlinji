@@ -3,6 +3,20 @@ import { ApiError, merchantSession, type QualificationStatus } from './merchant'
 import type { Page } from './catalog'
 import type { MerchantProduct, ProductReviewEvent, ProductReviewStatus } from './merchant'
 
+export interface PaymentAnomaly {
+ id:string; status:string; total_amount:string; created_at:string
+ payment_initiated:boolean; exception_code:string|null
+}
+export interface PaymentAnomalyList {
+ items:PaymentAnomaly[];total:number
+ unlinked_notifications:{id:string;event_id:string;reason:string|null;created_at:string}[]
+ note:string
+}
+export interface PaymentAnomalyDetail extends PaymentAnomaly {
+ investigations:{id:string;remote_state:string;result:string;created_at:string}[]
+ notifications:{id:string;event_id:string;outcome:string;reason:string|null;created_at:string}[]
+}
+export interface PaymentRecheck {order_id:string;remote_state:string;result:string;warning:string}
 export type EntityType = 'company' | 'sole_proprietor' | 'farmer'
 export type ApplicationStatus = 'draft' | 'submitted' | 'approved' | 'rejected'
 export type DocumentType = 'business_license' | 'agriculture_proof' | 'identity_proof'
@@ -70,6 +84,9 @@ export const qualificationApi = {
 }
 
 export const platformApi = {
+  paymentAnomalies:() => request<PaymentAnomalyList>('/payment-anomalies','platform'),
+  paymentAnomalyDetail:(id:string) => request<PaymentAnomalyDetail>(`/payment-anomalies/${id}`,'platform'),
+  paymentRecheck:(id:string) => request<PaymentRecheck>(`/payment-anomalies/${id}/recheck`,'platform',{method:'POST'}),
   login: (email: string, password: string) => request<{ access_token: string }>('/auth/login', 'platform', { method: 'POST', body: JSON.stringify({ email, password }) }),
   me: () => request<{ email: string; role: string }>('/me', 'platform'),
   queue: (status: ApplicationStatus | 'all') => request<Page<QueueItem>>(`/verifications?status=${status}`, 'platform'),

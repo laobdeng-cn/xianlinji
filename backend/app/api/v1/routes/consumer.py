@@ -19,6 +19,7 @@ from app.core.security import hash_password, verify_password
 from app.db.session import get_db
 from app.models.consumer_address import ConsumerAddress
 from app.models.order import ConsumerOrder, MerchantOrder
+from app.models.logistics import LogisticsEvent
 from app.models.user import User
 from app.schemas.consumer import (
     AddressIn, AddressOut, ConsumerProfileOut, ConsumerTokenOut,
@@ -253,5 +254,7 @@ def confirm_receipt(merchant_order_id: uuid.UUID, db: Db, user: Auth):
         raise HTTPException(409, "商品尚未发货，不能确认收货")
     child.status = "completed"
     child.completed_at = datetime.now(timezone.utc)
+    db.add(LogisticsEvent(merchant_order_id=child.id, actor_user_id=user.id,
+        event_type="received", description="消费者确认收货"))
     db.commit()
     return snapshot(db, parent)

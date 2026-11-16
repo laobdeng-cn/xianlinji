@@ -76,6 +76,35 @@ class OrderItemOut(BaseModel):
     line_total: Decimal
 
 
+class LogisticsEventOut(BaseModel):
+    id: uuid.UUID
+    event_type: str
+    description: str
+    created_at: datetime
+    source: str
+
+
+class AfterSaleHistoryOut(BaseModel):
+    id: uuid.UUID
+    action: str
+    note: str | None
+    created_at: datetime
+
+
+class AfterSaleOut(BaseModel):
+    id: uuid.UUID
+    merchant_order_id: uuid.UUID
+    status: str
+    reason: str
+    requested_amount: Decimal
+    created_at: datetime
+    review_note: str | None
+    reviewed_at: datetime | None
+    events: list[AfterSaleHistoryOut]
+    funds_settled: bool
+    notice: str
+
+
 class StoreOrderOut(BaseModel):
     id: uuid.UUID
     store_id: uuid.UUID
@@ -86,6 +115,8 @@ class StoreOrderOut(BaseModel):
     shipping_tracking: str | None = None
     shipped_at: datetime | None = None
     completed_at: datetime | None = None
+    logistics: list[LogisticsEventOut] = []
+    after_sale: AfterSaleOut | None = None
     items: list[OrderItemOut]
 
 

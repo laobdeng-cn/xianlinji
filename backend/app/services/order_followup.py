@@ -1,0 +1,49 @@
+"""Order event and after-sales response DTOs.
+
+All event sources are first-party audit entries, NOT carrier-verified tracking
+or confirmations of refund settlement.
+"""
+import uuid
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models.after_sales import AfterSaleRequest, AfterSaleEvent
+from app.models.logistics import LogisticsEvent
+
+
+def logistics_history(db: Session, child_id: uuid.UUID) -> list[dict]:
+    events = db.scalars(select(LogisticsEvent).where(
+        LogisticsEvent.merchant_order_id == child_id,
+    ).order_by(LogisticsEvent.created_at, LogisticsEvent.id)).all()
+    return [{
+        "id": item.id, "event_type": item.event_type,
+        "description": item.description, "created_at": item.created_at,
+        "source": "merchant_record" if item.event_type != "received" else "customer_confirmation",
+    } for item in events]
+
+
+def after_sale_snapshot(db: Session, row: AfterSaleRequest | None) -> dict | None:
+    if row is None:
+        return None
+    events = db.scalars(select(AfterSaleEvent).where(
+        AfterSaleEvent.request_id == row.id,
+    ).order_by(AfterSaleEvent.created_at, AfterSaleEvent.id)).all()
+    return {
+        "id": row.id, "merchant_order_id": row.merchant_order_id,
+        "status": row.status, "reason": row.reason,
+        "requested_amount": str(row.requested_amount),
+        "created_at": row.created_at,
+        "review_note": row.review_note, "reviewed_at": row.reviewed_at,
+        "events": [{
+            "id": event.id, "action": event.action,
+            "note": event.note, "created_at": event.created_at,
+        } for event in events],
+        "funds_settled": False,
+        "notice": "售后审批不代表退款到账；实际退款接口和微信退款结果对账尚未启用",
+    }
+
+
+def after_sale_for_child(db: Session, child_id: uuid.UUID) -> dict | None:
+    return after_sale_snapshot(db, db.scalar(select(AfterSaleRequest).where(
+        AfterSaleRequest.merchant_order_id == child_id,
+    )))
