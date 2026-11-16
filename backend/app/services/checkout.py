@@ -18,6 +18,7 @@ from app.models.merchant import Merchant
 from app.models.order import ConsumerOrder, MerchantOrder, OrderItem
 from app.models.product import Product
 from app.models.store import Store
+from app.services.order_followup import logistics_history, after_sale_for_child
 from app.schemas.consumer import CreateOrderIn
 
 
@@ -45,6 +46,7 @@ def snapshot(db: Session, order: ConsumerOrder) -> dict:
             "status": child.status, "subtotal_amount": child.subtotal_amount,
             "shipping_carrier": child.shipping_carrier, "shipping_tracking": child.shipping_tracking,
             "shipped_at": child.shipped_at, "completed_at": child.completed_at,
+            "logistics": logistics_history(db, child.id), "after_sale": after_sale_for_child(db, child.id),
             "items": [{
                 "id": line.id, "product_id": line.product_id,
                 "name": line.product_name_snapshot, "unit": line.unit_snapshot,
