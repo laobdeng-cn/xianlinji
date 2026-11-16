@@ -25,9 +25,9 @@
         <text class="delete" @tap="remove(item.productId)">×</text>
       </view>
       <view class="summary surface"><text>商品金额</text><text class="amount">¥{{total}}</text></view>
-      <view class="not-ready">订单结算与微信支付将在后续阶段开放，目前购物车仅保存在当前设备。</view>
+      <view class="not-ready">可以创建待支付测试订单，库存预占 15 分钟；微信支付、配送费用尚未接入。</view>
     </view>
-    <view v-if="items.length" class="cart-footer"><view><text class="total-title">合计</text><text class="total">¥{{total}}</text></view><view class="checkout" @tap="checkout">结算开发中</view></view>
+    <view v-if="items.length" class="cart-footer"><view><text class="total-title">合计</text><text class="total">¥{{total}}</text></view><view class="checkout" :class="{active:canCheckout}" @tap="checkout">{{canCheckout?'去结算（测试）':'暂无可结算商品'}}</view></view>
     <BottomNav current="cart"/>
   </view>
 </template>
@@ -41,13 +41,14 @@ const items=ref<CartItem[]>([])
 const loading=ref(false)
 const count=computed(()=>items.value.reduce((s,i)=>s+i.quantity,0))
 const total=computed(()=>cartTotal(items.value))
+const canCheckout=computed(()=>items.value.some(x=>x.available))
 function update(){items.value=getCart()}
 async function load(){loading.value=true;update();try{items.value=await refreshCart()}finally{loading.value=false}}
 function change(item:CartItem,delta:number){items.value=setCartQuantity(item.productId,item.quantity+delta)}
 function remove(id:string){items.value=removeFromCart(id)}
 function browse(){uni.reLaunch({url:'/pages/index/index'})}
 function detail(id:string){uni.navigateTo({url:'/pages/product/detail?id='+encodeURIComponent(id)})}
-function checkout(){uni.showToast({title:'订单结算功能尚未接入',icon:'none'})}
+function checkout(){if(!canCheckout.value)return uni.showToast({title:'没有可结算商品',icon:'none'});uni.navigateTo({url:'/pages/checkout/index'})}
 onShow(load)
 </script>
 <style scoped>
@@ -75,4 +76,6 @@ onShow(load)
 .total-title{font-size:22rpx;color:#687a6a;margin-right:6rpx}
 .total{color:#f06025;font-size:35rpx;font-weight:900}
 .checkout{background:#d9e5d8;color:#6f866f;border-radius:40rpx;font-size:25rpx;font-weight:700;padding:21rpx 34rpx}
+
+.checkout.active{background:#127f3e;color:#fff}
 </style>
