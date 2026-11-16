@@ -12,6 +12,7 @@ from app.core.security import MerchantIdentity, get_current_merchant
 from app.db.session import get_db
 from app.models.order import ConsumerOrder, MerchantOrder, OrderItem
 from app.models.logistics import LogisticsEvent
+from app.models.after_sales import AfterSaleRequest
 from app.services.order_followup import logistics_history, after_sale_for_child
 from app.models.store import Store
 
@@ -87,6 +88,11 @@ def ship_order(merchant_order_id: uuid.UUID, payload: ShipmentIn, db: Db, auth: 
         return detail(db, row)
     if row.status != "awaiting_fulfillment":
         raise HTTPException(409, "当前订单状态不可发货或已使用其他运单发货")
+    if db.scalar(select(AfterSaleRequest.id).where(
+        AfterSaleRequest.merchant_order_id == row.id,
+        AfterSaleRequest.status.in_(("requested", "approved_pending_refund")),
+    )):
+        raise HTTPException(409, "该订单存在待处理或已同意的售后申请，暂不可发货")
     row.status = "shipped"
     row.shipping_carrier = payload.carrier
     row.shipping_tracking = payload.tracking_number
