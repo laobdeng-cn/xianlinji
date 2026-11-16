@@ -1,7 +1,7 @@
 <template>
   <view class="page-root">
     <view class="section-header"><text class="section-name">我的订单</text><text class="section-more">已创建的订单</text></view>
-    <view class="tip">当前仅支持创建待支付订单与取消。尚未接入微信支付及配送，不会自动完成交易。</view>
+    <view class="tip">{{paymentEnabled ? '微信支付已配置。支付状态以服务器回调和微信查单为准；前端成功提示不代表资金已到账。' : '微信支付未配置，订单只能测试创建与取消，不会产生真实交易。'}}</view>
     <view v-if="loading"><view class="skeleton"/><view class="skeleton"/></view>
     <view v-else-if="error" class="empty-panel"><text class="empty-title">{{error}}</text><view class="link" @tap="load">重试</view></view>
     <view v-else-if="orders.length===0" class="empty-panel"><text class="empty-icon">📦</text><text class="empty-title">还没有订单</text><text class="empty-note">去购物车选择商品试着创建待支付订单</text></view>
@@ -9,10 +9,12 @@
       <view v-for="order in orders" :key="order.id" class="order surface">
         <view class="order-head"><text>订单号 {{order.id.slice(0,8)}}…</text><text class="status">{{statusText(order.status)}}</text></view>
         <view v-for="store in order.stores" :key="store.id" class="store">
-          <text class="store-name">🌿 {{store.store_name}}</text>
+          <text class="store-name">🌿 {{store.store_name}} · {{subStatus(store.status)}}</text>
           <view v-for="item in store.items" :key="item.id" class="line"><text>{{item.name}} × {{item.quantity}}</text><text>¥{{yuan(item.line_total)}}</text></view>
+          <text v-if="store.shipping_tracking" class="tracking">物流：{{store.shipping_carrier}} · {{store.shipping_tracking}}</text>
+          <view v-if="store.status==='shipped'" class="confirm" @tap="receipt(store.id)">确认收货</view>
         </view>
-        <view class="total-line"><text>总计 ¥{{yuan(order.total_amount)}}</text><text v-if="order.status==='pending_payment'" class="cancel" @tap="cancel(order.id)">取消订单</text></view>
+        <view class="total-line"><text>总计 ¥{{yuan(order.total_amount)}}</text><view class="actions"><text v-if="order.status==='pending_payment' && paymentEnabled" class="pay" @tap="pay(order.id)">微信支付</text><text v-if="order.status==='pending_payment'" class="cancel" @tap="cancel(order.id)">取消订单</text></view></view>
         <text class="date">创建于 {{formatTime(order.created_at)}} · {{order.status==='pending_payment'?'付款截止 '+formatTime(order.expires_at):'当前状态 '+statusText(order.status)}}</text>
       </view>
     </view>
@@ -22,9 +24,11 @@
 <script setup lang="ts">
 import {ref} from 'vue'
 import {onLoad,onShow} from '@dcloudio/uni-app'
-import {fetchOrders,cancelOrder,isLoggedIn,type ConsumerOrder} from '@/services/consumer'
+import {fetchOrders,cancelOrder,confirmDelivery,paymentCapabilities,prepareWechatPayment,isLoggedIn,type ConsumerOrder} from '@/services/consumer'
 import {yuan} from '@/services/api'
 const orders=ref<ConsumerOrder[]>([])
+const paymentEnabled=ref(false)
+const paying=ref(false)
 const loading=ref(true)
 const error=ref('')
 function formatTime(value:string){
@@ -33,11 +37,12 @@ function formatTime(value:string){
   const pad = (n:number) => String(n).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
-function statusText(value:string){return ({pending_payment:'待支付（测试）',cancelled:'已取消',expired:'已超时',paid:'已支付'} as Record<string,string>)[value]||value}
+function statusText(value:string){return ({pending_payment:'待支付',cancelled:'已取消',expired:'已超时',paid:'已支付'} as Record<string,string>)[value]||value}
+function subStatus(value:string){return ({pending_payment:'待支付',awaiting_fulfillment:'待发货',shipped:'配送中',completed:'已完成',cancelled:'已取消',expired:'已超时'} as Record<string,string>)[value]||value}
 async function load(){
  if(!isLoggedIn()){loading.value=false;uni.navigateTo({url:'/pages/auth/login'});return}
  loading.value=true;error.value=''
- try{orders.value=(await fetchOrders()).items}
+ try{orders.value=(await fetchOrders()).items;paymentEnabled.value=(await paymentCapabilities()).wechat_pay_enabled}
  catch(e){error.value=e instanceof Error?e.message:'订单加载失败'}
  finally{loading.value=false}
 }
@@ -45,6 +50,36 @@ function cancel(id:string){
  uni.showModal({title:'取消订单',content:'确认取消？预占库存将释放。',success:async r=>{
    if(!r.confirm)return
    try{await cancelOrder(id);await load()}catch(e){uni.showToast({title:e instanceof Error?e.message:'取消失败',icon:'none'})}
+ }})
+}
+
+async function pay(id:string){
+ if(paying.value)return
+ paying.value=true
+ try {
+  const params=await prepareWechatPayment(id)
+  // #ifdef MP-WEIXIN
+  await new Promise<void>((resolve,reject)=>{
+   uni.requestPayment({
+    provider:'wxpay',timeStamp:params.timeStamp,nonceStr:params.nonceStr,
+    package:params.package,signType:params.signType,paySign:params.paySign,
+    success(){resolve()},fail(err){reject(new Error(err.errMsg||'微信付款取消或失败'))}
+   })
+  })
+  // #endif
+  // #ifndef MP-WEIXIN
+  throw new Error('请使用正式微信小程序支付，浏览器不能支付')
+  // #endif
+  uni.showToast({title:'支付处理中，请刷新核对',icon:'none'})
+  await load()
+ }catch(e){uni.showToast({title:e instanceof Error?e.message:'发起微信支付失败',icon:'none',duration:3000});await load()}
+ finally{paying.value=false}
+}
+function receipt(id:string){
+ uni.showModal({title:'确认收货',content:'确认已收到这家店铺的商品？',success:async r=>{
+  if(!r.confirm)return
+  try{await confirmDelivery(id);await load()}
+  catch(e){uni.showToast({title:e instanceof Error?e.message:'确认失败',icon:'none'})}
  }})
 }
 function home(){uni.reLaunch({url:'/pages/index/index'})}
@@ -59,4 +94,9 @@ onShow(load)
 .total-line{display:flex;justify-content:space-between;align-items:center;font-size:28rpx;color:#ef642d;font-weight:900;padding:17rpx 0}.cancel{font-size:23rpx;color:#a65c30;border:1rpx solid #e8c7b1;border-radius:25rpx;padding:12rpx 20rpx}
 .date{display:block;color:#9aaa9c;font-size:20rpx;line-height:1.5}
 .link,.back{color:#157b42;text-align:center;padding:23rpx;font-size:23rpx}
+
+.actions{display:flex;gap:12rpx;flex-wrap:wrap;justify-content:flex-end}
+.pay,.confirm{font-size:23rpx;color:#fff;background:#147e43;border-radius:25rpx;padding:12rpx 20rpx}
+.confirm{display:inline-block;margin:10rpx 0}
+.tracking{display:block;color:#62866e;font-size:22rpx;padding:10rpx 0}
 </style>
