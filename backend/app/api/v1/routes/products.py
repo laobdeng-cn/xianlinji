@@ -99,4 +99,6 @@ def product_image(product_id: uuid.UUID, db: DbSession):
             Store.status == "active", Merchant.status == "approved", Merchant.qualification_status == "approved"))
     if product is None or not product.image_storage_key:
         raise HTTPException(status_code=404, detail="商品图片不存在或尚未公开")
-    return product_images.image_response(product.image_storage_key)
+    # Browser and mini-program public previews use JPEG for widest decoder support.
+    # The merchant-management upload storage remains unchanged (WebP).
+    return product_images.jpeg_preview_response(product.image_storage_key)
