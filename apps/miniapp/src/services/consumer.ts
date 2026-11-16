@@ -61,7 +61,7 @@ async function request<T>(method: 'GET'|'POST'|'PUT'|'DELETE', path: string, bod
   }
   return new Promise((resolve,reject)=>{
     uni.request({
-      url: API_BASE + path, method, header: headers, data: body, timeout: 12000,
+      url: API_BASE + path, method, header: headers, data: body as Record<string, any> | undefined, timeout: 12000,
       success(res) {
         if (res.statusCode >= 200 && res.statusCode < 300) {
           resolve(res.data as T)
