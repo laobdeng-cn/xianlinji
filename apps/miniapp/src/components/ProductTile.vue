@@ -1,8 +1,7 @@
 <template>
   <view class="product-tile" @tap="open">
     <view class="tile-image">
-      <image v-if="product.image_url" :src="imageUrl(product.image_url)" mode="aspectFill" class="photo" />
-      <text v-else class="fallback">{{ produceEmoji(product.name) }}</text>
+      <ProductCover :src="product.image_url" :name="product.name" :emoji-size="115" />
       <text class="origin" v-if="product.origin_place">{{ product.origin_place }}直供</text>
     </view>
     <view class="tile-body">
@@ -16,7 +15,8 @@
   </view>
 </template>
 <script setup lang="ts">
-import { imageUrl, produceEmoji, yuan, type Product } from '@/services/api'
+import { yuan, type Product } from '@/services/api'
+import ProductCover from '@/components/ProductCover.vue'
 import { addToCart } from '@/services/cart'
 const props = defineProps<{ product: Product }>()
 function open() { uni.navigateTo({ url: '/pages/product/detail?id=' + encodeURIComponent(props.product.id) }) }
