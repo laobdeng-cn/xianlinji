@@ -52,6 +52,10 @@ class AfterSalesAndTrackingTests(unittest.TestCase):
         seen = self.client.get(url, headers=self.other_headers)
         self.assertEqual(seen.status_code, 404)
         merchant = self.merchant_headers()
+        shipment_url = "/api/v1/merchant/orders/" + child + "/ship"
+        premature_shipment = self.client.post(shipment_url, headers=merchant,
+            json={"carrier": "顺丰", "tracking_number": "SF1234567"})
+        self.assertEqual(premature_shipment.status_code, 409, premature_shipment.text)
         queue = self.client.get("/api/v1/merchant/after-sales", headers=merchant)
         self.assertEqual(queue.status_code, 200, queue.text)
         self.assertEqual(queue.json()["total"], 1)
@@ -61,6 +65,9 @@ class AfterSalesAndTrackingTests(unittest.TestCase):
         self.assertEqual(reviewed.json()["status"], "approved_pending_refund")
         self.assertFalse(reviewed.json()["funds_settled"])
         self.assertEqual(len(reviewed.json()["events"]), 2)
+        approved_shipment = self.client.post(shipment_url, headers=merchant,
+            json={"carrier": "顺丰", "tracking_number": "SF1234567"})
+        self.assertEqual(approved_shipment.status_code, 409, approved_shipment.text)
         second = self.client.post("/api/v1/merchant/after-sales/" + ticket["id"] + "/review",
             headers=merchant, json={"decision": "rejected", "note": "不应该允许重复审核"})
         self.assertEqual(second.status_code, 409)
