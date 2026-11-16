@@ -7,7 +7,7 @@ import secrets
 from pathlib import Path
 
 from fastapi import HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.core.config import BACKEND_DIR
@@ -61,3 +61,43 @@ def image_response(key: str) -> FileResponse:
         # A product can be unpublished at any moment; don't leave stale public photos cached.
         "Cache-Control": "no-store",
     })
+
+
+
+def jpeg_preview_response(key: str) -> Response:
+    """Render an existing WebP product photo as JPEG for the public catalog.
+
+    The WeChat mini-program's image widget does not reliably decode downloaded
+    local WebP files, especially in the desktop simulator. Serve JPEG bytes and
+    a matching MIME type without modifying the original image or storage key.
+    """
+    if not re.fullmatch(r"[0-9a-f]{48}\\.webp", key):
+        raise HTTPException(status_code=500, detail="商品图片存储编号异常")
+    path = IMAGE_DIR / key
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="商品图片不存在")
+
+    try:
+        with Image.open(path) as image:
+            image.load()
+            # Preserve transparency as white rather than making it black.
+            if "A" in image.getbands() or "transparency" in image.info:
+                transparent = image.convert("RGBA")
+                canvas = Image.new("RGBA", transparent.size, (255, 255, 255, 255))
+                canvas.alpha_composite(transparent)
+                rgb = canvas.convert("RGB")
+            else:
+                rgb = image.convert("RGB")
+            output = io.BytesIO()
+            rgb.save(output, format="JPEG", quality=86, optimize=True)
+    except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError) as exc:
+        raise HTTPException(status_code=500, detail="商品图片解码失败") from exc
+
+    return Response(
+        content=output.getvalue(),
+        media_type="image/jpeg",
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        },
+    )
