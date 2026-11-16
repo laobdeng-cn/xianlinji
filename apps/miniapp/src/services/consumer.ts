@@ -24,6 +24,16 @@ export interface OrderItem {
   quantity: number
   line_total: string
 }
+export interface LogisticsMilestone {
+  id: string; event_type: string; description: string; created_at: string; source: string
+}
+export interface AfterSaleRequest {
+  id: string; merchant_order_id: string; status: 'requested'|'approved_pending_refund'|'rejected'
+  reason: string; requested_amount: string; created_at: string
+  review_note: string | null; reviewed_at: string | null
+  funds_settled: false; notice: string
+  events: {id: string;action:string;note:string|null;created_at:string}[]
+}
 export interface StoreOrder {
   id: string
   store_id: string
@@ -34,6 +44,8 @@ export interface StoreOrder {
   shipping_tracking?: string | null
   shipped_at?: string | null
   completed_at?: string | null
+  logistics: LogisticsMilestone[]
+  after_sale: AfterSaleRequest | null
   items: OrderItem[]
 }
 export interface ConsumerOrder {
@@ -129,6 +141,9 @@ export function paymentCapabilities() {
 }
 export function prepareWechatPayment(id: string) {
   return request<PaymentParameters>('POST','/api/v1/consumer/orders/'+encodeURIComponent(id)+'/wechat-prepay')
+}
+export function requestAfterSale(childId: string, reason: string) {
+  return request<AfterSaleRequest>('POST','/api/v1/consumer/merchant-orders/'+encodeURIComponent(childId)+'/after-sale',{reason})
 }
 export function confirmDelivery(id: string) {
   return request<ConsumerOrder>('POST','/api/v1/consumer/merchant-orders/'+encodeURIComponent(id)+'/confirm-receipt')
