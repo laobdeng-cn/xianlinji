@@ -63,6 +63,8 @@ async def wechat_callback(request: Request, db: Db):
         # No audit of unverified data; never trust caller-provided amounts.
         raise HTTPException(401, "微信支付通知验签或解密失败") from exc
 
+    raw_transaction = data.get("transaction_id")
+    safe_transaction = raw_transaction if isinstance(raw_transaction, str) and len(raw_transaction) <= 64 else None
     trade = data.get("out_trade_no")
     if not isinstance(trade, str) or not re.fullmatch(r"[0-9a-f]{32}", trade):
         log_unknown_notification(db, event_id, "invalid_trade_number", data.get("transaction_id"))
