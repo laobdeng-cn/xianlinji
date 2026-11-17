@@ -24,7 +24,7 @@ from app.models.logistics import LogisticsEvent
 from app.models.order import ConsumerOrder, MerchantOrder
 from app.models.refund import RefundEvent, RefundRecord
 from app.models.user import User
-from test_phase6b_db import PaymentFulfillmentDatabaseTests
+import test_phase6b_db as phase6b_fixtures
 
 
 def safe_test_database() -> bool:
@@ -96,12 +96,12 @@ class VerifiedProviderStub:
 
 @unittest.skipUnless(safe_test_database(), "Only separate E2E sandbox / disposable CI PostgreSQL")
 class Phase6C1EndToEndTests(unittest.TestCase):
-    setUp = PaymentFulfillmentDatabaseTests.setUp
-    payload = PaymentFulfillmentDatabaseTests.payload
-    stock = PaymentFulfillmentDatabaseTests.stock
-    order = PaymentFulfillmentDatabaseTests.order
-    mark_verified_payment = PaymentFulfillmentDatabaseTests.mark_verified_payment
-    paid_provider_data = PaymentFulfillmentDatabaseTests.paid_provider_data
+    setUp = phase6b_fixtures.PaymentFulfillmentDatabaseTests.setUp
+    payload = phase6b_fixtures.PaymentFulfillmentDatabaseTests.payload
+    stock = phase6b_fixtures.PaymentFulfillmentDatabaseTests.stock
+    order = phase6b_fixtures.PaymentFulfillmentDatabaseTests.order
+    mark_verified_payment = phase6b_fixtures.PaymentFulfillmentDatabaseTests.mark_verified_payment
+    paid_provider_data = phase6b_fixtures.PaymentFulfillmentDatabaseTests.paid_provider_data
 
     def merchant_headers(self):
         token, _ = create_access_token(self.owner_id, self.merchant_id)
