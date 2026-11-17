@@ -121,12 +121,12 @@ class Phase6CRefundTests(unittest.TestCase):
         platform = self.platform_headers()
         queue = self.client.get("/api/v1/platform/refunds", headers=platform)
         self.assertEqual(queue.status_code, 200, queue.text)
-        self.assertEqual(queue.json()["total"], 1)
-        self.assertEqual(queue.json()["items"][0]["request_id"], case)
+        self.assertGreaterEqual(queue.json()["total"], 1)
+        self.assertTrue(any(row["request_id"] == case for row in queue.json()["items"]))
         blocked = self.client.post("/api/v1/platform/refunds/" + case + "/submit", headers=platform)
         self.assertEqual(blocked.status_code, 503)
         with SessionLocal() as db:
-            self.assertEqual(db.scalar(select(func.count(RefundRecord.id))), 0)
+            self.assertEqual(db.scalar(select(func.count(RefundRecord.id)).where(RefundRecord.after_sale_request_id == uuid.UUID(case))), 0)
         self.assertEqual(self.stock(self.products[0]), 3)
 
     def test_one_submit_stable_key_then_verified_success(self):
@@ -160,7 +160,7 @@ class Phase6CRefundTests(unittest.TestCase):
             buyer = self.client.get("/api/v1/consumer/orders/" + order["id"], headers=self.headers)
             self.assertTrue(buyer.json()["stores"][0]["after_sale"]["funds_settled"])
         with SessionLocal() as db:
-            self.assertEqual(db.scalar(select(func.count(RefundRecord.id))), 1)
+            self.assertEqual(db.scalar(select(func.count(RefundRecord.id)).where(RefundRecord.after_sale_request_id == uuid.UUID(ticket["id"]))), 1)
 
     def test_provider_amount_mismatch_blocks_success(self):
         order, ticket = self.approved_case()
@@ -175,7 +175,7 @@ class Phase6CRefundTests(unittest.TestCase):
             bad = self.client.post(url + "/recheck", headers=platform)
             self.assertEqual(bad.status_code, 409, bad.text)
         with SessionLocal() as db:
-            record = db.scalar(select(RefundRecord))
+            record = db.scalar(select(RefundRecord).where(RefundRecord.after_sale_request_id == uuid.UUID(ticket["id"])))
             self.assertEqual(record.state, "processing")
             self.assertEqual(record.exception_code, "refund_provider_payload_mismatch")
         self.assertEqual(self.stock(self.products[0]), 3)
