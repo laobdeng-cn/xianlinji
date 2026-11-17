@@ -121,6 +121,24 @@ def record_progress(child_id: uuid.UUID, payload: DeliveryProgressIn, db: Db, au
     parent, child = lock_pair(db, parent.id, visible.id)
     if parent.status != "paid" or child.status != "shipped":
         raise HTTPException(409, "只有已验证付款且已发货的订单才能补录物流节点")
+    latest = db.scalar(select(LogisticsEvent).where(
+        LogisticsEvent.merchant_order_id == child.id,
+    ).order_by(LogisticsEvent.created_at.desc(), LogisticsEvent.id.desc()).limit(1))
+    # Merchant events are append-only, and must not move backwards in transit.
+    rank = {
+        "shipped": 0, "picked_up": 1, "in_transit": 2,
+        "out_for_delivery": 3, "delivery_attempted": 3, "received": 4,
+    }
+    if latest is not None:
+        if latest.event_type == payload.event_type:
+            if latest.description == payload.description:
+                return {"items": logistics_history(db, child.id),
+                        "tracking_type": "merchant_reported_not_carrier_verified"}
+            raise HTTPException(409, "最近物流节点类型相同，请勿重复写入不同内容")
+        if (rank[payload.event_type] < rank.get(latest.event_type, 0)
+                and not (latest.event_type == "delivery_attempted"
+                         and payload.event_type == "out_for_delivery")):
+            raise HTTPException(409, "不允许将物流状态回退到较早阶段")
     count = db.scalar(select(func.count(LogisticsEvent.id)).where(LogisticsEvent.merchant_order_id == child.id)) or 0
     if count >= 100:
         raise HTTPException(409, "单个订单物流记录已达到上限")
