@@ -81,11 +81,11 @@ class OrderExpiryWorkerDatabaseTests(unittest.TestCase):
         order = self.order()
         self.make_overdue(order["id"])
         self.assertEqual(self.stock(self.products[0]), 3)
-        result = run_once(batch_size=200, gateway_factory=lambda: FakeGateway())
+        result = run_once(batch_size=200, gateway_factory=lambda: FakeGateway(), target_order_id=uuid.UUID(order['id']))
         self.assertGreaterEqual(result["expired"], 1)
         self.assertEqual(self.current(order["id"]).status, "expired")
         self.assertEqual(self.stock(self.products[0]), 5)
-        second = run_once(batch_size=200, gateway_factory=lambda: FakeGateway())
+        second = run_once(batch_size=200, gateway_factory=lambda: FakeGateway(), target_order_id=uuid.UUID(order['id']))
         self.assertEqual(self.stock(self.products[0]), 5)
         with SessionLocal() as db:
             count = db.scalar(select(func.count(InventoryMovement.id)).where(
@@ -104,7 +104,7 @@ class OrderExpiryWorkerDatabaseTests(unittest.TestCase):
         self.make_overdue(order["id"], initiated=True)
         def unavailable():
             raise HTTPException(503, "configuration unavailable")
-        result = run_once(batch_size=200, gateway_factory=unavailable)
+        result = run_once(batch_size=200, gateway_factory=unavailable, target_order_id=uuid.UUID(order['id']))
         self.assertGreaterEqual(result["held"], 1)
         self.assertEqual(self.current(order["id"]).status, "pending_payment")
         self.assertEqual(self.stock(self.products[0]), 3)
@@ -115,13 +115,13 @@ class OrderExpiryWorkerDatabaseTests(unittest.TestCase):
         order = self.order()
         self.make_overdue(order["id"], initiated=True)
         gateway = self.flow(order["id"], "NOTPAY", "CLOSED")
-        result = run_once(batch_size=200, gateway_factory=lambda: gateway)
+        result = run_once(batch_size=200, gateway_factory=lambda: gateway, target_order_id=uuid.UUID(order['id']))
         self.assertEqual(gateway.closed, 1)
         self.assertEqual(gateway.queried, 2)
         self.assertEqual(self.current(order["id"]).status, "expired")
         self.assertEqual(self.stock(self.products[0]), 5)
         self.assertTrue(any(e.outcome == "confirmed_closed" for e in self.attempts(order["id"])))
-        run_once(batch_size=200, gateway_factory=lambda: gateway)
+        run_once(batch_size=200, gateway_factory=lambda: gateway, target_order_id=uuid.UUID(order['id']))
         self.assertEqual(self.stock(self.products[0]), 5)
 
     def test_close_failure_and_unconfirmed_query_keep_stock(self):
@@ -129,7 +129,7 @@ class OrderExpiryWorkerDatabaseTests(unittest.TestCase):
         self.make_overdue(order["id"], initiated=True)
         gateway = self.flow(order["id"], "NOTPAY")
         gateway.close_error = GatewayError("timeout")
-        run_once(batch_size=200, gateway_factory=lambda: gateway)
+        run_once(batch_size=200, gateway_factory=lambda: gateway, target_order_id=uuid.UUID(order['id']))
         self.assertEqual(self.current(order["id"]).status, "pending_payment")
         self.assertEqual(self.stock(self.products[0]), 3)
         self.assertTrue(any(e.exception_code == "expiry_close_failed" for e in self.attempts(order["id"])))
@@ -139,7 +139,7 @@ class OrderExpiryWorkerDatabaseTests(unittest.TestCase):
         self.make_overdue(order["id"], initiated=True)
         signed = self.paid_provider_data(order["id"])
         gateway = FakeGateway([signed])
-        run_once(batch_size=200, gateway_factory=lambda: gateway)
+        run_once(batch_size=200, gateway_factory=lambda: gateway, target_order_id=uuid.UUID(order['id']))
         self.assertEqual(self.current(order["id"]).status, "paid")
         self.assertEqual(self.stock(self.products[0]), 3)
         with SessionLocal() as db:
@@ -152,7 +152,7 @@ class OrderExpiryWorkerDatabaseTests(unittest.TestCase):
         order = self.order()
         self.make_overdue(order["id"], initiated=True)
         invalid = self.paid_provider_data(order["id"], amount=2400)
-        run_once(batch_size=200, gateway_factory=lambda: FakeGateway([invalid]))
+        run_once(batch_size=200, gateway_factory=lambda: FakeGateway([invalid]), target_order_id=uuid.UUID(order['id']))
         self.assertEqual(self.current(order["id"]).status, "pending_payment")
         self.assertEqual(self.current(order["id"]).payment_exception, "amount_mismatch")
         self.assertEqual(self.stock(self.products[0]), 3)
@@ -162,7 +162,7 @@ class OrderExpiryWorkerDatabaseTests(unittest.TestCase):
         self.make_overdue(order["id"], initiated=True)
         bad = self.flow(order["id"], "CLOSED").responses[0]
         bad["mchid"] = "OTHER_MERCHANT"
-        run_once(batch_size=200, gateway_factory=lambda: FakeGateway([bad]))
+        run_once(batch_size=200, gateway_factory=lambda: FakeGateway([bad]), target_order_id=uuid.UUID(order['id']))
         self.assertEqual(self.current(order["id"]).status, "pending_payment")
         self.assertEqual(self.stock(self.products[0]), 3)
         self.assertTrue(any(e.exception_code == "expiry_provider_mismatch" for e in self.attempts(order["id"])))
@@ -175,7 +175,7 @@ class OrderExpiryWorkerDatabaseTests(unittest.TestCase):
             self.assertEqual(apply_verified_payment(db, row, self.paid_provider_data(order["id"]),
                 merchant_id="CI_MCH", appid="CI_APP"), "applied")
             db.commit()
-        run_once(batch_size=200, gateway_factory=lambda: FakeGateway())
+        run_once(batch_size=200, gateway_factory=lambda: FakeGateway(), target_order_id=uuid.UUID(order['id']))
         self.assertEqual(self.current(order["id"]).status, "paid")
         self.assertEqual(self.stock(self.products[0]), 3)
 
@@ -183,7 +183,7 @@ class OrderExpiryWorkerDatabaseTests(unittest.TestCase):
         order = self.order()
         self.make_overdue(order["id"])
         with ThreadPoolExecutor(max_workers=2) as pool:
-            results = list(pool.map(lambda _: run_once(batch_size=200, gateway_factory=lambda: FakeGateway()), range(2)))
+            results = list(pool.map(lambda _: run_once(batch_size=200, gateway_factory=lambda: FakeGateway(), target_order_id=uuid.UUID(order['id'])), range(2)))
         self.assertEqual(self.current(order["id"]).status, "expired")
         self.assertEqual(self.stock(self.products[0]), 5)
         with SessionLocal() as db:
