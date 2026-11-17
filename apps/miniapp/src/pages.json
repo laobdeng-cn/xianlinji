@@ -70,7 +70,7 @@
     },
     {
       "path": "pages/orders/detail",
-      "style": { "navigationBarTitleText": "订单详情与售后" }
+      "style": { "navigationBarTitleText": "订单详情" }
     },
     {
       "path": "pages/orders/index",
