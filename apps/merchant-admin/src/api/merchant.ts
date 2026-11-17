@@ -24,11 +24,21 @@ export interface Movement {
 
 export interface LogisticsMilestone { id: string; event_type: string; description: string; source: string; created_at: string }
 export interface AfterSaleHistory { id: string; action: string; note: string | null; created_at: string }
+export interface RefundEventView {
+  id: string; source: string; action: string; created_at: string
+}
+export interface RefundView {
+  id: string; out_refund_no: string; amount: string
+  status: 'submitting'|'processing'|'succeeded'|'closed'|'abnormal'|'verification_required'
+  exception_code: string | null
+  requested_at: string | null; verified_at: string | null
+  events: RefundEventView[]; funds_settled: boolean
+}
 export interface AfterSaleRequest {
   id: string; merchant_order_id: string; status: 'requested'|'approved_pending_refund'|'rejected'
   reason: string; requested_amount: string; created_at: string
   review_note: string | null; reviewed_at: string | null
-  events: AfterSaleHistory[]; funds_settled: false; notice: string
+  events: AfterSaleHistory[]; refund: RefundView | null; funds_settled: boolean; notice: string
 }
 export interface MerchantOrderLine {
   product_id: string; name: string; quantity: number; unit: string

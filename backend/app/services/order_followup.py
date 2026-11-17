@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 
 from app.models.after_sales import AfterSaleRequest, AfterSaleEvent
 from app.models.logistics import LogisticsEvent
+from app.models.refund import RefundRecord
+from app.services.refund_flow import refund_snapshot
 
 
 def logistics_history(db: Session, child_id: uuid.UUID) -> list[dict]:
@@ -25,6 +27,9 @@ def logistics_history(db: Session, child_id: uuid.UUID) -> list[dict]:
 def after_sale_snapshot(db: Session, row: AfterSaleRequest | None) -> dict | None:
     if row is None:
         return None
+    refund = refund_snapshot(db, db.scalar(select(RefundRecord).where(
+        RefundRecord.after_sale_request_id == row.id,
+    )))
     events = db.scalars(select(AfterSaleEvent).where(
         AfterSaleEvent.request_id == row.id,
     ).order_by(AfterSaleEvent.created_at, AfterSaleEvent.id)).all()
@@ -38,8 +43,9 @@ def after_sale_snapshot(db: Session, row: AfterSaleRequest | None) -> dict | Non
             "id": event.id, "action": event.action,
             "note": event.note, "created_at": event.created_at,
         } for event in events],
-        "funds_settled": False,
-        "notice": "售后审批不代表退款到账；实际退款接口和微信退款结果对账尚未启用",
+        "refund": refund,
+        "funds_settled": bool(refund and refund["funds_settled"]),
+        "notice": "仅微信支付已验证的退款 SUCCESS 才显示退款成功；售后审核与退款受理均不代表到账",
     }
 
 

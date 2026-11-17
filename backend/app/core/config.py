@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     wechat_pay_public_key_path: str | None = None
     wechat_pay_apiv3_key: SecretStr | None = None
     wechat_pay_notify_url: str | None = None
+    # Required for refund submission; must be a dedicated public HTTPS callback.
+    wechat_pay_refund_notify_url: str | None = None
     # Merchant login is disabled until a strong key is set in backend/.env.
     jwt_secret: SecretStr | None = None
     jwt_access_minutes: int = Field(default=480, ge=15, le=1440)

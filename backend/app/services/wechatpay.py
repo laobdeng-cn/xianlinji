@@ -162,6 +162,61 @@ class WechatPay:
     def close(self, out_trade_no: str) -> None:
         self.request("POST", f"/v3/pay/transactions/out-trade-no/{out_trade_no}/close", {"mchid": self.mchid})
 
+    def refund(self, out_refund_no: str, transaction_id: str, refund_cents: int, total_cents: int, notify_url: str) -> dict:
+        """Issue a real partial/full refund with a previously persisted idempotency key."""
+        if not 0 < refund_cents <= total_cents or total_cents > 999999999999:
+            raise GatewayError("Invalid refund amount")
+        parsed = urlparse(notify_url)
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.query or parsed.fragment
+                or parsed.username or parsed.password or parsed.port
+                or parsed.path != "/api/v1/payments/wechat/refund-notify"
+                or parsed.hostname in ("localhost", "127.0.0.1", "::1")
+                or parsed.hostname.endswith(".local")):
+            raise HTTPException(503, "退款结果回调必须是独立的公开 HTTPS /api/v1/payments/wechat/refund-notify")
+        return self.request("POST", "/v3/refund/domestic/refunds", {
+            "transaction_id": transaction_id, "out_refund_no": out_refund_no,
+            "reason": "鲜邻集售后申请",
+            "notify_url": notify_url,
+            "amount": {"refund": refund_cents, "total": total_cents, "currency": "CNY"},
+        })
+
+    def query_refund(self, out_refund_no: str) -> dict:
+        return self.request("GET", f"/v3/refund/domestic/refunds/{out_refund_no}")
+
+    def decode_refund_callback(self, headers, raw: bytes) -> tuple[str, dict]:
+        """Validate WeChat response signature, timestamp and AES-GCM resource."""
+        if not 0 < len(raw) <= MAX_PAYLOAD_BYTES:
+            raise GatewayError("Invalid refund callback size")
+        self.verify(
+            headers.get("wechatpay-serial", ""), headers.get("wechatpay-timestamp", ""),
+            headers.get("wechatpay-nonce", ""), headers.get("wechatpay-signature", ""), raw,
+        )
+        try:
+            envelope = json.loads(raw)
+            if not isinstance(envelope, dict) or envelope.get("event_type") not in (
+                "REFUND.SUCCESS", "REFUND.CLOSED", "REFUND.ABNORMAL",
+            ):
+                raise GatewayError("Unsupported refund callback event")
+            event_id = envelope["id"]
+            resource = envelope["resource"]
+            if not isinstance(event_id, str) or not 1 <= len(event_id) <= 100:
+                raise GatewayError("Invalid refund callback event identifier")
+            if resource["algorithm"] != "AEAD_AES_256_GCM":
+                raise GatewayError("Unsupported refund callback cipher")
+            plaintext = self.aes.decrypt(
+                resource["nonce"].encode(),
+                base64.b64decode(resource["ciphertext"], validate=True),
+                (resource.get("associated_data") or "").encode(),
+            )
+            data = json.loads(plaintext)
+            if not isinstance(data, dict):
+                raise GatewayError("Invalid decrypted refund callback")
+            if envelope["event_type"] != "REFUND." + str(data.get("refund_status")):
+                raise GatewayError("Refund callback event and state disagree")
+            return event_id, data
+        except (ValueError, KeyError, TypeError, binascii.Error, InvalidTag) as exc:
+            raise GatewayError("Invalid refund callback envelope") from exc
+
     def decode_callback(self, headers, raw: bytes) -> tuple[str, dict]:
         if not 0 < len(raw) <= MAX_PAYLOAD_BYTES:
             raise GatewayError("Invalid callback size")

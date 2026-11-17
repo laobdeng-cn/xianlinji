@@ -11,7 +11,13 @@ const carrier=ref(''), tracking=ref(''), eventType=ref('in_transit'), eventText=
 const reviewNote=ref('')
 const names:Record<string,string>={pending_payment:'待支付',cancelled:'已取消',expired:'已超时',
  awaiting_fulfillment:'待发货',shipped:'配送中',completed:'已完成'}
-const saleNames:Record<string,string>={requested:'待商家审核',approved_pending_refund:'审核同意 · 待真实退款',rejected:'审核驳回'}
+const saleNames:Record<string,string>={requested:'待商家审核',approved_pending_refund:'商家审核同意',rejected:'审核驳回'}
+const refundNames:Record<string,string>={
+ submitting:'退款申请提交中，待查单',processing:'微信已受理，等待实际退款结果',
+ succeeded:'微信已确认退款成功',closed:'退款已关闭，需人工处理',
+ abnormal:'退款异常，需平台处理',verification_required:'退款结果未确认，需平台核查',
+}
+
 const eventTypes=[{key:'picked_up',label:'承运人揽件'},{key:'in_transit',label:'运输途中'},
  {key:'out_for_delivery',label:'派送中'},{key:'delivery_attempted',label:'派送未成功'}]
 function time(s:string){return new Date(s).toLocaleString('zh-CN',{hour12:false})}
@@ -77,10 +83,18 @@ onMounted(load)
     </div>
    </div>
    <div class="panel"><h2>退款售后</h2>
-    <p class="hint">同意售后只表示业务审核通过，实际微信退款功能尚未启用，绝不显示“已退款”。</p>
+    <p class="hint">商家只审批售后。真实微信退款由独立的平台审核员发起，并通过微信支付签名查询或回调确认；审批不代表资金到账。</p>
     <div v-if="order.after_sale">
       <p><strong>{{saleNames[order.after_sale.status]}}</strong> · 申请金额 ¥{{Number(order.after_sale.requested_amount).toFixed(2)}}</p>
-      <p>申请原因：{{order.after_sale.reason}}</p><p v-if="order.after_sale.review_note">审核意见：{{order.after_sale.review_note}}</p>
+      <p>申请原因：{{order.after_sale.reason}}</p>
+      <div v-if="order.after_sale.refund" class="refund-result">
+        <strong>{{refundNames[order.after_sale.refund.status] || order.after_sale.refund.status}}</strong>
+        <p>商户退款单号：{{order.after_sale.refund.out_refund_no}}</p>
+        <p>退款金额：¥{{Number(order.after_sale.refund.amount).toFixed(2)}}</p>
+        <p v-if="order.after_sale.refund.verified_at">微信确认时间：{{time(order.after_sale.refund.verified_at)}}</p>
+        <p v-if="order.after_sale.refund.exception_code" class="error">核查代码：{{order.after_sale.refund.exception_code}}</p>
+      </div>
+      <p v-else-if="order.after_sale.status==='approved_pending_refund'" class="hint">售后已经同意，等待平台创建真实退款单。暂未退款成功。</p><p v-if="order.after_sale.review_note">审核意见：{{order.after_sale.review_note}}</p>
       <ol class="timeline"><li v-for="ev in order.after_sale.events" :key="ev.id"><strong>{{ev.action}}</strong><small>{{time(ev.created_at)}} · {{ev.note}}</small></li></ol>
       <div v-if="order.after_sale.status==='requested'" class="form">
         <input v-model="reviewNote" maxlength="500" placeholder="请输入审核意见（至少5字）"/>
@@ -105,5 +119,5 @@ button{background:#177d42;color:white;border:0;border-radius:9px;padding:12px 18
 .form{display:flex;gap:12px;flex-wrap:wrap;margin-top:20px}.form input,.form select{border:1px solid #d9e5d8;border-radius:8px;padding:11px;flex:1;min-width:190px}
 .timeline{padding-left:24px}.timeline li{padding:9px 0;border-left:2px solid #def0e2;margin-left:6px;padding-left:16px}
 .timeline small{display:block;color:#829586;margin-top:6px}
-.error{color:#a22}.success{color:#157c46}
+.refund-result{background:#f1f9f2;border-radius:10px;padding:17px;margin:12px 0;border:1px solid #d7e8da}.refund-result p{margin:7px 0;font-size:13px}.error{color:#a22}.success{color:#157c46}
 </style>

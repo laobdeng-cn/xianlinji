@@ -36,10 +36,10 @@ onMounted(load)
 <template>
  <div class="investigate">
   <header><div><RouterLink to="/platform-review">‹ 返回平台审核中心</RouterLink>
-    <h1>支付异常对账工作台</h1><p>仅审核员可见 · 验签通知审计 / 微信支付签名查单 / 异常订单隔离</p></div>
+    <h1>支付异常对账工作台</h1><RouterLink to="/platform-refunds">进入退款售后工作台 ›</RouterLink><p>仅审核员可见 · 验签通知审计 / 微信支付签名查单 / 异常订单隔离</p></div>
     <button v-if="platformSession.token" @click="load" :disabled="busy">刷新异常队列</button>
   </header>
-  <p class="warning">此页不是财务总对账平台。微信退款申请、退款到账、每日交易账单下载核对仍未完成；不能手工将订单标记已支付或已退款。</p>
+  <p class="warning">此页不是财务总对账平台。退款结果需要可信微信签名数据确认；每日交易账单下载核对仍未完成；不能手工将订单标记已支付或已退款。</p>
   <div v-if="!platformSession.token" class="panel">请先在 <RouterLink to="/platform-review">平台审核中心</RouterLink> 登录独立平台审核员账号。</div>
   <p v-if="error" class="error">{{error}}</p><p v-if="info" class="info">{{info}}</p>
   <div v-if="platformSession.token" class="layout">
