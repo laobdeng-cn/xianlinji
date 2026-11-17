@@ -196,7 +196,7 @@ class Phase6CRefundTests(unittest.TestCase):
             self.assertEqual(repeat.status_code, 200)
             self.assertEqual(FakeRefundGateway.submissions, 1)
         with SessionLocal() as db:
-            self.assertEqual(db.scalar(select(func.count(RefundRecord.id))), 1)
+            self.assertEqual(db.scalar(select(func.count(RefundRecord.id)).where(RefundRecord.after_sale_request_id == uuid.UUID(ticket['id']))), 1)
 
     def test_callback_is_deduplicated_and_requires_correct_amount(self):
         order, ticket = self.approved_case()
