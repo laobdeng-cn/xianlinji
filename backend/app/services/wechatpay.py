@@ -211,6 +211,8 @@ class WechatPay:
             data = json.loads(plaintext)
             if not isinstance(data, dict):
                 raise GatewayError("Invalid decrypted refund callback")
+            if envelope["event_type"] != "REFUND." + str(data.get("refund_status")):
+                raise GatewayError("Refund callback event and state disagree")
             return event_id, data
         except (ValueError, KeyError, TypeError, binascii.Error, InvalidTag) as exc:
             raise GatewayError("Invalid refund callback envelope") from exc
