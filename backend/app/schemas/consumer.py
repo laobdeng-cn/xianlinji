@@ -91,6 +91,25 @@ class AfterSaleHistoryOut(BaseModel):
     created_at: datetime
 
 
+class RefundAuditOut(BaseModel):
+    id: uuid.UUID
+    source: str
+    action: str
+    created_at: datetime
+
+
+class RefundOut(BaseModel):
+    id: uuid.UUID
+    out_refund_no: str
+    amount: str
+    status: str
+    exception_code: str | None
+    requested_at: datetime | None
+    verified_at: datetime | None
+    events: list[RefundAuditOut]
+    funds_settled: bool
+
+
 class AfterSaleOut(BaseModel):
     id: uuid.UUID
     merchant_order_id: uuid.UUID
@@ -101,6 +120,7 @@ class AfterSaleOut(BaseModel):
     review_note: str | None
     reviewed_at: datetime | None
     events: list[AfterSaleHistoryOut]
+    refund: RefundOut | None = None
     funds_settled: bool
     notice: str
 
