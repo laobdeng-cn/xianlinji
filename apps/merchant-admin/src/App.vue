@@ -21,7 +21,7 @@ const navigation = [
   { label: '财务结算', icon: 'wallet' },
 ]
 const title = computed(() => route.meta.title ?? '工作台')
-const isLogin = computed(() => route.name === 'login' || route.name === 'platform-review' || route.name === 'platform-payments' || route.name === 'platform-refunds')
+const isLogin = computed(() => route.name === 'login' || route.name === 'platform-review' || route.name === 'platform-payments' || route.name === 'platform-refunds' || route.name === 'platform-analytics')
 function logout() { clearAccessToken(); void router.replace({ name: 'login' }) }
 function onSessionExpired() { void router.replace({ name: 'login' }) }
 onMounted(() => {

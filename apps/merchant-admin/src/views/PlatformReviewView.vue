@@ -151,7 +151,7 @@ onUnmounted(clearProductImage)
       </div>
       <template v-else>
         <div class="page-heading"><div><span class="eyebrow">PLATFORM REVIEW · 人工审核</span><h1>平台审核中心</h1><p>商家经营资质审核与商品上架审核分开处理，所有决定留存审计记录。</p></div><span class="data-badge">审核员已验证</span></div>
-        <div class="review-tabs"><RouterLink class="outline-button" to="/platform-payments">支付异常对账工作台 ›</RouterLink><RouterLink class="outline-button" to="/platform-refunds">退款售后处理 ›</RouterLink>
+        <div class="review-tabs"><RouterLink class="outline-button" to="/platform-analytics">平台运营数据分析 ›</RouterLink><RouterLink class="outline-button" to="/platform-payments">支付异常对账工作台 ›</RouterLink><RouterLink class="outline-button" to="/platform-refunds">退款售后处理 ›</RouterLink>
           <button type="button" :class="{ 'review-tab--active': tab === 'qualification' }" @click="switchTab('qualification')">商家资质审核</button>
           <button type="button" :class="{ 'review-tab--active': tab === 'products' }" @click="switchTab('products')">商品上架审核</button>
         </div>

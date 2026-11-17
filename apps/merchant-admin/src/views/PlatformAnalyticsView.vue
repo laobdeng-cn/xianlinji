@@ -1,0 +1,270 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { RouterLink } from 'vue-router'
+import { analyticsApi, type AnalyticsDaily, type AnalyticsQuery, type AnalyticsResponse } from '../api/analytics'
+import { platformSession } from '../api/qualification'
+
+function cnToday(): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date())
+  const get = (key: string) => parts.find(part => part.type === key)?.value || ''
+  return `${get('year')}-${get('month')}-${get('day')}`
+}
+function offset(date: string, days: number): string {
+  const stamp = new Date(date + 'T00:00:00Z')
+  stamp.setUTCDate(stamp.getUTCDate() + days)
+  return stamp.toISOString().slice(0, 10)
+}
+const today = cnToday()
+const start = ref(offset(today, -29))
+const end = ref(today)
+const threshold = ref(10)
+const selectedPreset = ref(30)
+const loading = ref(false)
+const downloading = ref(false)
+const error = ref('')
+const report = ref<AnalyticsResponse | null>(null)
+const range = (): AnalyticsQuery => ({ start: start.value, end: end.value, low_stock_threshold: threshold.value })
+
+async function refresh() {
+  if (!platformSession.token) return
+  loading.value = true
+  error.value = ''
+  try { report.value = await analyticsApi.overview(range()) }
+  catch (reason) { error.value = reason instanceof Error ? reason.message : '运营数据获取失败' }
+  finally { loading.value = false }
+}
+function preset(days: number) {
+  selectedPreset.value = days
+  end.value = cnToday()
+  start.value = offset(end.value, 1 - days)
+  void refresh()
+}
+async function exportCsv() {
+  downloading.value = true
+  error.value = ''
+  try { await analyticsApi.exportDaily(range()) }
+  catch (reason) { error.value = reason instanceof Error ? reason.message : '导出失败' }
+  finally { downloading.value = false }
+}
+const currency = (value: string | number) => '¥' + Number(value).toLocaleString('zh-CN', {minimumFractionDigits: 2,maximumFractionDigits: 2})
+const maxMoney = computed(() => Math.max(1, ...(report.value?.daily || []).map(d => Math.max(Number(d.gmv), Number(d.refunds)))))
+function bar(value: string) { return Math.max(Number(value) > 0 ? 3 : 0, Math.round(Number(value) / maxMoney.value * 146)) }
+const statusLabels: Record<string, string> = {
+  pending_payment: '待支付', expired: '已超时', cancelled: '已取消', paid: '已支付',
+  awaiting_fulfillment: '待发货', shipped: '配送中', completed: '已完成',
+  requested: '待审核', approved_pending_refund: '已同意 · 待真实退款', rejected: '已驳回',
+  submitting: '退款申请中', processing: '退款处理中', succeeded: '微信确认成功',
+  closed: '退款已关闭', abnormal: '退款异常', verification_required: '结果待核查',
+}
+const lifecycle = computed(() => Object.entries(report.value?.lifecycle || {}).map(([key,value]) => ({key,label:statusLabels[key]||key,value})))
+const fulfillment = computed(() => Object.entries(report.value?.fulfillment || {}).map(([key,value]) => ({key,label:statusLabels[key]||key,value})))
+const afterSales = computed(() => Object.entries(report.value?.after_sales || {}).map(([key,value]) => ({key,label:statusLabels[key]||key,value})))
+const refunds = computed(() => Object.entries(report.value?.refund_cases || {}).map(([key,value]) => ({key,label:statusLabels[key]||key,value})))
+const daily = computed<AnalyticsDaily[]>(() => report.value?.daily || [])
+onMounted(refresh)
+</script>
+
+<template>
+  <main class="analytics-page">
+    <header class="page-header">
+      <div>
+        <div class="platform-nav">
+          <RouterLink to="/platform-review">平台审核中心</RouterLink>
+          <RouterLink to="/platform-refunds">退款工作台</RouterLink>
+          <RouterLink to="/platform-payments">支付异常核查</RouterLink>
+        </div>
+        <div class="eyebrow">PLATFORM INTELLIGENCE · PHASE 7</div>
+        <h1>平台运营与数据分析</h1>
+        <p>真实经营数据 · 北京时间统计 · 验证支付与退款分离核算</p>
+      </div>
+      <span class="read-only">只读运营报表</span>
+    </header>
+
+    <div v-if="!platformSession.token" class="auth-note">
+      当前未登录平台审核员账户。请先在 <RouterLink to="/platform-review">平台审核中心</RouterLink> 登录，商家或消费者账号不能查看平台全站统计。
+    </div>
+
+    <template v-else>
+      <section class="filters">
+        <div class="preset-group">
+          <button v-for="days in [7,30,90]" :key="days" type="button"
+            :class="{active:selectedPreset===days}" @click="preset(days)">近 {{days}} 天</button>
+        </div>
+        <label>开始日期 <input v-model="start" type="date" @change="selectedPreset=0" /></label>
+        <label>结束日期 <input v-model="end" type="date" @change="selectedPreset=0" /></label>
+        <label>库存预警 ≤ <input v-model.number="threshold" type="number" min="0" max="100" step="1" /></label>
+        <button type="button" class="primary" :disabled="loading" @click="refresh">{{loading?'刷新中…':'更新数据'}}</button>
+        <button type="button" :disabled="loading || downloading || !report" @click="exportCsv">{{downloading?'导出中…':'导出每日 CSV'}}</button>
+      </section>
+
+      <p v-if="error" class="error" role="alert">{{error}}</p>
+      <div v-if="loading && !report" class="empty-message">正在统计订单、库存和售后数据…</div>
+      <template v-if="report">
+        <div class="report-meta">
+          <span><strong>{{report.window.start}}</strong> — <strong>{{report.window.end}}</strong> · Asia/Shanghai</span>
+          <span>数据读取时间 {{new Date(report.window.generated_at).toLocaleString('zh-CN',{hour12:false})}}</span>
+        </div>
+        <section class="metric-grid" aria-label="运营核心指标">
+          <article class="metric accent">
+            <span>可信成交额 GMV</span><strong>{{currency(report.summary.verified_gmv)}}</strong>
+            <small>只统计已验证支付且 paid_at 落在所选时间段的订单</small>
+          </article>
+          <article class="metric">
+            <span>可信支付订单</span><strong>{{report.summary.paid_orders}}</strong>
+            <small>统计窗口内支付确认的父订单，不重复计算多商家子单</small>
+          </article>
+          <article class="metric">
+            <span>已验证退款额</span><strong>{{currency(report.summary.verified_refunds)}}</strong>
+            <small>{{report.summary.refund_success_count}} 笔微信确认 SUCCESS</small>
+          </article>
+          <article class="metric">
+            <span>净验证资金流（非利润）</span>
+            <strong :class="{negative:Number(report.summary.net_verified_flow)<0}">{{currency(report.summary.net_verified_flow)}}</strong>
+            <small>本窗口 GMV 减本窗口成功退款，可能跨原订单周期</small>
+          </article>
+          <article class="metric">
+            <span>新建订单</span><strong>{{report.summary.created_orders}}</strong>
+            <small>按下单时间，不代表已经收款</small>
+          </article>
+          <article class="metric">
+            <span>低库存预警</span><strong :class="{negative:report.inventory.low_stock_total>0}">{{report.inventory.low_stock_total}}</strong>
+            <small>已审核、在售、活跃店铺中库存 ≤ {{report.inventory.threshold}}</small>
+          </article>
+        </section>
+
+        <div class="financial-note"><span aria-hidden="true">ⓘ</span>{{report.window.note}} 本页面不会展示敏感消费者信息。</div>
+
+        <section class="panel chart-panel">
+          <div class="panel-title"><div><span class="eyebrow">TRANSACTION TREND</span><h2>每日成交与退款趋势</h2></div><div class="legend"><span><i class="bar-key sale-key" />可信成交额</span><span><i class="bar-key refund-key" />已验证退款</span></div></div>
+          <div class="chart-scroll">
+            <div class="chart-bars" :style="{minWidth:Math.max(620,daily.length*24)+'px'}">
+              <div v-for="(item,index) in daily" :key="item.date" class="day-column"
+                :title="`${item.date} · 订单 ${item.paid_orders} · 成交 ${currency(item.gmv)} · 退款 ${currency(item.refunds)}`">
+                <div class="day-bars">
+                  <span class="value-bar sale-bar" :style="{height:bar(item.gmv)+'px'}" />
+                  <span class="value-bar refund-bar" :style="{height:bar(item.refunds)+'px'}" />
+                </div>
+                <small v-if="index===0||index===daily.length-1||index%Math.max(1,Math.floor(daily.length/6))===0">{{item.date.slice(5)}}</small>
+                <small v-else>&nbsp;</small>
+              </div>
+            </div>
+          </div>
+          <p class="hint">图表按自然日归档，悬停柱形可查看金额。数据为真实数据库聚合，未支付订单不计入成交。</p>
+        </section>
+
+        <div class="insight-grid">
+          <section class="panel">
+            <div class="panel-title"><div><span class="eyebrow">ORDERS</span><h2>订单状态</h2></div><span class="mini-tag">按创建时间</span></div>
+            <div v-for="item in lifecycle" :key="item.key" class="status-row"><span>{{item.label}}</span><strong>{{item.value}}</strong></div>
+          </section>
+          <section class="panel">
+            <div class="panel-title"><div><span class="eyebrow">FULFILLMENT</span><h2>履约进度</h2></div><span class="mini-tag">按确认支付时间</span></div>
+            <div v-for="item in fulfillment" :key="item.key" class="status-row"><span>{{item.label}}</span><strong>{{item.value}}</strong></div>
+          </section>
+          <section class="panel">
+            <div class="panel-title"><div><span class="eyebrow">AFTER SALES</span><h2>售后申请</h2></div><span class="mini-tag">按申请时间</span></div>
+            <div v-for="item in afterSales" :key="item.key" class="status-row"><span>{{item.label}}</span><strong>{{item.value}}</strong></div>
+          </section>
+          <section class="panel">
+            <div class="panel-title"><div><span class="eyebrow">REFUND CASES</span><h2>退款处理</h2></div><span class="mini-tag">按建单时间</span></div>
+            <div v-for="item in refunds" :key="item.key" class="status-row"><span>{{item.label}}</span><strong>{{item.value}}</strong></div>
+          </section>
+        </div>
+
+        <div class="table-grid">
+          <section class="panel">
+            <div class="panel-title"><div><span class="eyebrow">STORE PERFORMANCE</span><h2>店铺成交排行</h2></div><span class="mini-tag">前 8</span></div>
+            <div class="table-scroll"><table><thead><tr><th>店铺</th><th>付款子订单</th><th>成交额</th></tr></thead>
+              <tbody><tr v-for="(row,i) in report.top_stores" :key="row.id"><td><span class="rank">{{i+1}}</span>{{row.name}}</td><td>{{row.paid_orders}}</td><td class="amount">{{currency(row.gmv)}}</td></tr>
+              <tr v-if="!report.top_stores.length"><td colspan="3" class="empty">所选日期尚无已支付店铺订单</td></tr></tbody>
+            </table></div>
+          </section>
+          <section class="panel">
+            <div class="panel-title"><div><span class="eyebrow">PRODUCT PERFORMANCE</span><h2>商品销售排行</h2></div><span class="mini-tag">前 8</span></div>
+            <div class="table-scroll"><table><thead><tr><th>商品</th><th>销量（件）</th><th>成交额</th></tr></thead>
+              <tbody><tr v-for="(row,i) in report.top_products" :key="row.id"><td><span class="rank">{{i+1}}</span>{{row.name}}</td><td>{{row.units}}</td><td class="amount">{{currency(row.gmv)}}</td></tr>
+              <tr v-if="!report.top_products.length"><td colspan="3" class="empty">所选日期尚无已支付商品记录</td></tr></tbody>
+            </table></div>
+          </section>
+        </div>
+
+        <section class="panel inventory-panel">
+          <div class="panel-title"><div><span class="eyebrow">INVENTORY RISK</span><h2>低库存商品预警</h2><p>当前数据库实时快照，不随日期筛选改变 · 活跃店铺已审核在售商品</p></div>
+            <span class="warning-pill">{{report.inventory.low_stock_total}} 个商品</span></div>
+          <div class="table-scroll"><table><thead><tr><th>店铺</th><th>商品</th><th>SKU</th><th>剩余库存</th></tr></thead>
+          <tbody>
+            <tr v-for="row in report.inventory.items" :key="row.id"><td>{{row.store_name}}</td><td>{{row.name}}</td><td>{{row.sku}}</td><td><span class="stock-tag">{{row.stock}} 件</span></td></tr>
+            <tr v-if="!report.inventory.items.length"><td colspan="4" class="empty">当前没有达到预警阈值的在售商品</td></tr>
+          </tbody></table></div>
+          <p v-if="report.inventory.low_stock_total>report.inventory.items.length" class="hint">仅展示库存最低的前 {{report.inventory.limit}} 个，共 {{report.inventory.low_stock_total}} 个需要关注。</p>
+        </section>
+
+        <footer class="footer-note">
+          <span>平台资产：{{report.catalog.active_stores}} / {{report.catalog.stores}} 活跃店铺 · {{report.catalog.on_sale_approved}} / {{report.catalog.products}} 已审核在售商品</span>
+          <span>运营分析不是支付平台财务总账；如需资金结算请结合微信官方账单。</span>
+        </footer>
+      </template>
+    </template>
+  </main>
+</template>
+
+<style scoped>
+.analytics-page{min-height:100vh;background:#f5f8f4;padding:42px clamp(20px,5vw,82px) 64px;color:#214b34}
+.page-header,.panel-title,.filters,.report-meta,.footer-note{display:flex;justify-content:space-between;align-items:center;gap:16px}
+.platform-nav{display:flex;gap:20px;margin-bottom:28px;font-size:13px;flex-wrap:wrap}
+a{color:#198251;text-decoration:none;font-weight:650}
+.eyebrow{letter-spacing:.2em;font-size:11px;font-weight:800;color:#58a66b}
+h1{font-size:32px;letter-spacing:-.04em;margin:13px 0 8px}h2{font-size:19px;margin:5px 0 0}
+.page-header p,.hint,.footer-note,.panel-title p{font-size:12px;color:#809b89;line-height:1.7}
+.read-only,.mini-tag{background:#e9f3e9;border-radius:20px;padding:8px 13px;color:#468457;font-size:12px;white-space:nowrap}
+.filters{background:#fff;padding:17px 18px;border:1px solid #e2ede4;border-radius:15px;justify-content:flex-start;flex-wrap:wrap;margin:27px 0 13px}
+.filters label{display:flex;gap:7px;align-items:center;font-size:12px;color:#65796a}
+input{font:inherit;padding:9px 10px;border:1px solid #d7e6db;border-radius:9px;max-width:155px;color:#225038;background:#fafdfa}
+input[type=number]{max-width:66px}
+button{font:inherit;cursor:pointer;border-radius:10px;padding:10px 15px;border:1px solid #d9e7dd;color:#346c4b;background:white;font-size:12px;font-weight:700}
+button:disabled{opacity:.55;cursor:not-allowed}
+.primary,.preset-group button.active{background:#117a47;border-color:#117a47;color:white}
+.preset-group{display:flex;gap:5px}
+.report-meta{color:#73907c;font-size:12px;margin:15px 2px 19px;flex-wrap:wrap}
+.metric-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}
+.metric{background:white;border:1px solid #e2ebe3;border-radius:16px;padding:22px;display:flex;flex-direction:column;gap:11px;min-height:135px}
+.metric.accent{background:linear-gradient(140deg,#0e673c,#1c9355);color:#fff;border:0}
+.metric span{font-size:12px;color:#788d7a}.metric.accent span,.metric.accent small{color:#cce6d3}
+.metric strong{font-size:30px;font-variant-numeric:tabular-nums;letter-spacing:-.04em}
+.metric small{font-size:11px;line-height:1.6;color:#93a599}.metric strong.negative{color:#c16b2e}
+.financial-note{background:#fff3e2;color:#906c30;border-radius:12px;font-size:12px;padding:16px 20px;margin:18px 0 22px;line-height:1.75}
+.financial-note span{font-size:16px;margin-right:10px}
+.panel{background:white;border:1px solid #e1ebe3;border-radius:17px;padding:24px;min-width:0}
+.panel-title{margin-bottom:18px;align-items:flex-start}
+.legend{display:flex;align-items:center;gap:18px;color:#799182;font-size:12px;flex-wrap:wrap}
+.bar-key{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:7px}
+.sale-key{background:#218b54}.refund-key{background:#edb564}
+.chart-scroll{width:100%;overflow-x:auto}
+.chart-bars{display:flex;align-items:end;height:192px;padding:10px 2px 2px;border-bottom:1px solid #e5ece5;gap:3px}
+.day-column{flex:1;min-width:18px;display:flex;flex-direction:column;align-items:center;justify-content:end;height:100%;cursor:help}
+.day-bars{height:146px;display:flex;gap:2px;align-items:flex-end}
+.value-bar{display:block;width:7px;border-radius:3px 3px 0 0}
+.sale-bar{background:#218b54}.refund-bar{background:#e2b663}
+.day-column small{font-size:10px;color:#92a395;margin-top:10px;white-space:nowrap}
+.chart-panel .hint{margin:15px 0 0}
+.insight-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:15px;margin:18px 0}
+.status-row{display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid #edf2ed;font-size:13px;color:#67816f}
+.status-row strong{font-size:18px;font-variant-numeric:tabular-nums;color:#214d35}
+.table-grid{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-bottom:18px}
+.table-scroll{overflow:auto}
+table{width:100%;border-collapse:collapse;min-width:390px;text-align:left}
+th{background:#f6f9f5;color:#899c8b;font-size:11px;font-weight:600;padding:12px}
+td{padding:14px 12px;border-bottom:1px solid #eff3ef;font-size:12px;color:#486b55}
+.amount{color:#178048;font-weight:800;font-variant-numeric:tabular-nums}
+.rank{display:inline-flex;border-radius:8px;background:#edf5eb;width:24px;height:24px;align-items:center;justify-content:center;color:#358153;margin-right:8px}
+.empty{text-align:center;padding:30px;color:#a0afa2}
+.inventory-panel{margin-bottom:22px}.warning-pill{color:#a57227;background:#fff3df;border-radius:14px;padding:9px 13px;font-size:12px;font-weight:700}
+.stock-tag{display:inline-block;color:#a16c2b;background:#fff1dd;padding:7px 11px;border-radius:8px}
+.auth-note,.empty-message{padding:35px;border:1px solid #dce8de;background:white;border-radius:14px;color:#799081}
+.error{color:#a73526;background:#fff2ee;border-radius:12px;padding:13px;font-size:13px}
+.footer-note{flex-wrap:wrap}
+@media(max-width:1100px){.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.insight-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:680px){.analytics-page{padding:22px 12px}.metric-grid,.insight-grid,.table-grid{grid-template-columns:1fr}.metric strong{font-size:25px}.page-header{align-items:start}.read-only{display:none}.filters{gap:10px}.platform-nav{gap:10px}}
+</style>
