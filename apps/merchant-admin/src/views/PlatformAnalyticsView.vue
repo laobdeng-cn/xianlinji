@@ -3,6 +3,10 @@ import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { analyticsApi, type AnalyticsDaily, type AnalyticsQuery, type AnalyticsResponse } from '../api/analytics'
 import { platformSession } from '../api/qualification'
+import {
+  analyticsDetailApi, type DetailFilters, type InsightsResponse,
+  type ReportKind, type StoreChoice,
+} from '../api/analyticsDetail'
 
 function cnToday(): string {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -33,7 +37,7 @@ async function refresh() {
   error.value = ''
   try { report.value = await analyticsApi.overview(range()) }
   catch (reason) { error.value = reason instanceof Error ? reason.message : '运营数据获取失败' }
-  finally { loading.value = false }
+  finally { loading.value = false; void loadDetails() }
 }
 function preset(days: number) {
   selectedPreset.value = days
@@ -63,7 +67,63 @@ const fulfillment = computed(() => Object.entries(report.value?.fulfillment || {
 const afterSales = computed(() => Object.entries(report.value?.after_sales || {}).map(([key,value]) => ({key,label:statusLabels[key]||key,value})))
 const refunds = computed(() => Object.entries(report.value?.refund_cases || {}).map(([key,value]) => ({key,label:statusLabels[key]||key,value})))
 const daily = computed<AnalyticsDaily[]>(() => report.value?.daily || [])
-onMounted(refresh)
+const deepReport = ref<InsightsResponse | null>(null)
+const storeChoices = ref<StoreChoice[]>([])
+const selectedStore = ref('')
+const storeQuery = ref('')
+const deepError = ref('')
+const deepLoading = ref(false)
+const exportBusy = ref<ReportKind | null>(null)
+const reportKinds:ReportKind[] = ['daily','stores','products','inventory']
+const exportLabels:Record<ReportKind,string> = {
+  daily:'每日资金流',stores:'店铺经营',products:'商品销售',inventory:'当前库存风险',
+}
+const riskLabels:Record<string,string> = {
+  out_of_stock:'已售罄',low_stock:'低库存',
+  no_paid_sales:'窗口内无可信已付销量',not_sellable:'当前不可售',normal:'正常',
+}
+const scopedFilters = ():DetailFilters => ({
+  ...range(),
+  ...(selectedStore.value ? {store_id:selectedStore.value} : {}),
+})
+let deepSequence=0
+async function loadDetails(){
+  if(!platformSession.token)return
+  const token=++deepSequence
+  deepLoading.value=true
+  deepError.value=''
+  try{
+    const result=await analyticsDetailApi.insights(scopedFilters())
+    if(token===deepSequence)deepReport.value=result
+  }catch(e){
+    if(token===deepSequence){
+      deepError.value=e instanceof Error?e.message:'经营分析加载失败'
+    }
+  }finally{
+    if(token===deepSequence)deepLoading.value=false
+  }
+}
+async function searchStores(){
+  if(!platformSession.token)return
+  try{
+    storeChoices.value=(await analyticsDetailApi.stores(storeQuery.value)).items
+  }catch(e){
+    deepError.value=e instanceof Error?e.message:'店铺列表加载失败'
+  }
+}
+async function downloadDetail(kind:ReportKind){
+  exportBusy.value=kind
+  deepError.value=''
+  try{
+    await analyticsDetailApi.download(kind,scopedFilters())
+  }catch(e){
+    deepError.value=e instanceof Error?e.message:'报表导出失败'
+  }finally{exportBusy.value=null}
+}
+onMounted(()=>{
+  void refresh()
+  void searchStores()
+})
 </script>
 
 <template>
@@ -135,6 +195,94 @@ onMounted(refresh)
         </section>
 
         <div class="financial-note"><span aria-hidden="true">ⓘ</span>{{report.window.note}} 本页面不会展示敏感消费者信息。</div>
+
+        <section class="panel deep-panel">
+          <div class="panel-title">
+            <div><span class="eyebrow">PHASE 7.1 · ACTIONABLE INTELLIGENCE</span>
+              <h2>店铺经营深度分析</h2>
+              <p>以下数据可按店铺筛选；上方总览仍为全平台，避免混淆统计范围。</p>
+            </div>
+            <span class="mini-tag">{{deepReport?.scope.name||'全平台'}}</span>
+          </div>
+          <div class="deep-tools">
+            <label>分析范围
+              <select v-model="selectedStore" aria-label="选择店铺分析范围" @change="loadDetails">
+                <option value="">全平台</option>
+                <option v-for="choice in storeChoices" :key="choice.id" :value="choice.id">{{choice.name}} ({{choice.status}})</option>
+              </select>
+            </label>
+            <label>查找店铺 <input v-model="storeQuery" type="search" placeholder="店铺名称" @keyup.enter="searchStores" /></label>
+            <button type="button" @click="searchStores">搜索</button>
+            <button type="button" :disabled="deepLoading" class="primary" @click="loadDetails">{{deepLoading?'更新中…':'刷新深度分析'}}</button>
+          </div>
+          <div class="export-tools">
+            <span>导出分析数据：</span>
+            <button v-for="kind in reportKinds" :key="kind"
+              :disabled="exportBusy!==null||deepLoading" type="button" @click="downloadDetail(kind)">
+              {{exportBusy===kind?'导出中…':exportLabels[kind]+' CSV'}}
+            </button>
+          </div>
+          <p v-if="deepError" role="alert" class="error">{{deepError}}</p>
+          <p v-if="deepLoading&&!deepReport" class="empty-message">正在加载独立经营指标…</p>
+          <template v-if="deepReport">
+            <div class="deep-kpis">
+              <div><span>创建队列支付转化率</span><strong>{{deepReport.conversion.rate_percent===null?'—':deepReport.conversion.rate_percent+'%'}}</strong><small>{{deepReport.conversion.cohort_paid_as_of_now}} / {{deepReport.conversion.created_cohort}} {{deepReport.conversion.denominator}}</small></div>
+              <div><span>窗口可信支付额</span><strong>{{currency(deepReport.cash_flow.verified_gmv)}}</strong><small>{{deepReport.cash_flow.paid_orders}} 笔已付{{deepReport.conversion.denominator}}</small></div>
+              <div><span>客单价 / 子单均额</span><strong>{{currency(deepReport.cash_flow.average_paid_order_value)}}</strong><small>本窗口已确认支付金额 ÷ 已付单数</small></div>
+              <div><span>窗口净验证资金流</span><strong>{{currency(deepReport.cash_flow.net_verified_flow)}}</strong><small>已成功退款 {{currency(deepReport.cash_flow.verified_refunds)}}，非利润</small></div>
+            </div>
+            <p class="hint cohort-note">{{deepReport.conversion.note}}</p>
+            <div class="insight-pair">
+              <section>
+                <h3>店铺经营报表</h3>
+                <div class="table-scroll"><table>
+                  <thead><tr><th>店铺</th><th>队列转化率</th><th>可信付款子单</th><th>成交额</th><th>成功退款</th></tr></thead>
+                  <tbody>
+                    <tr v-for="row in deepReport.stores.items" :key="row.id">
+                      <td>{{row.name}}</td><td>{{row.cohort_conversion_percent===null?'—':row.cohort_conversion_percent+'%'}}</td>
+                      <td>{{row.paid_suborders}}</td><td class="amount">{{currency(row.verified_gmv)}}</td>
+                      <td>{{currency(row.verified_refunds)}}</td>
+                    </tr>
+                    <tr v-if="!deepReport.stores.items.length"><td colspan="5" class="empty">暂无店铺经营记录</td></tr>
+                  </tbody></table></div>
+              </section>
+              <section>
+                <h3>商品销售表现</h3>
+                <div class="table-scroll"><table>
+                  <thead><tr><th>商品 / 店铺</th><th>可信销量</th><th>销售额</th><th>当前库存</th></tr></thead>
+                  <tbody>
+                    <tr v-for="row in deepReport.products.items" :key="row.id">
+                      <td>{{row.name}}<small class="muted-line">{{row.store_name}}</small></td>
+                      <td>{{row.paid_units}}</td><td class="amount">{{currency(row.verified_gmv)}}</td>
+                      <td>{{row.stock}}</td>
+                    </tr>
+                    <tr v-if="!deepReport.products.items.length"><td colspan="4" class="empty">暂无商品数据</td></tr>
+                  </tbody></table></div>
+              </section>
+            </div>
+            <div class="deep-risk">
+              <div class="panel-title">
+                <div><h3>补货风险与静态覆盖天数</h3>
+                  <p>当前在售 {{deepReport.inventory.sellable_count}} 件商品，仅展示库存最低的前 {{deepReport.inventory.limit}} 件</p>
+                </div>
+              </div>
+              <div class="table-scroll"><table>
+                <thead><tr><th>店铺 / 商品</th><th>库存</th><th>窗口已付销量</th><th>日均已付销量</th><th>库存覆盖估算</th><th>关注事项</th></tr></thead>
+                <tbody>
+                  <tr v-for="row in deepReport.inventory.items" :key="row.id">
+                    <td>{{row.name}}<small class="muted-line">{{row.store_name}} · {{row.sku}}</small></td>
+                    <td>{{row.stock}}</td><td>{{row.paid_units}}</td><td>{{row.avg_daily_paid_units}}</td>
+                    <td>{{row.estimated_stock_cover_days===null?'无销量数据':row.estimated_stock_cover_days+' 天'}}</td>
+                    <td><span :class="['risk-pill',row.risk]">{{riskLabels[row.risk]||row.risk}}</span></td>
+                  </tr>
+                  <tr v-if="!deepReport.inventory.items.length"><td colspan="6" class="empty">当前没有可售商品，无从计算库存覆盖估算</td></tr>
+                </tbody>
+              </table></div>
+              <p class="hint">{{deepReport.inventory.note}} 不含未来需求、损耗、采购周期，不能直接作为补货订单依据。</p>
+            </div>
+            <p class="hint">当前表格为性能考虑仅显示前 {{deepReport.products.limit}} 项；CSV 导出最多 5000 行，超过需按店铺缩小范围。CSV 不保存列宽，在 WPS 中可自动调整日期列宽度。</p>
+          </template>
+        </section>
 
         <section class="panel chart-panel">
           <div class="panel-title"><div><span class="eyebrow">TRANSACTION TREND</span><h2>每日成交与退款趋势</h2></div><div class="legend"><span><i class="bar-key sale-key" />可信成交额</span><span><i class="bar-key refund-key" />已验证退款</span></div></div>
@@ -267,4 +415,31 @@ td{padding:14px 12px;border-bottom:1px solid #eff3ef;font-size:12px;color:#486b5
 .footer-note{flex-wrap:wrap}
 @media(max-width:1100px){.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.insight-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:680px){.analytics-page{padding:22px 12px}.metric-grid,.insight-grid,.table-grid{grid-template-columns:1fr}.metric strong{font-size:25px}.page-header{align-items:start}.read-only{display:none}.filters{gap:10px}.platform-nav{gap:10px}}
+
+.deep-panel{margin-bottom:22px}
+.deep-tools,.export-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 0}
+.deep-tools{border-top:1px solid #e8efe9}
+.deep-tools label{font-size:12px;color:#627e6d;display:flex;gap:9px;align-items:center}
+.deep-tools select{max-width:250px;min-width:160px;padding:10px;border-radius:10px;border:1px solid #cbdccc;background:#fff;color:#235538;font-size:12px}
+.deep-tools input{min-width:145px}
+.export-tools{background:#f5f9f5;border-radius:11px;padding:10px 14px;margin-bottom:14px}
+.export-tools span{color:#61836a;font-size:12px;margin-right:5px}
+.export-tools button{font-size:11px;padding:9px 12px}
+.deep-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:15px 0}
+.deep-kpis>div{border:1px solid #e2ece5;border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:10px;background:#fbfdfb;min-width:0}
+.deep-kpis span{font-size:12px;color:#6b896f}
+.deep-kpis strong{font-size:23px;color:#17693e;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.deep-kpis small{color:#8da190;font-size:11px;line-height:1.55}
+.cohort-note{padding:0 5px}
+.insight-pair{display:grid;grid-template-columns:1fr 1fr;gap:18px;padding:10px 0}
+.insight-pair>section,.deep-risk{border:1px solid #e5ece6;border-radius:14px;padding:17px;min-width:0}
+.insight-pair h3,.deep-risk h3{margin:4px 0 15px;font-size:16px;color:#214d35}
+.muted-line{display:block;font-size:10px;color:#95a599;margin-top:5px}
+.deep-risk{margin:16px 0}
+.risk-pill{font-size:11px;white-space:nowrap;padding:5px 9px;border-radius:8px;background:#e6f4e8;color:#187748}
+.risk-pill.out_of_stock,.risk-pill.low_stock{background:#fff0da;color:#a16f2a}
+.risk-pill.no_paid_sales{background:#eff0f0;color:#697d76}
+@media(max-width:1100px){.deep-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.insight-pair{grid-template-columns:1fr}}
+@media(max-width:650px){.deep-kpis{grid-template-columns:1fr}.deep-tools select{max-width:100%}}
+
 </style>
