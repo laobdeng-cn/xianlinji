@@ -125,7 +125,9 @@ export function deleteAddress(id: string) { return request<void>('DELETE','/api/
 export function createOrder(body: { client_request_id:string; address_id:string; items:{product_id:string;quantity:number}[];buyer_note?:string }) {
   return request<ConsumerOrder>('POST','/api/v1/consumer/orders',body)
 }
-export function fetchOrders() { return request<Page<ConsumerOrder>>('GET','/api/v1/consumer/orders') }
+export function fetchOrders(limit = 20, offset = 0) {
+  return request<Page<ConsumerOrder>>('GET','/api/v1/consumer/orders?limit=' + encodeURIComponent(String(limit)) + '&offset=' + encodeURIComponent(String(offset)))
+}
 export function fetchOrder(id: string) { return request<ConsumerOrder>('GET','/api/v1/consumer/orders/'+encodeURIComponent(id)) }
 export function cancelOrder(id: string) { return request<ConsumerOrder>('POST','/api/v1/consumer/orders/'+encodeURIComponent(id)+'/cancel') }
 
