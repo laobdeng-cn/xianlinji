@@ -1,0 +1,249 @@
+"""Phase 6C: platform-controlled real refund submission and verified settlement.
+
+Never expose arbitrary refund status writes. WeChat refund submission is not
+settlement; only authenticated provider query or signed callback may settle.
+"""
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.security import get_current_platform_admin
+from app.db.session import get_db
+from app.models.after_sales import AfterSaleRequest
+from app.models.order import ConsumerOrder, MerchantOrder
+from app.models.refund import RefundEvent, RefundRecord
+from app.models.user import User
+from app.services.order_followup import after_sale_snapshot
+from app.services.payment_flow import amount_cents
+from app.services.refund_flow import add_refund_event, apply_refund_evidence, refund_snapshot
+from app.services.wechatpay import GatewayError, WechatPay
+
+platform_router = APIRouter(prefix="/platform/refunds", tags=["平台退款处理"])
+callback_router = APIRouter(prefix="/payments/wechat", tags=["微信退款结果通知"])
+Db = Annotated[Session, Depends(get_db)]
+Admin = Annotated[User, Depends(get_current_platform_admin)]
+
+
+def _ids_for_case(db: Session, request_id: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID]:
+    row = db.execute(select(ConsumerOrder.id, MerchantOrder.id).join(
+        MerchantOrder, MerchantOrder.consumer_order_id == ConsumerOrder.id,
+    ).join(
+        AfterSaleRequest, AfterSaleRequest.merchant_order_id == MerchantOrder.id,
+    ).where(AfterSaleRequest.id == request_id)).one_or_none()
+    if row is None:
+        raise HTTPException(404, "售后申请不存在")
+    return row[0], row[1]
+
+
+def _locked_case(db: Session, request_id: uuid.UUID) -> tuple[ConsumerOrder, AfterSaleRequest]:
+    parent_id, child_id = _ids_for_case(db, request_id)
+    # Lock order -> child -> application -> refund in identical order.
+    parent = db.scalar(select(ConsumerOrder).where(ConsumerOrder.id == parent_id).with_for_update())
+    child = db.scalar(select(MerchantOrder).where(MerchantOrder.id == child_id).with_for_update())
+    ticket = db.scalar(select(AfterSaleRequest).where(
+        AfterSaleRequest.id == request_id,
+    ).with_for_update())
+    if parent is None or child is None or ticket is None or ticket.merchant_order_id != child.id:
+        raise HTTPException(404, "售后申请不存在")
+    return parent, ticket
+
+
+def _locked_refund(db: Session, case_id: uuid.UUID) -> tuple[ConsumerOrder, RefundRecord]:
+    parent, ticket = _locked_case(db, case_id)
+    record = db.scalar(select(RefundRecord).where(
+        RefundRecord.after_sale_request_id == ticket.id,
+    ).with_for_update())
+    if record is None:
+        raise HTTPException(404, "退款单尚未生成")
+    return parent, record
+
+
+def _ensure_refund_ready(parent: ConsumerOrder, ticket: AfterSaleRequest):
+    if parent.status != "paid" or not parent.wx_transaction_id or not parent.paid_at:
+        raise HTTPException(409, "未确认微信支付成功，无法发起退款")
+    if ticket.status != "approved_pending_refund":
+        raise HTTPException(409, "售后申请尚未审核同意")
+    if parent.paid_at < datetime.now(timezone.utc) - timedelta(days=365):
+        raise HTTPException(409, "订单已超出微信支付允许退款的期限")
+
+
+def _accepted_response(record: RefundRecord, parent: ConsumerOrder, result: dict) -> bool:
+    amount = result.get("amount") if isinstance(result, dict) else None
+    wx_id = result.get("refund_id") if isinstance(result, dict) else None
+    return (
+        isinstance(result, dict)
+        and result.get("out_refund_no") == record.out_refund_no
+        and result.get("transaction_id") == record.original_transaction_id
+        and result.get("out_trade_no") == parent.id.hex
+        and isinstance(wx_id, str) and 6 <= len(wx_id) <= 64
+        and isinstance(amount, dict)
+        and type(amount.get("refund")) is int and amount["refund"] == record.refund_cents
+        and type(amount.get("total")) is int and amount["total"] == record.total_cents
+        and amount.get("currency") == "CNY"
+    )
+
+
+@platform_router.get("")
+def refund_queue(db: Db, admin: Admin, limit: int = Query(default=50, ge=1, le=100),
+                 offset: int = Query(default=0, ge=0)):
+    where = AfterSaleRequest.status == "approved_pending_refund"
+    rows = db.execute(select(AfterSaleRequest, MerchantOrder).join(
+        MerchantOrder, MerchantOrder.id == AfterSaleRequest.merchant_order_id,
+    ).where(where).order_by(
+        AfterSaleRequest.created_at.desc(), AfterSaleRequest.id.desc(),
+    ).offset(offset).limit(limit)).all()
+    count = db.scalar(select(func.count(AfterSaleRequest.id)).where(where)) or 0
+    return {
+        "items": [{
+            "request_id": ticket.id,
+            "merchant_order_id": ticket.merchant_order_id,
+            "store_name": child.store_name_snapshot,
+            "requested_amount": str(ticket.requested_amount),
+            "reviewed_at": ticket.reviewed_at,
+            "refund": refund_snapshot(db, db.scalar(select(RefundRecord).where(
+                RefundRecord.after_sale_request_id == ticket.id,
+            ))),
+        } for ticket, child in rows],
+        "total": count, "limit": limit, "offset": offset,
+    }
+
+
+@platform_router.get("/{request_id}")
+def refund_detail(request_id: uuid.UUID, db: Db, admin: Admin):
+    _ids_for_case(db, request_id)
+    ticket = db.get(AfterSaleRequest, request_id)
+    return after_sale_snapshot(db, ticket)
+
+
+@platform_router.post("/{request_id}/submit")
+def submit_refund(request_id: uuid.UUID, db: Db, admin: Admin):
+    """One irreversible provider submission intent per after-sale request.
+
+    A stable refund number is persisted BEFORE leaving the DB. If the HTTP call
+    times out, the operator may QUERY the same number, but cannot accidentally
+    create another refund with a fresh ID by clicking Submit twice.
+    """
+    settings = get_settings()
+    notify_url = settings.wechat_pay_refund_notify_url
+    if not notify_url:
+        raise HTTPException(503, "请先配置微信退款专用 HTTPS 回调地址，禁止在演示环境发起真实退款")
+    gateway = WechatPay()  # requires signed real merchant credentials; fail closed
+    # Validate callback URL and refund amount before creating an irreversible intent.
+    from urllib.parse import urlparse
+    parsed = urlparse(notify_url)
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.query or parsed.fragment
+            or parsed.username or parsed.password or parsed.port
+            or parsed.path != "/api/v1/payments/wechat/refund-notify"
+            or parsed.hostname in ("localhost", "127.0.0.1", "::1")
+            or parsed.hostname.endswith(".local")):
+        raise HTTPException(503, "请设置公网 HTTPS /api/v1/payments/wechat/refund-notify")
+
+    parent, ticket = _locked_case(db, request_id)
+    existing = db.scalar(select(RefundRecord).where(
+        RefundRecord.after_sale_request_id == ticket.id,
+    ).with_for_update())
+    if existing is not None:
+        return {"refund": refund_snapshot(db, existing), "note": "原退款单已存在，不允许重新生成或再次提交"}
+    _ensure_refund_ready(parent, ticket)
+    try:
+        cents = amount_cents(ticket.requested_amount)
+        total = amount_cents(parent.total_amount)
+    except ValueError as exc:
+        raise HTTPException(409, "退款金额无效") from exc
+    if cents > total:
+        raise HTTPException(409, "退款金额超过原交易金额")
+    record = RefundRecord(
+        after_sale_request_id=ticket.id, consumer_order_id=parent.id,
+        out_refund_no="XLJ" + ticket.id.hex,
+        original_transaction_id=parent.wx_transaction_id,
+        refund_cents=cents, total_cents=total,
+        state="submitting", requested_at=datetime.now(timezone.utc),
+    )
+    db.add(record)
+    db.flush()
+    add_refund_event(db, record, "platform", "submitting", admin.id)
+    db.commit()
+
+    try:
+        result = gateway.refund(
+            record.out_refund_no, record.original_transaction_id,
+            record.refund_cents, record.total_cents, notify_url,
+        )
+    except (GatewayError, HTTPException) as exc:
+        # A timeout may mean WeChat accepted the refund: do not retry with
+        # a different number and do not mark it failed/successful.
+        with db.begin():
+            locked_parent, locked = _locked_refund(db, request_id)
+            if locked.state == "submitting":
+                locked.state = "verification_required"
+                locked.exception_code = "submission_outcome_unknown"
+                add_refund_event(db, locked, "platform", "verification_required", admin.id)
+        return {"refund": refund_snapshot(db, record),
+                "note": "退款申请结果不确定：必须用原商户退款单号进行官方查单，禁止重复生成退款"}
+
+    with db.begin():
+        locked_parent, locked = _locked_refund(db, request_id)
+        if not _accepted_response(locked, locked_parent, result):
+            if locked.state == "submitting":
+                locked.state = "verification_required"
+                locked.exception_code = "submission_response_mismatch"
+                add_refund_event(db, locked, "platform", "verification_required", admin.id)
+        elif locked.state in ("submitting", "verification_required"):
+            locked.state = "processing"
+            locked.wx_refund_id = result["refund_id"]
+            locked.exception_code = None
+            add_refund_event(db, locked, "platform", "processing", admin.id, note="accepted_not_settled")
+    return {"refund": refund_snapshot(db, record),
+            "note": "申请受理不代表退款成功，请等待微信回调或通过官方查单确认"}
+
+
+@platform_router.post("/{request_id}/recheck")
+def query_refund(request_id: uuid.UUID, db: Db, admin: Admin):
+    gateway = WechatPay()
+    parent, record = _locked_refund(db, request_id)
+    try:
+        result = gateway.query_refund(record.out_refund_no)
+    except GatewayError as exc:
+        record.exception_code = "refund_query_unavailable"
+        add_refund_event(db, record, "query", "verification_required", admin.id)
+        db.commit()
+        raise HTTPException(502, "退款查询失败，资金状态保持不变") from exc
+    valid = apply_refund_evidence(db, record, parent, result, source="query", actor=admin.id)
+    db.commit()
+    if not valid:
+        raise HTTPException(409, "微信退款查询结果与原交易不符，拒绝更新退款状态")
+    return refund_snapshot(db, record)
+
+
+@callback_router.post("/refund-notify")
+async def refund_notify(request: Request, db: Db):
+    gateway = WechatPay()
+    raw = await request.body()
+    try:
+        event_id, resource = gateway.decode_refund_callback(request.headers, raw)
+    except GatewayError as exc:
+        raise HTTPException(400, "退款通知签名或密文无效") from exc
+    refund_no = resource.get("out_refund_no")
+    if not isinstance(refund_no, str) or len(refund_no) > 64:
+        raise HTTPException(400, "退款通知关联单号无效")
+    row = db.scalar(select(RefundRecord).where(RefundRecord.out_refund_no == refund_no))
+    if row is None:
+        raise HTTPException(404, "退款单不存在")
+    # Lock parent first, then ticket and refund.
+    parent, record = _locked_refund(db, row.after_sale_request_id)
+    if db.scalar(select(RefundEvent.id).where(RefundEvent.provider_event_id == event_id)):
+        return Response(status_code=204)
+    valid = apply_refund_evidence(
+        db, record, parent, resource, source="callback",
+        event_id=event_id, mchid=gateway.mchid,
+    )
+    if not valid:
+        db.commit()  # Preserve authenticated mismatch anomaly audit.
+        raise HTTPException(409, "退款通知关联数据不一致")
+    db.commit()
+    return Response(status_code=204)
