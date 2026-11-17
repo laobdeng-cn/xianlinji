@@ -1,11 +1,5 @@
 <template>
   <view class="detail-page">
-    <view class="detail-topbar">
-      <view class="nav-back" @tap="back"><text>‹</text><text>返回</text></view>
-      <text class="topbar-title">订单详情</text>
-      <view class="refresh-button" @tap="load">刷新状态 ↻</view>
-    </view>
-
     <view v-if="loading && !order" class="loading-view">
       <view class="skeleton-card"></view>
       <view class="skeleton-card compact"></view>
@@ -46,7 +40,7 @@
         </view>
 
         <view v-for="item in store.items" :key="item.id" class="product-row">
-          <view class="product-cover"><text>鲜</text></view>
+          <view class="product-thumb"><ProductCover :src="productImages[item.product_id] || null" :name="item.name" :emoji-size="56" style="display:block;width:100%;height:100%"/></view>
           <view class="product-main">
             <text class="product-name">{{ item.name }}</text>
             <text class="product-spec">{{ item.unit }} · 本地好物</text>
@@ -125,7 +119,8 @@
 import { computed, ref } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import { fetchOrder, requestAfterSale, confirmDelivery, type ConsumerOrder, type StoreOrder } from '@/services/consumer'
-import { yuan } from '@/services/api'
+import { fetchProduct, yuan } from '@/services/api'
+import ProductCover from '@/components/ProductCover.vue'
 
 const orderId = ref('')
 const loading = ref(true)
@@ -133,6 +128,29 @@ const error = ref('')
 const actionId = ref('')
 const order = ref<ConsumerOrder | null>(null)
 const reasons = ref<Record<string, string>>({})
+// The order API intentionally returns immutable item/price snapshots, not catalog images.
+// Best-effort public catalog lookup enriches visuals without changing those snapshots.
+// A delisted product falls back to the existing produce emoji.
+const productImages = ref<Record<string, string | null>>({})
+const resolvedProductIds = new Set<string>()
+const fetchingProductIds = new Set<string>()
+
+async function loadProductImages(value: ConsumerOrder) {
+  const ids = [...new Set(value.stores.flatMap(store => store.items.map(item => item.product_id)))].slice(0, 30)
+  for (const id of ids) {
+    if (resolvedProductIds.has(id) || fetchingProductIds.has(id)) continue
+    fetchingProductIds.add(id)
+    // Nonblocking: the order detail is usable even if an image or product is unavailable.
+    void fetchProduct(id).then(product => {
+      productImages.value = { ...productImages.value, [id]: product.image_url }
+    }).catch(() => {
+      productImages.value = { ...productImages.value, [id]: null }
+    }).finally(() => {
+      fetchingProductIds.delete(id)
+      resolvedProductIds.add(id)
+    })
+  }
+}
 
 const states: Record<string, string> = {
   pending_payment: '等待付款', cancelled: '订单已取消', expired: '订单已超时',
@@ -179,7 +197,11 @@ async function load() {
   if (!orderId.value || loading.value && order.value) return
   loading.value = true
   error.value = ''
-  try { order.value = await fetchOrder(orderId.value) }
+  try {
+    const nextOrder = await fetchOrder(orderId.value)
+    order.value = nextOrder
+    void loadProductImages(nextOrder)
+  }
   catch (e) { error.value = e instanceof Error ? e.message : '订单加载失败，请检查网络' }
   finally { loading.value = false }
 }
@@ -237,11 +259,6 @@ onShow(() => { if (orderId.value && order.value) void load() })
 
 <style scoped>
 .detail-page{min-height:100vh;background:#f6f9f4;padding:22rpx 25rpx calc(110rpx + env(safe-area-inset-bottom));box-sizing:border-box}
-.detail-topbar{display:flex;align-items:center;justify-content:space-between;padding:7rpx 2rpx 23rpx}
-.nav-back{display:flex;gap:8rpx;align-items:center;color:#5e7965;font-size:23rpx;min-width:123rpx}
-.nav-back text:first-child{font-size:41rpx;line-height:27rpx}
-.topbar-title{font-size:29rpx;font-weight:800;color:#244b31}
-.refresh-button{font-size:21rpx;color:#18834b;text-align:right;min-width:123rpx}
 .surface-card{background:#fff;border-radius:25rpx;box-shadow:0 8rpx 26rpx rgba(26,72,43,.04);border:1rpx solid #eef1eb}
 .status-hero{position:relative;display:flex;flex-direction:column;overflow:hidden;min-height:230rpx;border-radius:30rpx;padding:31rpx;background:linear-gradient(115deg,#0c6d3b,#21985d);color:white}
 .hero-pending_payment{background:linear-gradient(110deg,#1c794a,#3eab69)}
@@ -272,8 +289,7 @@ onShow(() => { if (orderId.value && order.value) void load() })
 .tag-awaiting_fulfillment,.tag-shipped,.tag-completed{background:#e8f6eb;color:#228653}
 .tag-cancelled,.tag-expired{background:#f1f2ed;color:#88998a}
 .product-row{display:flex;gap:19rpx;padding:19rpx 0;border-top:1rpx solid #f0f3ee}
-.product-cover{width:120rpx;height:121rpx;flex-shrink:0;display:flex;align-items:center;justify-content:center;border-radius:20rpx;background:linear-gradient(145deg,#e2f2d4,#f5f8eb);color:#4fa15e}
-.product-cover text{font-size:40rpx;font-weight:900}
+.product-thumb{width:120rpx;height:121rpx;flex-shrink:0;display:flex;align-items:center;justify-content:center;border-radius:20rpx;background:linear-gradient(145deg,#e2f2d4,#f5f8eb);overflow:hidden;color:#4fa15e}
 .product-main{flex:1;min-width:0}
 .product-name{display:block;color:#294835;font-size:26rpx;font-weight:750;line-height:1.5}
 .product-spec{display:block;color:#9aaa9c;font-size:21rpx;margin:6rpx 0 17rpx}
