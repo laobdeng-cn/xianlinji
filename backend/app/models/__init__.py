@@ -13,6 +13,7 @@ from app.models.payment_notification import PaymentNotification
 from app.models.after_sales import AfterSaleRequest, AfterSaleEvent
 from app.models.logistics import LogisticsEvent
 from app.models.payment_investigation import PaymentInvestigation
+from app.models.order_expiry_event import OrderExpiryEvent
 from app.models.qualification import QualificationApplication, QualificationDocument
 
-__all__ = ["User", "Merchant", "Store", "Category", "Product", "ProductReviewEvent", "InventoryMovement", "QualificationApplication", "QualificationDocument", "ConsumerAddress", "ConsumerOrder", "MerchantOrder", "OrderItem", "PaymentNotification", "AfterSaleRequest", "AfterSaleEvent", "LogisticsEvent", "PaymentInvestigation"]
+__all__ = ["User", "Merchant", "Store", "Category", "Product", "ProductReviewEvent", "InventoryMovement", "QualificationApplication", "QualificationDocument", "ConsumerAddress", "ConsumerOrder", "MerchantOrder", "OrderItem", "PaymentNotification", "AfterSaleRequest", "AfterSaleEvent", "LogisticsEvent", "PaymentInvestigation", "OrderExpiryEvent"]
