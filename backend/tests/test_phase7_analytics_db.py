@@ -28,6 +28,7 @@ class PlatformAnalyticsDatabaseTests(unittest.TestCase):
     payload = phase6b_fixtures.PaymentFulfillmentDatabaseTests.payload
     order = phase6b_fixtures.PaymentFulfillmentDatabaseTests.order
     mark_verified_payment = phase6b_fixtures.PaymentFulfillmentDatabaseTests.mark_verified_payment
+    paid_provider_data = phase6b_fixtures.PaymentFulfillmentDatabaseTests.paid_provider_data
 
     def platform(self):
         with SessionLocal() as db:
