@@ -12,6 +12,7 @@ locks serialize each order. Real payment attempts require signed WeChat queries.
 import argparse
 import logging
 import time
+import uuid
 from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -180,6 +181,7 @@ def run_once(
     batch_size: int = 50,
     *,
     gateway_factory: Callable[[], WechatPay] = WechatPay,
+    target_order_id: uuid.UUID | None = None,
 ) -> dict[str, int]:
     """Process at most batch_size overdue orders, preserving transactions.
 
@@ -200,6 +202,8 @@ def run_once(
                         ConsumerOrder.expires_at <= datetime.now(timezone.utc),
                         ConsumerOrder.payment_initiated_at.is_not(None) if initiated else ConsumerOrder.payment_initiated_at.is_(None),
                     ]
+                    if target_order_id is not None:
+                        conditions.append(ConsumerOrder.id == target_order_id)
                     if seen:
                         conditions.append(ConsumerOrder.id.not_in(seen))
                     order = db.scalar(
