@@ -3,6 +3,19 @@ import { ApiError, merchantSession, type QualificationStatus } from './merchant'
 import type { Page } from './catalog'
 import type { MerchantProduct, ProductReviewEvent, ProductReviewStatus } from './merchant'
 
+export interface RefundView {
+  id:string;out_refund_no:string;amount:string
+  status:'submitting'|'processing'|'succeeded'|'closed'|'abnormal'|'verification_required'
+  exception_code:string|null;requested_at:string|null;verified_at:string|null;funds_settled:boolean
+  events:{id:string;source:string;action:string;created_at:string}[]
+}
+export interface RefundQueueRow {
+  request_id:string;merchant_order_id:string;store_name:string;requested_amount:string
+  reviewed_at:string|null;refund:RefundView|null
+}
+export interface RefundQueue {items:RefundQueueRow[];total:number;limit:number;offset:number}
+export interface RefundSubmit {refund:RefundView;note:string}
+
 export interface PaymentAnomaly {
  id:string; status:string; total_amount:string; created_at:string
  payment_initiated:boolean; exception_code:string|null
@@ -84,6 +97,10 @@ export const qualificationApi = {
 }
 
 export const platformApi = {
+  refundQueue: () => request<RefundQueue>('/refunds','platform'),
+  refundDetail: (id:string) => request<{id:string;reason:string;refund:RefundView|null;funds_settled:boolean}>('/refunds/'+id,'platform'),
+  submitRefund: (id:string) => request<RefundSubmit>('/refunds/'+id+'/submit','platform',{method:'POST'}),
+  queryRefund: (id:string) => request<RefundView>('/refunds/'+id+'/recheck','platform',{method:'POST'}),
   paymentAnomalies:() => request<PaymentAnomalyList>('/payment-anomalies','platform'),
   paymentAnomalyDetail:(id:string) => request<PaymentAnomalyDetail>(`/payment-anomalies/${id}`,'platform'),
   paymentRecheck:(id:string) => request<PaymentRecheck>(`/payment-anomalies/${id}/recheck`,'platform',{method:'POST'}),
