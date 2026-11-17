@@ -91,6 +91,9 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_phase6b2_db.py' -v
       - run: python -m unittest discover -s tests -p 'test_order_expiry_worker_db.py' -v
       - run: python -m unittest discover -s tests -p 'test_phase6c_db.py' -v
+      - run: python -m unittest discover -s tests -p 'test_phase6c1_e2e_db.py' -v
+        env:
+          XIANLINJI_E2E_TESTS: '1'
 
   merchant-admin:
     runs-on: ubuntu-latest

@@ -1,0 +1,28 @@
+# Phase 6C.1 disposable integration database. Never shares project, ports
+# or volumes with infra/compose.yaml (the existing xianlinji demo environment).
+name: xianlinji-phase6c1-e2e
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: xianlinji_e2e
+      POSTGRES_PASSWORD: only_phase6c1_disposable_test_password
+      POSTGRES_DB: xianlinji_e2e
+    ports:
+      - "127.0.0.1:15432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U xianlinji_e2e -d xianlinji_e2e"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: redis:8-alpine
+    ports:
+      - "127.0.0.1:16379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12

@@ -83,6 +83,12 @@ def apply_refund_evidence(db: Session, record: RefundRecord, order: ConsumerOrde
         record.exception_code = "refund_terminal_state_conflict"
         add_refund_event(db, record, source, "verification_required", actor, event_id)
         return False
+    if (source == "query" and record.state == target
+            and record.wx_refund_id == wx_refund_id
+            and record.exception_code is None):
+        # Polling the same verified status must not inflate the audit trail.
+        # Provider callback event IDs are still logged individually.
+        return True
     record.wx_refund_id = wx_refund_id
     record.state = target
     if target == "succeeded":
