@@ -31,8 +31,8 @@ class FakeRefundGateway:
     callback_data = {}
 
     def refund(self, out_refund_no, transaction_id, refund_cents, total_cents, notify_url):
-        type(self).submissions += 1
-        if type(self).fail_submit:
+        FakeRefundGateway.submissions += 1
+        if FakeRefundGateway.fail_submit:
             raise GatewayError("Simulated timeout with unknown provider outcome")
         return {
             "refund_id": "CI-RF-0000001", "out_refund_no": out_refund_no,
@@ -48,14 +48,14 @@ class FakeRefundGateway:
             "transaction_id": self.transaction,
             "out_trade_no": self.order_number,
             "amount": {
-                "refund": self.refund_cents - (1 if type(self).bad_amount else 0),
+                "refund": self.refund_cents - (1 if FakeRefundGateway.bad_amount else 0),
                 "total": self.total_cents, "currency": "CNY",
             },
-            "status": type(self).status,
+            "status": FakeRefundGateway.status,
         }
 
     def decode_refund_callback(self, headers, raw):
-        return type(self).callback_event_id, type(self).callback_data
+        return FakeRefundGateway.callback_event_id, FakeRefundGateway.callback_data
 
 
 @unittest.skipUnless(os.getenv("XIANLINJI_RUN_DB_TESTS") == "1", "Disposable CI database only")
