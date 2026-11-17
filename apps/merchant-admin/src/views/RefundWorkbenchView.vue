@@ -51,7 +51,7 @@ onMounted(load)
 </script>
 <template>
  <div class="refund-page">
-  <header><div><RouterLink to="/platform-review">‹ 返回平台审核中心</RouterLink>
+  <header><div><RouterLink to="/platform-review">‹ 返回平台审核中心</RouterLink> · <RouterLink to="/platform-analytics">运营数据分析</RouterLink>
    <h1>退款售后工作台</h1><p>独立平台权限 · 商家审批后 · 微信签名退款申请与可信查询</p></div>
    <button :disabled="loading" @click="load">刷新队列</button>
   </header>
