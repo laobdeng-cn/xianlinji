@@ -33,6 +33,11 @@ const range = (): AnalyticsQuery => ({ start: start.value, end: end.value, low_s
 
 async function refresh() {
   if (!platformSession.token) return
+  // A changed date/threshold must not leave an old scoped report exportable.
+  deepSequence++
+  deepReport.value = null
+  loadedDetailFilters.value = null
+  deepLoading.value = true
   loading.value = true
   error.value = ''
   try { report.value = await analyticsApi.overview(range()) }
@@ -70,7 +75,17 @@ const daily = computed<AnalyticsDaily[]>(() => report.value?.daily || [])
 const deepReport = ref<InsightsResponse | null>(null)
 const storeChoices = ref<StoreChoice[]>([])
 const selectedStore = ref('')
+// Search results are only candidate options; keep the active scope visible even
+// when it is excluded from a new search result (and therefore not in the list).
+const selectedStoreChoice = ref<StoreChoice | null>(null)
+const visibleStoreChoices = computed(() => {
+  const selected = selectedStoreChoice.value
+  return selected && !storeChoices.value.some((item) => item.id === selected.id)
+    ? [selected, ...storeChoices.value]
+    : storeChoices.value
+})
 const storeQuery = ref('')
+const storeSearchLoading = ref(false)
 const deepError = ref('')
 const deepLoading = ref(false)
 const exportBusy = ref<ReportKind | null>(null)
@@ -86,15 +101,31 @@ const scopedFilters = ():DetailFilters => ({
   ...range(),
   ...(selectedStore.value ? {store_id:selectedStore.value} : {}),
 })
+const loadedDetailFilters = ref<DetailFilters | null>(null)
+const canExportDetails = computed(() => {
+  if (!deepReport.value || !loadedDetailFilters.value || deepLoading.value) return false
+  const current = scopedFilters()
+  const loaded = loadedDetailFilters.value
+  return loaded.start === current.start && loaded.end === current.end &&
+    loaded.low_stock_threshold === current.low_stock_threshold &&
+    (loaded.store_id ?? '') === (current.store_id ?? '') &&
+    deepReport.value.scope.id === (current.store_id ?? null)
+})
 let deepSequence=0
 async function loadDetails(){
   if(!platformSession.token)return
   const token=++deepSequence
+  const filters=scopedFilters()
+  deepReport.value=null
+  loadedDetailFilters.value=null
   deepLoading.value=true
   deepError.value=''
   try{
-    const result=await analyticsDetailApi.insights(scopedFilters())
-    if(token===deepSequence)deepReport.value=result
+    const result=await analyticsDetailApi.insights(filters)
+    if(token===deepSequence){
+      deepReport.value=result
+      loadedDetailFilters.value=filters
+    }
   }catch(e){
     if(token===deepSequence){
       deepError.value=e instanceof Error?e.message:'经营分析加载失败'
@@ -103,19 +134,37 @@ async function loadDetails(){
     if(token===deepSequence)deepLoading.value=false
   }
 }
+function onStoreChanged(){
+  selectedStoreChoice.value =
+    visibleStoreChoices.value.find((item) => item.id === selectedStore.value) ?? null
+  void loadDetails()
+}
+let storeSearchSequence=0
 async function searchStores(){
   if(!platformSession.token)return
+  const token=++storeSearchSequence
+  storeSearchLoading.value=true
   try{
-    storeChoices.value=(await analyticsDetailApi.stores(storeQuery.value)).items
+    const choices=(await analyticsDetailApi.stores(storeQuery.value)).items
+    if(token!==storeSearchSequence)return
+    storeChoices.value=choices
+    const selected=choices.find((item) => item.id === selectedStore.value)
+    if(selected)selectedStoreChoice.value=selected
   }catch(e){
-    deepError.value=e instanceof Error?e.message:'店铺列表加载失败'
+    if(token===storeSearchSequence)
+      deepError.value=e instanceof Error?e.message:'店铺列表加载失败'
+  }finally{
+    if(token===storeSearchSequence)storeSearchLoading.value=false
   }
 }
 async function downloadDetail(kind:ReportKind){
+  // Never export a different store from the one whose report is on screen.
+  if(!canExportDetails.value || exportBusy.value !== null)return
+  const filters=scopedFilters()
   exportBusy.value=kind
   deepError.value=''
   try{
-    await analyticsDetailApi.download(kind,scopedFilters())
+    await analyticsDetailApi.download(kind,filters)
   }catch(e){
     deepError.value=e instanceof Error?e.message:'报表导出失败'
   }finally{exportBusy.value=null}
@@ -202,27 +251,28 @@ onMounted(()=>{
               <h2>店铺经营深度分析</h2>
               <p>以下数据可按店铺筛选；上方总览仍为全平台，避免混淆统计范围。</p>
             </div>
-            <span class="mini-tag">{{deepReport?.scope.name||'全平台'}}</span>
+            <span class="mini-tag">{{deepReport?.scope.name||selectedStoreChoice?.name||'全平台'}}</span>
           </div>
           <div class="deep-tools">
             <label>分析范围
-              <select v-model="selectedStore" aria-label="选择店铺分析范围" @change="loadDetails">
+              <select v-model="selectedStore" aria-label="选择店铺分析范围" :disabled="exportBusy!==null" @change="onStoreChanged">
                 <option value="">全平台</option>
-                <option v-for="choice in storeChoices" :key="choice.id" :value="choice.id">{{choice.name}} ({{choice.status}})</option>
+                <option v-for="choice in visibleStoreChoices" :key="choice.id" :value="choice.id">{{choice.name}} ({{choice.status}})</option>
               </select>
             </label>
             <label>查找店铺 <input v-model="storeQuery" type="search" placeholder="店铺名称" @keyup.enter="searchStores" /></label>
-            <button type="button" @click="searchStores">搜索</button>
+            <button type="button" :disabled="storeSearchLoading" @click="searchStores">{{storeSearchLoading?'搜索中…':'搜索'}}</button>
             <button type="button" :disabled="deepLoading" class="primary" @click="loadDetails">{{deepLoading?'更新中…':'刷新深度分析'}}</button>
           </div>
           <div class="export-tools">
             <span>导出分析数据：</span>
             <button v-for="kind in reportKinds" :key="kind"
-              :disabled="exportBusy!==null||deepLoading" type="button" @click="downloadDetail(kind)">
+              :disabled="exportBusy!==null||!canExportDetails" type="button" @click="downloadDetail(kind)">
               {{exportBusy===kind?'导出中…':exportLabels[kind]+' CSV'}}
             </button>
           </div>
           <p v-if="deepError" role="alert" class="error">{{deepError}}</p>
+          <p v-if="deepReport && !canExportDetails" class="hint">筛选条件已改变，请刷新深度分析后再导出。</p>
           <p v-if="deepLoading&&!deepReport" class="empty-message">正在加载独立经营指标…</p>
           <template v-if="deepReport">
             <div class="deep-kpis">

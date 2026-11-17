@@ -110,4 +110,5 @@ jobs:
           cache: npm
           cache-dependency-path: apps/merchant-admin/package-lock.json
       - run: npm ci
+      - run: npm run test:unit -- --run
       - run: npm run build
