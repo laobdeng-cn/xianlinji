@@ -36,6 +36,7 @@ async function refresh() {
   // A changed date/threshold must not leave an old scoped report exportable.
   deepSequence++
   deepReport.value = null
+  loadedDetailFilters.value = null
   deepLoading.value = true
   loading.value = true
   error.value = ''
@@ -100,16 +101,31 @@ const scopedFilters = ():DetailFilters => ({
   ...range(),
   ...(selectedStore.value ? {store_id:selectedStore.value} : {}),
 })
+const loadedDetailFilters = ref<DetailFilters | null>(null)
+const canExportDetails = computed(() => {
+  if (!deepReport.value || !loadedDetailFilters.value || deepLoading.value) return false
+  const current = scopedFilters()
+  const loaded = loadedDetailFilters.value
+  return loaded.start === current.start && loaded.end === current.end &&
+    loaded.low_stock_threshold === current.low_stock_threshold &&
+    (loaded.store_id ?? '') === (current.store_id ?? '') &&
+    deepReport.value.scope.id === (current.store_id ?? null)
+})
 let deepSequence=0
 async function loadDetails(){
   if(!platformSession.token)return
   const token=++deepSequence
+  const filters=scopedFilters()
   deepReport.value=null
+  loadedDetailFilters.value=null
   deepLoading.value=true
   deepError.value=''
   try{
-    const result=await analyticsDetailApi.insights(scopedFilters())
-    if(token===deepSequence)deepReport.value=result
+    const result=await analyticsDetailApi.insights(filters)
+    if(token===deepSequence){
+      deepReport.value=result
+      loadedDetailFilters.value=filters
+    }
   }catch(e){
     if(token===deepSequence){
       deepError.value=e instanceof Error?e.message:'经营分析加载失败'
@@ -143,8 +159,7 @@ async function searchStores(){
 }
 async function downloadDetail(kind:ReportKind){
   // Never export a different store from the one whose report is on screen.
-  if(deepLoading.value || !deepReport.value || exportBusy.value !== null ||
-     deepReport.value.scope.id !== (selectedStore.value || null))return
+  if(!canExportDetails.value || exportBusy.value !== null)return
   const filters=scopedFilters()
   exportBusy.value=kind
   deepError.value=''
@@ -252,11 +267,12 @@ onMounted(()=>{
           <div class="export-tools">
             <span>导出分析数据：</span>
             <button v-for="kind in reportKinds" :key="kind"
-              :disabled="exportBusy!==null||deepLoading||!deepReport" type="button" @click="downloadDetail(kind)">
+              :disabled="exportBusy!==null||!canExportDetails" type="button" @click="downloadDetail(kind)">
               {{exportBusy===kind?'导出中…':exportLabels[kind]+' CSV'}}
             </button>
           </div>
           <p v-if="deepError" role="alert" class="error">{{deepError}}</p>
+          <p v-if="deepReport && !canExportDetails" class="hint">筛选条件已改变，请刷新深度分析后再导出。</p>
           <p v-if="deepLoading&&!deepReport" class="empty-message">正在加载独立经营指标…</p>
           <template v-if="deepReport">
             <div class="deep-kpis">
