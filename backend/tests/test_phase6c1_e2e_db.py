@@ -82,6 +82,9 @@ class VerifiedProviderStub:
         return payload
 
     def query_refund(self, out_refund_no):
+        if out_refund_no not in self.refunds:
+            from app.services.wechatpay import GatewayError
+            raise GatewayError("No confirmed provider record for this refund")
         return {
             **deepcopy(self.refunds[out_refund_no]),
             "status": self.queries.get(out_refund_no, "PROCESSING"),
@@ -265,7 +268,7 @@ class Phase6C1EndToEndTests(unittest.TestCase):
         n_log, n_sale, n_refund, movements = self.count_order_records(oid)
         self.assertEqual(n_log, 5)
         self.assertEqual(n_sale, 2)
-        self.assertEqual(n_refund, 3)
+        self.assertEqual(n_refund, 4)  # submitting, processing, succeeded, rejected stale query
         self.assertIn(-2, movements)
         self.assertNotIn(+2, movements)
 
