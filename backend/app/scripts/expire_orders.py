@@ -18,12 +18,13 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
 from app.db.session import SessionLocal
 from app.models.order import ConsumerOrder
 from app.models.order_expiry_event import OrderExpiryEvent
+from app.models.payment_notification import PaymentNotification
 from app.services.checkout import close_unpaid_order
 from app.services.payment_flow import apply_verified_payment
 from app.services.wechatpay import GatewayError, WechatPay
@@ -43,6 +44,8 @@ def pending_counts() -> dict[str, int]:
         base = (ConsumerOrder.status == "pending_payment", ConsumerOrder.expires_at <= now)
         fresh = db.scalar(select(func.count(ConsumerOrder.id)).where(
             *base, ConsumerOrder.payment_initiated_at.is_(None),
+            ConsumerOrder.payment_exception.is_(None),
+            ~exists(select(PaymentNotification.id).where(PaymentNotification.consumer_order_id == ConsumerOrder.id)),
         )) or 0
         initiated = db.scalar(select(func.count(ConsumerOrder.id)).where(
             *base, ConsumerOrder.payment_initiated_at.is_not(None),
@@ -132,6 +135,9 @@ def resolve_initiated(db: Session, order: ConsumerOrder, gateway_factory: Callab
         return "held"
 
     if state == "NOTPAY":
+        if order.payment_exception and order.payment_exception not in TRANSIENT_EXCEPTIONS:
+            record(db, order, state=state, outcome="held", code="preexisting_payment_exception")
+            return "held"
         # Close is only attempted *after* a signed and matched NOTPAY query.
         try:
             gateway.close(order.id.hex)
@@ -202,6 +208,14 @@ def run_once(
                         ConsumerOrder.expires_at <= datetime.now(timezone.utc),
                         ConsumerOrder.payment_initiated_at.is_not(None) if initiated else ConsumerOrder.payment_initiated_at.is_(None),
                     ]
+                    if not initiated:
+                        conditions.extend([
+                            ConsumerOrder.payment_exception.is_(None),
+                            ~exists(select(PaymentNotification.id).where(PaymentNotification.consumer_order_id == ConsumerOrder.id)),
+                        ])
+                    # Eligibility is evaluated under row lock at every attempt.
+                    # Never release an anomalous signed callback just because
+                    # payment_initiated_at is NULL.
                     if target_order_id is not None:
                         conditions.append(ConsumerOrder.id == target_order_id)
                     if seen:
