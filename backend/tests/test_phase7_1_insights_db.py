@@ -132,8 +132,10 @@ class PlatformDetailedAnalyticsTests(unittest.TestCase):
         self.assertEqual(b["cash_flow"]["verified_gmv"],"19.90")
 
         # Authentic refund record belongs to only one after-sale merchant order.
+        first_store_child=next(row for row in paid["stores"]
+                               if row["store_id"] == str(self.stores[0]))
         ticket=self.client.post(
-            f"/api/v1/consumer/merchant-orders/{paid['stores'][0]['id']}/after-sale",
+            f"/api/v1/consumer/merchant-orders/{first_store_child['id']}/after-sale",
             headers=self.headers, json={"reason":"商品质量问题，申请退款"},
         )
         self.assertEqual(ticket.status_code,201,ticket.text)
