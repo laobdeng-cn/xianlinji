@@ -74,6 +74,10 @@ const storeQuery = ref('')
 const deepError = ref('')
 const deepLoading = ref(false)
 const exportBusy = ref<ReportKind | null>(null)
+const reportKinds:ReportKind[] = ['daily','stores','products','inventory']
+const exportLabels:Record<ReportKind,string> = {
+  daily:'每日资金流',stores:'店铺经营',products:'商品销售',inventory:'当前库存风险',
+}
 const riskLabels:Record<string,string> = {
   out_of_stock:'已售罄',low_stock:'低库存',
   no_paid_sales:'窗口内无可信已付销量',not_sellable:'当前不可售',normal:'正常',
@@ -213,9 +217,9 @@ onMounted(()=>{
           </div>
           <div class="export-tools">
             <span>导出分析数据：</span>
-            <button v-for="kind in (['daily','stores','products','inventory'] as ReportKind[])" :key="kind"
+            <button v-for="kind in reportKinds" :key="kind"
               :disabled="exportBusy!==null||deepLoading" type="button" @click="downloadDetail(kind)">
-              {{exportBusy===kind?'导出中…':({daily:'每日资金流',stores:'店铺经营',products:'商品销售',inventory:'当前库存风险'} as Record<ReportKind,string>)[kind]+' CSV'}}
+              {{exportBusy===kind?'导出中…':exportLabels[kind]+' CSV'}}
             </button>
           </div>
           <p v-if="deepError" role="alert" class="error">{{deepError}}</p>
