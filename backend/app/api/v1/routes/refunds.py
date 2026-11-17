@@ -43,11 +43,11 @@ def _ids_for_case(db: Session, request_id: uuid.UUID) -> tuple[uuid.UUID, uuid.U
 def _locked_case(db: Session, request_id: uuid.UUID) -> tuple[ConsumerOrder, AfterSaleRequest]:
     parent_id, child_id = _ids_for_case(db, request_id)
     # Lock order -> child -> application -> refund in identical order.
-    parent = db.scalar(select(ConsumerOrder).where(ConsumerOrder.id == parent_id).with_for_update())
-    child = db.scalar(select(MerchantOrder).where(MerchantOrder.id == child_id).with_for_update())
+    parent = db.scalar(select(ConsumerOrder).where(ConsumerOrder.id == parent_id).with_for_update().execution_options(populate_existing=True))
+    child = db.scalar(select(MerchantOrder).where(MerchantOrder.id == child_id).with_for_update().execution_options(populate_existing=True))
     ticket = db.scalar(select(AfterSaleRequest).where(
         AfterSaleRequest.id == request_id,
-    ).with_for_update())
+    ).with_for_update().execution_options(populate_existing=True))
     if parent is None or child is None or ticket is None or ticket.merchant_order_id != child.id:
         raise HTTPException(404, "售后申请不存在")
     return parent, ticket
@@ -57,7 +57,7 @@ def _locked_refund(db: Session, case_id: uuid.UUID) -> tuple[ConsumerOrder, Refu
     parent, ticket = _locked_case(db, case_id)
     record = db.scalar(select(RefundRecord).where(
         RefundRecord.after_sale_request_id == ticket.id,
-    ).with_for_update())
+    ).with_for_update().execution_options(populate_existing=True))
     if record is None:
         raise HTTPException(404, "退款单尚未生成")
     return parent, record
@@ -146,7 +146,7 @@ def submit_refund(request_id: uuid.UUID, db: Db, admin: Admin):
     parent, ticket = _locked_case(db, request_id)
     existing = db.scalar(select(RefundRecord).where(
         RefundRecord.after_sale_request_id == ticket.id,
-    ).with_for_update())
+    ).with_for_update().execution_options(populate_existing=True))
     if existing is not None:
         return {"refund": refund_snapshot(db, existing), "note": "原退款单已存在，不允许重新生成或再次提交"}
     _ensure_refund_ready(parent, ticket)
