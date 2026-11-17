@@ -256,7 +256,8 @@ def main() -> None:
         parser.error("--interval must be >= 10")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if not args.apply:
-        print(f"只读预览：{pending_counts()}；未修改数据库。")
+        counts = pending_counts()
+        print(f"待释放超时订单: {counts['not_initiated']}；已发起支付需核查: {counts['payment_initiated']}；未修改数据库。")
         return
     while True:
         stats = run_once(args.batch_size)
