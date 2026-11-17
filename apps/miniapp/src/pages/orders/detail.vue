@@ -81,10 +81,18 @@
           <view class="sale-head"><text class="sale-status" :class="'sale-' + store.after_sale.status">{{ saleState(store.after_sale.status) }}</text><text class="sale-amount">¥{{ yuan(store.after_sale.requested_amount) }}</text></view>
           <view class="sale-line"><text>申请原因</text><text>{{ store.after_sale.reason }}</text></view>
           <view v-if="store.after_sale.review_note" class="sale-line"><text>审核意见</text><text>{{ store.after_sale.review_note }}</text></view>
+          <view v-if="store.after_sale.refund" class="refund-progress">
+            <text class="refund-progress-title">{{ refundState(store.after_sale.refund.status) }}</text>
+            <text>退款金额：¥{{ yuan(store.after_sale.refund.amount) }}</text>
+            <text selectable>退款单号：{{ store.after_sale.refund.out_refund_no }}</text>
+            <text v-if="store.after_sale.refund.verified_at">微信确认：{{ time(store.after_sale.refund.verified_at) }}</text>
+            <text v-if="store.after_sale.refund.exception_code" class="refund-warning">平台核查中：{{ store.after_sale.refund.exception_code }}</text>
+          </view>
+          <view v-else-if="store.after_sale.status === 'approved_pending_refund'" class="refund-progress"><text>商家已同意售后，等待平台发起退款</text></view>
           <view v-for="step in store.after_sale.events" :key="step.id" class="sale-history">
             <text class="history-point"></text><view><text>{{ saleEvent(step.action) }}</text><text>{{ time(step.created_at) }}</text></view>
           </view>
-          <text class="refund-warning">售后申请或审核通过均不代表微信退款已到账。</text>
+          <text class="refund-warning">仅当微信支付可信退款结果为 SUCCESS 时才显示退款成功，银行到账时间依支付渠道为准。</text>
         </view>
         <view v-else-if="canRequestAfterSale(store)" class="apply-card">
           <text class="apply-description">商品遇到问题？可以提交本店铺订单的全额售后申请，由商家审核。</text>
@@ -171,6 +179,16 @@ function statusDescription(value: string) {
 }
 function statusSymbol(value: string) {
   return ({pending_payment:'⌛',cancelled:'×',expired:'⌁',paid:'✓'} as Record<string,string>)[value] || '✓'
+}
+function refundState(value: string) {
+  return ({
+    submitting:'平台已创建退款单，待提交结果',
+    processing:'微信退款处理中',
+    succeeded:'微信已确认退款成功',
+    closed:'退款关闭，平台待处理',
+    abnormal:'退款异常，平台待处理',
+    verification_required:'退款结果不确定，平台核查中',
+  } as Record<string,string>)[value] || value
 }
 function saleState(value: string) {
   return ({requested:'商家审核中',approved_pending_refund:'审核通过 · 待退款',rejected:'审核未通过'} as Record<string,string>)[value] || value
@@ -324,6 +342,8 @@ onShow(() => { if (orderId.value && order.value) void load() })
 .tracking-disclaimer{font-size:19rpx;line-height:1.65;color:#a2ada4;margin-top:13rpx}
 .confirm-receipt{color:#137f45;border:1rpx solid #a8d8b3;border-radius:30rpx;text-align:center;padding:17rpx 12rpx;font-weight:800;font-size:23rpx;margin-top:20rpx}
 .after-sale-card{background:#f8faf6;border-radius:17rpx;padding:20rpx}
+.refund-progress{display:flex;flex-direction:column;gap:9rpx;background:#eaf5ec;color:#286340;padding:18rpx;border-radius:13rpx;margin:14rpx 0;font-size:21rpx;line-height:1.5}
+.refund-progress-title{font-weight:850;color:#167f48;font-size:24rpx}
 .sale-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:17rpx}
 .sale-status{background:#fff2dc;color:#a57125;border-radius:22rpx;padding:9rpx 13rpx;font-size:21rpx;font-weight:700}
 .sale-approved_pending_refund{background:#e6f4e9;color:#237f4c}
