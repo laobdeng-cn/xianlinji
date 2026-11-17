@@ -99,6 +99,27 @@ class OrderExpiryWorkerDatabaseTests(unittest.TestCase):
         forbidden = self.client.get("/api/v1/consumer/orders/" + order["id"], headers=self.other_headers)
         self.assertEqual(forbidden.status_code, 404)
 
+    def test_uninitiated_with_payment_anomaly_never_releases(self):
+        order = self.order()
+        self.make_overdue(order["id"])
+        with SessionLocal() as db:
+            row = db.get(ConsumerOrder, uuid.UUID(order["id"]))
+            row.payment_exception = "payment_not_initiated"
+            db.commit()
+        run_once(batch_size=200, gateway_factory=lambda: FakeGateway(), target_order_id=uuid.UUID(order["id"]))
+        self.assertEqual(self.current(order["id"]).status, "pending_payment")
+        self.assertEqual(self.stock(self.products[0]), 3)
+
+    def test_notpay_close_unconfirmed_keeps_inventory(self):
+        order = self.order()
+        self.make_overdue(order["id"], initiated=True)
+        gateway = self.flow(order["id"], "NOTPAY", "NOTPAY")
+        run_once(batch_size=200, gateway_factory=lambda: gateway, target_order_id=uuid.UUID(order["id"]))
+        self.assertEqual(gateway.closed, 1)
+        self.assertEqual(self.current(order["id"]).status, "pending_payment")
+        self.assertEqual(self.stock(self.products[0]), 3)
+        self.assertTrue(any(e.exception_code == "expiry_close_unconfirmed" for e in self.attempts(order["id"])))
+
     def test_initiated_without_gateway_never_releases(self):
         order = self.order()
         self.make_overdue(order["id"], initiated=True)
