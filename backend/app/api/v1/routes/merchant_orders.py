@@ -1,15 +1,16 @@
 """Merchant-order visibility and fulfillment, protected by shop ownership and paid state."""
 import uuid
 from datetime import datetime, timezone
-from typing import Annotated
+from typing import Annotated, Literal, get_args
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import String, and_, cast, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.security import MerchantIdentity, get_current_merchant
 from app.db.session import get_db
+from app.models.after_sales import AfterSaleRequest
 from app.models.order import ConsumerOrder, MerchantOrder, OrderItem
 from app.models.logistics import LogisticsEvent
 from app.services.order_followup import logistics_history, after_sale_for_child, shipment_blocked_by_after_sale
@@ -18,6 +19,8 @@ from app.models.store import Store
 router = APIRouter(prefix="/merchant/orders", tags=["商家订单"])
 Db = Annotated[Session, Depends(get_db)]
 Auth = Annotated[MerchantIdentity, Depends(get_current_merchant)]
+OrderStatus = Literal["pending_payment", "awaiting_fulfillment", "shipped", "completed", "cancelled", "expired"]
+OrderFilter = OrderStatus | Literal["ready_to_ship", "after_sale_requested"]
 
 
 class ShipmentIn(BaseModel):
@@ -59,15 +62,36 @@ def detail(db: Session, row: MerchantOrder):
 
 
 @router.get("")
-def list_orders(db: Db, auth: Auth, limit: int = Query(default=20, ge=1, le=100), offset: int = Query(default=0, ge=0)):
-    query = select(MerchantOrder).join(Store, MerchantOrder.store_id == Store.id).where(
-        Store.merchant_id == auth.merchant.id,
-    )
+def list_orders(db: Db, auth: Auth, limit: int = Query(default=20, ge=1, le=100),
+                offset: int = Query(default=0, ge=0), status: OrderFilter | None = None,
+                q: str | None = Query(default=None, max_length=80)):
+    filters = [Store.merchant_id == auth.merchant.id]
+    if q and q.strip():
+        pattern = "%" + q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        filters.append(or_(
+            cast(MerchantOrder.id, String).ilike(pattern, escape="\\"),
+            cast(MerchantOrder.consumer_order_id, String).ilike(pattern, escape="\\"),
+            MerchantOrder.store_name_snapshot.ilike(pattern, escape="\\"),
+            exists(select(OrderItem.id).where(
+                OrderItem.merchant_order_id == MerchantOrder.id,
+                OrderItem.product_name_snapshot.ilike(pattern, escape="\\"),
+            )),
+        ))
+    states = {state: MerchantOrder.status == state for state in get_args(OrderStatus)}
+    states["ready_to_ship"] = and_(states["awaiting_fulfillment"], ~shipment_blocked_by_after_sale(MerchantOrder.id))
+    states["after_sale_requested"] = exists(select(AfterSaleRequest.id).where(
+        AfterSaleRequest.merchant_order_id == MerchantOrder.id, AfterSaleRequest.status == "requested",
+    ))
+    count = func.count(MerchantOrder.id)
+    summary = db.execute(select(count.label("all"), *(count.filter(condition).label(key)
+        for key, condition in states.items())).select_from(MerchantOrder).join(Store, MerchantOrder.store_id == Store.id)
+        .where(*filters)).mappings().one()
+    query = select(MerchantOrder).join(Store, MerchantOrder.store_id == Store.id).where(*filters)
+    if status:
+        query = query.where(states[status])
     rows = db.scalars(query.order_by(MerchantOrder.created_at.desc(), MerchantOrder.id.desc()).offset(offset).limit(limit)).all()
-    total = db.scalar(select(func.count(MerchantOrder.id)).join(Store, MerchantOrder.store_id == Store.id).where(
-        Store.merchant_id == auth.merchant.id,
-    )) or 0
-    return {"items": [detail(db, row) for row in rows], "total": total, "limit": limit, "offset": offset}
+    return {"items": [detail(db, row) for row in rows], "total": summary[status or "all"],
+            "status_counts": dict(summary), "limit": limit, "offset": offset}
 
 
 @router.get("/{merchant_order_id}")

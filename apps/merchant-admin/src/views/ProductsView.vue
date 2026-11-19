@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { catalogApi, money, type Category } from '../api/catalog'
 import { merchantApi, merchantSession, type MerchantProduct, type MerchantStore, type ProductCreate, type ProductReviewEvent } from '../api/merchant'
 import AppIcon from '../components/AppIcon.vue'
 import ProductVisual from '../components/ProductVisual.vue'
 
 const route = useRoute()
+const router = useRouter()
 const loading = ref(true)
 const error = ref('')
 const notice = ref('')
@@ -191,14 +192,22 @@ async function remove(item: MerchantProduct) {
   finally { busyId.value = '' }
 }
 
-onMounted(load)
+onMounted(async () => {
+  await load()
+  if (route.query.create === '1' && stores.value.length) {
+    openCreate()
+    const query = { ...route.query }
+    delete query.create
+    void router.replace({ query })
+  }
+})
 onUnmounted(() => { clearImagePreview(); for (const url of Object.values(imagePreviews.value)) URL.revokeObjectURL(url) })
 </script>
 
 <template>
   <div class="page-flow">
     <div class="page-heading">
-      <div><span class="eyebrow">PRODUCTS · 商品中心</span><h1>商品管理</h1><p>上传商品实拍图片、提交平台审核，审核通过后可自行上下架。</p></div>
+      <div><h1>商品管理</h1><p>管理商品资料、审核进度和上架状态</p></div>
       <button class="primary-button" type="button" :disabled="loading || !stores.length" @click="openCreate">＋ 新增商品</button>
     </div>
     <div v-if="merchantSession.profile && merchantSession.profile.qualification_status !== 'approved'" class="qualification-callout">
@@ -207,7 +216,7 @@ onUnmounted(() => { clearImagePreview(); for (const url of Object.values(imagePr
     <div v-if="error" class="alert-error" role="alert"><AppIcon name="info" :size="19" /><span>{{ error }}</span><button @click="load">重试</button></div>
     <div v-if="notice" class="success-notice"><AppIcon name="check" :size="18" />{{ notice }}</div>
     <section class="panel listing-panel">
-      <div class="listing-header"><div><span class="section-kicker">PRODUCT CATALOG</span><h3>商品列表 <span class="count-label">{{ loading ? '…' : products.length }}</span></h3></div><button class="outline-button" :disabled="loading" @click="load"><AppIcon name="refresh" :size="17" />刷新数据</button></div>
+      <div class="listing-header"><h3>商品列表</h3><button type="button" class="outline-button" :disabled="loading" @click="load"><AppIcon name="refresh" :size="17" />刷新</button></div>
       <div class="filter-bar">
         <label class="filter-search"><AppIcon name="search" :size="18" /><input v-model="searchTerm" type="search" placeholder="搜索商品名称" /></label>
         <label class="select-wrap"><span class="sr-only">商品分类</span><select v-model="selectedCategory"><option value="">全部分类</option><option v-for="category in categories" :key="category.id" :value="category.id">{{ category.name }}</option></select></label>

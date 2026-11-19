@@ -4,7 +4,7 @@ import unittest
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.core.security import create_access_token, create_platform_access_token
 from app.db.session import SessionLocal
@@ -76,7 +76,10 @@ class AfterSalesAndTrackingTests(unittest.TestCase):
         self.assertEqual(order_details.json()["stores"][0]["after_sale"]["status"], "approved_pending_refund")
         self.assertEqual(self.stock(self.products[0]), 3)
         with SessionLocal() as db:
-            self.assertEqual(db.scalar(select(__import__("sqlalchemy").func.count(AfterSaleEvent.id))), 2)
+            count = db.scalar(select(func.count(AfterSaleEvent.id)).where(
+                AfterSaleEvent.request_id == uuid.UUID(ticket["id"]),
+            ))
+            self.assertEqual(count, 2)
 
     def test_logistics_scoped_and_append_only(self):
         order = self.order()

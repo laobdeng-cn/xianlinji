@@ -153,6 +153,37 @@ class PaymentFulfillmentDatabaseTests(unittest.TestCase):
         self.assertEqual(detail["shipping_tracking"], accepted["shipping_tracking"])
         self.assertEqual([event["event_type"] for event in detail["logistics"]], ["shipped"])
 
+    def test_order_queue_counts_search_and_pagination_follow_fulfillment_rules(self):
+        paid = self.order()
+        pending = self.order()
+        self.assertEqual(self.mark_verified_payment(paid["id"]), "applied")
+        token, _ = create_access_token(self.owner_id, self.merchant_id)
+        headers = {"Authorization": "Bearer " + token}
+        url = "/api/v1/merchant/orders"
+        ready = self.client.get(url, headers=headers, params={"status": "ready_to_ship", "q": "白菜", "limit": 1})
+        self.assertEqual(ready.status_code, 200, ready.text)
+        self.assertEqual(ready.json()["total"], 1)
+        self.assertEqual(ready.json()["status_counts"]["all"], 2)
+        self.assertEqual(ready.json()["status_counts"]["pending_payment"], 1)
+        self.assertEqual(ready.json()["items"][0]["consumer_order_id"], paid["id"])
+
+        second_page = self.client.get(url, headers=headers, params={"limit": 1, "offset": 1}).json()
+        self.assertEqual(second_page["total"], 2)
+        self.assertEqual(second_page["items"][0]["consumer_order_id"], paid["id"])
+        match = self.client.get(url, headers=headers, params={"q": pending["id"][:8]}).json()
+        self.assertEqual(match["total"], 1)
+        self.assertEqual(self.client.get(url, headers=headers, params={"q": "%"}).json()["total"], 0)
+
+        child_id = paid["stores"][0]["id"]
+        ticket = self.client.post(f"/api/v1/consumer/merchant-orders/{child_id}/after-sale",
+                                  headers=self.headers, json={"reason": "需要变更配送计划申请退款"})
+        self.assertEqual(ticket.status_code, 201, ticket.text)
+        queue = self.client.get(url, headers=headers, params={"status": "after_sale_requested"}).json()
+        self.assertEqual(queue["total"], 1)
+        self.assertEqual(queue["items"][0]["id"], child_id)
+        self.assertEqual(queue["status_counts"]["ready_to_ship"], 0)
+        self.assertEqual(queue["status_counts"]["awaiting_fulfillment"], 1)
+
     def test_verified_paid_shipment_and_buyer_receipt(self):
         order=self.order()
         child_id=order["stores"][0]["id"]

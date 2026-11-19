@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 const props = withDefaults(defineProps<{ name: string; size?: number }>(), { size: 20 })
 const paths: Record<string, string[]> = {
+  plus: ['M12 5v14', 'M5 12h14'],
   grid: ['M3 3h8v8H3z', 'M13 3h8v8h-8z', 'M3 13h8v8H3z', 'M13 13h8v8h-8z'],
   bag: ['M4 8h16l-1.4 13H5.4z', 'M9 9V6a3 3 0 0 1 6 0v3'],
   package: ['m12 2 9 5-9 5-9-5 9-5z', 'M3 7v10l9 5 9-5V7', 'M12 12v10'],

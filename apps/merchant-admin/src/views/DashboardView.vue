@@ -1,101 +1,155 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { catalogApi, money, type Category } from '../api/catalog'
-import { merchantApi, merchantSession, type MerchantProduct, type MerchantStore } from '../api/merchant'
+import { money } from '../api/catalog'
+import { merchantApi, merchantSession, orderStatuses, type MerchantOrder, type OrderPage } from '../api/merchant'
 import AppIcon from '../components/AppIcon.vue'
-import ProductVisual from '../components/ProductVisual.vue'
 
+const counts = ref<OrderPage['status_counts'] | null>(null)
+const orders = ref<MerchantOrder[]>([])
+const productCount = ref<number | null>(null)
 const loading = ref(true)
 const error = ref('')
-const categories = ref<Category[]>([])
-const products = ref<MerchantProduct[]>([])
-const stores = ref<MerchantStore[]>([])
-const onSaleProducts = computed(() => products.value.filter((product) => product.status === 'on_sale'))
-const activeStore = computed(() => stores.value[0] ?? null)
-const lowStockCount = computed(() => products.value.filter((product) => product.stock_quantity <= 10).length)
-const currentDate = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())
-
+const storeCount = computed(() => merchantSession.profile?.stores.length ?? 0)
+const qualification = computed(() => {
+  const status = merchantSession.profile?.qualification_status
+  return status ? { approved: '已通过', pending: '待审核', unverified: '待提交', rejected: '未通过' }[status] : '—'
+})
+const date = new Intl.DateTimeFormat('zh-CN', {
+  month: 'long', day: 'numeric', weekday: 'long', timeZone: 'Asia/Shanghai',
+}).format(new Date())
+const tasks = computed(() => [
+  { label: '可发货', icon: 'truck', value: counts.value?.ready_to_ship,
+    to: '/fulfillment', detail: '已支付 · 可录入运单', urgent: true },
+  { label: '待审核售后', icon: 'refresh', value: counts.value?.after_sale_requested,
+    to: '/orders?status=after_sale_requested', detail: '查看消费者申请', urgent: true },
+  { label: '配送中', icon: 'location', value: counts.value?.shipped,
+    to: '/orders?status=shipped', detail: '查看物流进度', urgent: false },
+  { label: '已建档商品', icon: 'package', value: productCount.value,
+    to: '/products', detail: '管理商品、价格和状态', urgent: false },
+])
+const shortcuts = [
+  { label: '新增商品', to: '/products?create=1', icon: 'plus' },
+  { label: '调整库存', to: '/inventory', icon: 'chart' },
+  { label: '查看店铺', to: '/store', icon: 'store' },
+  { label: '资质认证', to: '/qualification', icon: 'check' },
+]
+function statusLabel(status: string) {
+  return orderStatuses[status as keyof typeof orderStatuses] || status
+}
+function orderDate(value: string) {
+  return new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
+}
 async function load() {
   loading.value = true
   error.value = ''
-  try {
-    const [categoryData, productData, profile] = await Promise.all([
-      catalogApi.categories(), merchantApi.products(), merchantApi.me(),
-    ])
-    categories.value = categoryData
-    products.value = productData.items
-    stores.value = profile.stores
-    merchantSession.profile = profile
-  } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : '无法加载经营概况。'
-  } finally {
-    loading.value = false
+  const [profile, orderPage, products] = await Promise.allSettled([
+    merchantApi.me(), merchantApi.orders({ limit: 5 }), merchantApi.products(1),
+  ])
+  if (profile.status === 'fulfilled') merchantSession.profile = profile.value
+  if (orderPage.status === 'fulfilled') {
+    counts.value = orderPage.value.status_counts
+    orders.value = orderPage.value.items
   }
+  if (products.status === 'fulfilled') productCount.value = products.value.total
+  if ([profile, orderPage, products].some(result => result.status === 'rejected')) {
+    error.value = '部分经营数据暂时无法加载。'
+  }
+  loading.value = false
 }
-
 onMounted(load)
 </script>
 
 <template>
-  <div class="dashboard page-flow">
-    <div class="page-heading">
-      <div><span class="eyebrow">OVERVIEW · 经营概况</span><h1>早上好，{{ merchantSession.profile?.business_name || '商家朋友' }} <span class="wave">🌿</span></h1><p>每一份新鲜，都值得被认真对待。{{ currentDate }}，一起看看店铺近况。</p></div>
-      <span class="data-badge"><span class="data-indicator" />已连接商家 API</span>
-    </div>
-
-    <div v-if="merchantSession.profile && merchantSession.profile.qualification_status !== 'approved'" class="qualification-callout"><strong>店铺资质尚未审核通过</strong><p>当前商家可维护商品与库存，但店铺及商品暂不会在公开商城展示。<RouterLink to="/qualification" class="text-link">前往认证中心 →</RouterLink></p></div>
-
-    <section class="welcome-banner">
-      <div class="welcome-banner-content">
-        <span class="banner-kicker"><AppIcon name="sparkle" :size="16" /> FRESH FROM THE FARM</span>
-        <h2>从田间到餐桌，<br /><em>让每份新鲜都有好归宿。</em></h2>
-        <p>鲜邻集商家中心 · 把用心种植的好产品，送到更多邻居手中。</p>
-        <RouterLink to="/products" class="banner-button">查看在售商品 <AppIcon name="arrow" :size="17" /></RouterLink>
+  <div class="page-flow workbench">
+    <header class="page-heading">
+      <div><h1>工作台</h1><p>{{ date }} <span v-if="merchantSession.profile">· {{ merchantSession.profile.business_name }}</span></p></div>
+      <button type="button" class="outline-button" :disabled="loading" @click="load"><AppIcon name="refresh" :size="16" />刷新</button>
+    </header>
+    <div v-if="error" class="alert-error" role="alert">{{ error }}</div>
+    <section class="task-panel" aria-labelledby="task-title">
+      <div class="task-heading">
+        <div><h2 id="task-title">经营待办</h2><p>查看店铺订单和待处理事项</p></div>
+        <RouterLink to="/orders">全部订单 <AppIcon name="arrow" :size="16" /></RouterLink>
       </div>
-      <div class="banner-art" aria-hidden="true"><div class="banner-sun" /><div class="banner-hill hill-back" /><div class="banner-hill hill-front" /><span class="banner-veggie banner-veggie-one">🥬</span><span class="banner-veggie banner-veggie-two">🥕</span><span class="banner-veggie banner-veggie-three">🍊</span><span class="banner-leaf banner-leaf-one">✦</span><span class="banner-leaf banner-leaf-two">✦</span></div>
+      <div class="task-grid">
+        <RouterLink v-for="task in tasks" :key="task.label" class="task-link" :to="task.to">
+          <span class="task-label"><AppIcon :name="task.icon" :size="17" />{{ task.label }}</span>
+          <strong :class="{ 'task-urgent': task.urgent && task.value }">{{ task.value ?? '—' }}</strong>
+          <small>{{ task.detail }}<AppIcon name="chevron" :size="15" /></small>
+        </RouterLink>
+      </div>
     </section>
 
-    <div v-if="error" class="alert-error"><AppIcon name="info" /><span>{{ error }} 请确认 FastAPI 已在 127.0.0.1:8000 启动。</span><button type="button" @click="load">重试</button></div>
+    <div class="workspace-grid">
+      <section class="panel order-preview">
+        <header class="workspace-header"><h2>最近订单</h2><RouterLink class="text-link" to="/orders">查看全部 <AppIcon name="arrow" :size="15" /></RouterLink></header>
+        <div class="table-scroller">
+          <table class="data-table">
+            <thead><tr><th>店铺 / 子订单</th><th>订单状态</th><th>订单小计</th><th>操作</th></tr></thead>
+            <tbody>
+              <tr v-for="order in orders" :key="order.id">
+                <td><strong>{{ order.store_name }}</strong><small class="order-meta">{{ order.id.slice(0, 8) }} · {{ orderDate(order.created_at) }}</small></td>
+                <td><span class="status-pill" :class="{ 'status-pill--muted': ['cancelled', 'expired'].includes(order.status) }">{{ statusLabel(order.status) }}</span></td>
+                <td class="order-money">{{ money(order.subtotal_amount) }}</td>
+                <td><RouterLink class="text-link" :to="'/orders/' + order.id">查看详情</RouterLink></td>
+              </tr>
+              <tr v-if="!orders.length"><td colspan="4" class="table-empty">{{ loading ? '正在加载…' : counts ? '暂无店铺订单' : '暂未读取到订单' }}</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
 
-    <section class="metric-grid" aria-label="经营数据">
-      <article class="metric-card"><span class="metric-icon metric-icon--green"><AppIcon name="package" :size="21" /></span><span class="metric-name">公开在售商品</span><strong>{{ loading ? '—' : merchantSession.profile?.qualification_status === 'approved' ? onSaleProducts.length : 0 }}<small>件</small></strong><p><span class="metric-live">●</span> 已通过资质认证的在售商品</p></article>
-      <article class="metric-card"><span class="metric-icon metric-icon--orange"><AppIcon name="store" :size="21" /></span><span class="metric-name">公开展示店铺</span><strong>{{ loading ? '—' : merchantSession.profile?.qualification_status === 'approved' ? stores.filter((store) => store.status === 'active').length : 0 }}<small>家</small></strong><p><span class="metric-live">●</span> 已通过认证的正常营业店铺</p></article>
-      <article class="metric-card"><span class="metric-icon metric-icon--blue"><AppIcon name="grid" :size="21" /></span><span class="metric-name">商品分类</span><strong>{{ loading ? '—' : categories.length }}<small>类</small></strong><p><span class="metric-live">●</span> 当前可浏览分类</p></article>
-      <article class="metric-card"><span class="metric-icon metric-icon--purple"><AppIcon name="chart" :size="21" /></span><span class="metric-name">低库存商品</span><strong>{{ loading ? '—' : lowStockCount }}<small>件</small></strong><p><span class="metric-muted-dot">●</span> 库存 ≤ 10 件的在售商品</p></article>
-    </section>
-
-    <div class="dashboard-columns">
-      <div class="dashboard-primary">
-        <section class="panel product-panel">
-          <div class="panel-header"><div><span class="section-kicker">CATALOG</span><h3>商品速览 <small>当前商家商品</small></h3></div><RouterLink class="text-link" to="/products">查看全部 <AppIcon name="arrow" :size="17" /></RouterLink></div>
-          <div v-if="loading" class="state-placeholder">正在加载商品...</div>
-          <div v-else-if="products.length === 0" class="state-placeholder">暂无可展示商品，或后端数据尚未初始化。</div>
-          <div v-else class="product-preview-list">
-            <div v-for="product in products.slice(0, 5)" :key="product.id" class="preview-product">
-              <ProductVisual :name="product.name" :image-url="product.image_url" />
-              <div class="preview-product-main"><strong>{{ product.name }}</strong><span>{{ product.origin_place || '产地待完善' }} · {{ product.unit }}</span></div>
-              <div class="preview-product-price">{{ money(product.price) }}<small>库存 {{ product.stock_quantity }}</small></div>
-              <span class="status-pill" :class="{ 'status-pill--muted': product.status !== 'on_sale' }"><span />{{ product.status === 'on_sale' ? '在售' : product.status === 'draft' ? '草稿' : '已下架' }}</span>
-            </div>
+      <aside class="workspace-aside">
+        <section class="panel">
+          <header class="workspace-header"><h2>快捷入口</h2></header>
+          <div class="shortcut-grid">
+            <RouterLink v-for="item in shortcuts" :key="item.label" class="shortcut" :to="item.to">
+              <span><AppIcon :name="item.icon" :size="20" /></span>{{ item.label }}
+            </RouterLink>
           </div>
         </section>
-        <section class="panel insight-panel">
-          <div class="panel-header"><div><span class="section-kicker">BUSINESS INSIGHTS</span><h3>经营趋势</h3></div><span class="coming-soon-chip">数据接入中</span></div>
-          <div class="insight-empty"><div class="insight-empty-icon"><AppIcon name="chart" :size="27" /></div><strong>销售趋势即将开放</strong><p>订单、成交金额与趋势图将在订单服务接入后展示。当前不生成模拟营收数据。</p></div>
+        <section class="panel">
+          <header class="workspace-header"><h2>店铺状态</h2><RouterLink class="text-link" to="/store">店铺信息</RouterLink></header>
+          <dl class="store-facts">
+            <div><dt>名下店铺</dt><dd>{{ merchantSession.profile ? storeCount + ' 家' : '—' }}</dd></div>
+            <div><dt>商家资质</dt><dd><RouterLink to="/qualification">{{ qualification }}</RouterLink></dd></div>
+          </dl>
         </section>
-      </div>
-      <div class="dashboard-aside">
-        <section class="panel farm-panel">
-          <div class="panel-header"><div><span class="section-kicker">YOUR FARM</span><h3>我的店铺</h3></div><RouterLink to="/store" class="icon-link" aria-label="查看店铺信息"><AppIcon name="arrow" :size="18" /></RouterLink></div>
-          <div class="farm-cover"><div class="farm-cover-sun" /><span>🌱</span><div class="farm-cover-hill" /></div>
-          <div v-if="activeStore" class="farm-summary"><div class="farm-title-row"><div class="farm-identity"><span class="farm-logo">青</span><div><strong>{{ activeStore.name }}</strong><small>{{ activeStore.city || '本地农场' }} · 优选农产品</small></div></div><span class="status-pill" :class="{ 'status-pill--muted': activeStore.status !== 'active' }"><span />{{ activeStore.status === 'active' ? '营业中' : '未营业' }}</span></div><p>{{ activeStore.description || '用心挑选每一份新鲜。' }}</p><div class="farm-location"><AppIcon name="location" :size="16" />{{ [activeStore.city, activeStore.district].filter(Boolean).join(' · ') || '地址待完善' }}</div></div>
-          <div v-else class="state-placeholder">{{ loading ? '正在加载店铺...' : '暂无可展示店铺' }}</div>
-          <RouterLink to="/store" class="farm-detail-button">查看店铺资料 <AppIcon name="chevron" :size="16" /></RouterLink>
-        </section>
-        <section class="panel todo-panel"><div class="panel-header"><div><span class="section-kicker">GET STARTED</span><h3>店铺运营小贴士</h3></div></div><ul class="todo-list"><li><span class="todo-check"><AppIcon name="check" :size="14" /></span><div><strong>完成商家基础数据</strong><small>商品、分类和店铺已可通过 API 查看</small></div></li><li><span class="todo-next">02</span><div><strong>接入商家身份认证</strong><small>后续开放商品编辑与库存管理</small></div></li><li><span class="todo-next">03</span><div><strong>开通订单与配送</strong><small>启用订单、履约与经营统计</small></div></li></ul></section>
-      </div>
+      </aside>
     </div>
-    <p class="page-footnote">商家商品与店铺数据来自受保护的管理 API；订单与销售流水将在后续阶段接入。</p>
   </div>
 </template>
+
+<style scoped>
+.task-panel { background: #14382e; color: #fff; border-radius: 14px; padding: 21px 23px; }
+.task-heading, .workspace-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.task-heading { margin-bottom: 16px; }
+.task-heading h2, .workspace-header h2 { font-size: 16px; margin: 0; font-weight: 750; }
+.task-heading p { color: #bcd3c9; margin: 5px 0 0; font-size: 12px; }
+.task-heading a { display: inline-flex; align-items: center; gap: 7px; color: #e2f4e8; font-size: 12px; white-space: nowrap; }
+.task-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 9px; }
+.task-link { display: grid; align-content: start; gap: 12px; min-width: 0; border: 1px solid #396052; background: #20483b; padding: 14px; border-radius: 9px; }
+.task-link:hover { background: #2b5547; }
+.task-label, .task-link small { display: flex; align-items: center; gap: 7px; font-size: 12px; }
+.task-label { color: #eaf6ee; }
+.task-link small { justify-content: space-between; color: #c2d6cc; line-height: 1.45; }
+.task-link strong { font-size: 32px; line-height: 1; font-variant-numeric: tabular-nums; }
+.task-link .task-urgent { color: #ffd299; }
+.workspace-grid { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(248px, 1fr); gap: 16px; align-items: start; }
+.workspace-aside { display: grid; gap: 16px; min-width: 0; }
+.workspace-header { min-height: 57px; padding: 14px 17px; }
+.order-meta { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; }
+.order-money { font-variant-numeric: tabular-nums; font-weight: 700; }
+.shortcut-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; padding: 0 16px 16px; }
+.shortcut { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 650; padding: 9px; border: 1px solid var(--border); border-radius: 8px; }
+.shortcut:hover { border-color: #abc6b6; background: var(--green-soft); }
+.shortcut span { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 7px; background: var(--green-soft); color: var(--green); flex: none; }
+.store-facts { margin: 0; padding: 0 17px 10px; }
+.store-facts div { display: flex; justify-content: space-between; border-top: 1px solid var(--border); padding: 12px 0; font-size: 13px; }
+.store-facts dt { color: var(--muted); }
+.store-facts dd { margin: 0; font-weight: 700; }
+.store-facts a { color: var(--green); }
+@media (max-width: 1020px) { .workspace-grid { grid-template-columns: minmax(0,1fr); } .workspace-aside { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 610px) { .task-panel { padding: 15px; } .task-grid, .workspace-aside { grid-template-columns: repeat(2,minmax(0,1fr)); } .workspace-aside { grid-template-columns: minmax(0,1fr); } }
+</style>

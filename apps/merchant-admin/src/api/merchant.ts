@@ -53,6 +53,14 @@ export interface MerchantOrder {
   logistics: LogisticsMilestone[]; after_sale: AfterSaleRequest | null
   items: MerchantOrderLine[]
 }
+export const orderStatuses = {
+  pending_payment: '待支付', awaiting_fulfillment: '待发货', shipped: '配送中',
+  completed: '已完成', cancelled: '已取消', expired: '已超时',
+} as const
+export type OrderFilter = keyof typeof orderStatuses | 'ready_to_ship' | 'after_sale_requested'
+export interface OrderPage extends Page<MerchantOrder> {
+  status_counts: Record<OrderFilter | 'all', number>
+}
 
 const KEY = 'xianlinji.merchant.access'
 export const merchantSession = reactive({
@@ -106,7 +114,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 export const merchantApi = {
   login: (email: string, password: string) => request<{ access_token: string; token_type: string; expires_in: number }>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
   me: () => request<MerchantProfile>('/me'),
-  products: () => request<Page<MerchantProduct>>('/products?limit=100'),
+  products: (limit = 100) => request<Page<MerchantProduct>>(`/products?limit=${limit}`),
   createProduct: (data: ProductCreate) => request<MerchantProduct>('/products', { method: 'POST', body: JSON.stringify(data) }),
   updateProduct: (id: string, data: ProductUpdate) => request<MerchantProduct>(`/products/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   deleteProduct: (id: string) => request<void>(`/products/${id}`, { method: 'DELETE' }),
@@ -129,7 +137,12 @@ export const merchantApi = {
   },
   adjustStock: (id: string, data: { request_id: string; delta: number; reason: string }) => request<Movement>(`/products/${id}/inventory`, { method: 'POST', body: JSON.stringify(data) }),
   movements: (id: string) => request<Page<Movement>>(`/products/${id}/inventory?limit=30`),
-  orders: () => request<Page<MerchantOrder>>("/orders?limit=100"),
+  orders: (params: { limit?: number; offset?: number; status?: OrderFilter; q?: string } = {}) => {
+    const query = new URLSearchParams({ limit: String(params.limit ?? 100), offset: String(params.offset ?? 0) })
+    if (params.status) query.set('status', params.status)
+    if (params.q) query.set('q', params.q)
+    return request<OrderPage>('/orders?' + query)
+  },
   orderDetail: (id:string) => request<MerchantOrder>(`/orders/${id}`),
   addLogisticsEvent: (id:string, event_type:string, description:string) =>
     request<{items:LogisticsMilestone[]}>(`/orders/${id}/logistics`, {

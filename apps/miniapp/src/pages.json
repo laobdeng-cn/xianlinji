@@ -82,7 +82,7 @@
   "globalStyle": {
     "navigationBarTextStyle": "black",
     "navigationBarTitleText": "鲜邻集",
-    "navigationBarBackgroundColor": "#f7f9f4",
-    "backgroundColor": "#f7f9f4"
+    "navigationBarBackgroundColor": "#f4f6f1",
+    "backgroundColor": "#f4f6f1"
   }
 }
