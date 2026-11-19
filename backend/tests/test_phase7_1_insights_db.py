@@ -5,7 +5,7 @@ Only enabled in the disposable CI database; never run against Mac demo data.
 import os
 import unittest
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
@@ -186,6 +186,101 @@ class PlatformDetailedAnalyticsTests(unittest.TestCase):
         visible=another["products"]["items"][0]
         self.assertEqual(visible["risk"],"not_sellable")
         self.assertFalse(visible["is_sellable"])
+
+    def test_diagnostics_use_mature_orders_and_verified_payments(self):
+        now = datetime.now(timezone.utc)
+        old = now - timedelta(days=4)
+        start = (now.date() - timedelta(days=6)).isoformat()
+        end = (now.date() + timedelta(days=1)).isoformat()
+        with SessionLocal() as db:
+            db.get(Product, self.products[0]).stock_quantity = 100
+            db.commit()
+
+        orders = [self.order() for _ in range(10)]
+        for item in orders[1:]:
+            self.fixture_date(item["id"], old)
+        initial = self.insights(start=start, end=end, store=self.stores[0]).json()["diagnostics"]
+        self.assertEqual(initial["conversion"]["created"], 9)
+        self.assertNotIn("low_conversion", [item["code"] for item in initial["items"]])
+
+        for item in orders[:2]:
+            self.assertEqual(self.mark_verified_payment(item["id"]), "applied")
+            self.fixture_date(item["id"], old)
+        diagnostics = self.insights(start=start, end=end, store=self.stores[0]).json()["diagnostics"]
+        signals = {item["code"]: item for item in diagnostics["items"]}
+        self.assertEqual(diagnostics["conversion"]["rate_percent"], "20.00")
+        self.assertEqual(signals["low_conversion"]["count"], 8)
+        self.assertEqual(signals["late_fulfillment"]["count"], 2)
+        self.assertEqual(signals["late_fulfillment"]["examples"][0]["store_id"], str(self.stores[0]))
+
+        self.assertEqual(self.mark_verified_payment(orders[2]["id"]), "applied")
+        updated = self.insights(start=start, end=end, store=self.stores[0]).json()["diagnostics"]
+        self.assertEqual(updated["conversion"]["rate_percent"], "30.00")
+        self.assertNotIn("low_conversion", [item["code"] for item in updated["items"]])
+        self.assertEqual(next(item for item in updated["items"] if item["code"] == "late_fulfillment")["count"], 2)
+
+    def test_diagnostics_inventory_counts_full_scope_and_checks_window(self):
+        now = datetime.now(timezone.utc)
+        old = now - timedelta(days=45)
+        with SessionLocal() as db:
+            product = db.get(Product, self.products[0])
+            product.stock_quantity = 0
+            db.get(Product, self.products[1]).stock_quantity = 0
+            products = [Product(
+                store_id=product.store_id, category_id=product.category_id, sku=f"diagnostic-{index}",
+                name=f"诊断商品 {index}", unit=product.unit, price=product.price,
+                stock_quantity=1 if index < 6 else 20, status="on_sale", review_status="approved",
+                created_at=old, reviewed_at=now if index == 7 else old,
+            ) for index in range(8)]
+            db.add_all(products)
+            db.commit()
+            eligible_id = str(products[6].id)
+        start = (now.date() - timedelta(days=29)).isoformat()
+        end = now.date().isoformat()
+        full = self.insights(start=start, end=end, store=self.stores[0], limit=1).json()["diagnostics"]
+        signals = {item["code"]: item for item in full["items"]}
+        self.assertEqual(list(signals), ["out_of_stock", "low_stock", "zero_sales"])
+        self.assertEqual(signals["out_of_stock"]["count"], 1)
+        self.assertEqual(signals["low_stock"]["count"], 6)
+        self.assertEqual(len(signals["low_stock"]["examples"]), 5)
+        self.assertEqual([item["id"] for item in signals["zero_sales"]["examples"]], [eligible_id])
+        short = self.insights(start=end, end=end, store=self.stores[0], threshold=0).json()["diagnostics"]
+        self.assertEqual([item["code"] for item in short["items"]], ["out_of_stock"])
+        self.assertLess(short["zero_sales"]["elapsed_days"], short["zero_sales"]["minimum_days"])
+
+    def test_refund_review_signal_follows_current_state_and_store(self):
+        paid = self.order()
+        self.assertEqual(self.mark_verified_payment(paid["id"]), "applied")
+        ticket = self.client.post(
+            f"/api/v1/consumer/merchant-orders/{paid['stores'][0]['id']}/after-sale",
+            headers=self.headers, json={"reason": "商品质量问题，申请退款"},
+        )
+        self.assertEqual(ticket.status_code, 201, ticket.text)
+        ticket_id = uuid.UUID(ticket.json()["id"])
+        with SessionLocal() as db:
+            parent = db.get(ConsumerOrder, uuid.UUID(paid["id"]))
+            record = RefundRecord(
+                after_sale_request_id=ticket_id, consumer_order_id=parent.id,
+                out_refund_no="XLJ" + ticket_id.hex, original_transaction_id=parent.wx_transaction_id,
+                refund_cents=1250, total_cents=2500, state="verification_required",
+            )
+            db.add(record)
+            db.commit()
+            record_id = record.id
+
+        today = (datetime.now(timezone.utc) + timedelta(hours=8)).date().isoformat()
+        report = self.insights(start=today, end=today, store=self.stores[0]).json()
+        item = report["diagnostics"]["items"][0]
+        self.assertEqual((item["code"], item["priority"], item["count"]), ("refund_review", "high", 1))
+        self.assertEqual(item["examples"][0]["store_id"], str(self.stores[0]))
+        self.assertEqual(report["cash_flow"]["verified_refunds"], "0.00")
+        other = self.insights(start=today, end=today, store=self.stores[1]).json()["diagnostics"]
+        self.assertNotIn("refund_review", [item["code"] for item in other["items"]])
+        with SessionLocal() as db:
+            db.get(RefundRecord, record_id).state = "closed"
+            db.commit()
+        updated = self.insights(start=today, end=today, store=self.stores[0]).json()["diagnostics"]
+        self.assertNotIn("refund_review", [item["code"] for item in updated["items"]])
 
     def test_csv_sanitization_bom_store_scope_and_leading_dates(self):
         with SessionLocal() as db:

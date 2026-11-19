@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
+import OperationsDiagnostics from '../components/OperationsDiagnostics.vue'
 import { analyticsApi, type AnalyticsDaily, type AnalyticsQuery, type AnalyticsResponse } from '../api/analytics'
 import { platformSession } from '../api/qualification'
 import {
@@ -139,6 +140,12 @@ function onStoreChanged(){
     visibleStoreChoices.value.find((item) => item.id === selectedStore.value) ?? null
   void loadDetails()
 }
+function selectDiagnosticStore(store: StoreChoice) {
+  if (exportBusy.value !== null) return
+  selectedStoreChoice.value = store
+  selectedStore.value = store.id
+  void loadDetails()
+}
 let storeSearchSequence=0
 async function searchStores(){
   if(!platformSession.token)return
@@ -272,7 +279,7 @@ onMounted(()=>{
             </button>
           </div>
           <p v-if="deepError" role="alert" class="error">{{deepError}}</p>
-          <p v-if="deepReport && !canExportDetails" class="hint">筛选条件已改变，请刷新深度分析后再导出。</p>
+          <p v-if="deepReport && !canExportDetails" class="hint">筛选条件已改变，请刷新深度分析以更新诊断和导出范围。</p>
           <p v-if="deepLoading&&!deepReport" class="empty-message">正在加载独立经营指标…</p>
           <template v-if="deepReport">
             <div class="deep-kpis">
@@ -282,6 +289,10 @@ onMounted(()=>{
               <div><span>窗口净验证资金流</span><strong>{{currency(deepReport.cash_flow.net_verified_flow)}}</strong><small>已成功退款 {{currency(deepReport.cash_flow.verified_refunds)}}，非利润</small></div>
             </div>
             <p class="hint cohort-note">{{deepReport.conversion.note}}</p>
+            <OperationsDiagnostics v-if="canExportDetails && deepReport.diagnostics"
+              :report="deepReport.diagnostics" :threshold="deepReport.inventory.threshold"
+              :platform-scope="deepReport.scope.type === 'platform'" :busy="exportBusy !== null"
+              @select-store="selectDiagnosticStore" />
             <div class="insight-pair">
               <section>
                 <h3>店铺经营报表</h3>

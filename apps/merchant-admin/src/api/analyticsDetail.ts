@@ -2,6 +2,36 @@ import { ApiError } from './merchant'
 import { clearPlatformToken, platformSession } from './qualification'
 
 export type ReportKind = 'daily' | 'stores' | 'products' | 'inventory'
+export type DiagnosticCode = 'refund_review' | 'late_fulfillment' | 'out_of_stock'
+  | 'low_stock' | 'low_conversion' | 'zero_sales'
+
+export interface OperationsDiagnostics {
+  items: {
+    code: DiagnosticCode
+    priority: 'high' | 'attention'
+    count: number
+    examples: {
+      id: string
+      name: string
+      store_id: string
+      store_name: string
+      store_status: string
+      value: number
+    }[]
+  }[]
+  example_limit: number
+  mature_order_hours: number
+  fulfillment_grace_hours: number
+  conversion: {
+    created: number
+    paid: number
+    minimum_orders: number
+    threshold_percent: number
+    rate_percent: string | null
+  }
+  zero_sales: { elapsed_days: number; minimum_days: number }
+}
+
 export interface DetailFilters {
   start: string; end: string; low_stock_threshold: number; store_id?: string
 }
@@ -34,6 +64,7 @@ export interface InsightsResponse {
   stores:{items:StoreResult[];limit:number}
   products:{items:ProductResult[];limit:number}
   inventory:{items:ProductResult[];limit:number;sellable_count:number;threshold:number;note:string}
+  diagnostics?: OperationsDiagnostics
 }
 const params = (filter: DetailFilters) => new URLSearchParams({
   start: filter.start, end: filter.end,

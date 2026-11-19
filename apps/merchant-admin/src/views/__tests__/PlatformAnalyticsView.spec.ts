@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import type { OperationsDiagnostics } from '../../api/analyticsDetail'
 import PlatformAnalyticsView from '../PlatformAnalyticsView.vue'
 
 const api = vi.hoisted(() => ({
@@ -53,7 +54,7 @@ function button(wrapper: Awaited<ReturnType<typeof page>>, text: string) {
   return found
 }
 
-describe('Phase 7.1.1 store selection and CSV scope', () => {
+describe('Platform Analytics store scope', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     api.overview.mockResolvedValue(overview)
@@ -140,6 +141,37 @@ describe('Phase 7.1.1 store selection and CSV scope', () => {
     await flushPromises()
     expect(wrapper.get('select[aria-label="选择店铺分析范围"]').text()).toContain('宏运农场')
     expect(wrapper.get('select[aria-label="选择店铺分析范围"]').text()).not.toContain('青禾农场')
+    wrapper.unmount()
+  })
+
+  it('uses the diagnostic store filter even when that store is missing from the search results', async () => {
+    const diagnostics: OperationsDiagnostics = {
+      items: [{
+        code: 'out_of_stock', priority: 'high', count: 1,
+        examples: [{ id: 'product-1', name: '白菜', store_id: green.id,
+          store_name: green.name, store_status: green.status, value: 0 }],
+      }],
+      example_limit: 5,
+      mature_order_hours: 48,
+      fulfillment_grace_hours: 48,
+      conversion: { created: 3, paid: 0, minimum_orders: 10, threshold_percent: 30, rate_percent: '0.00' },
+      zero_sales: { elapsed_days: 7, minimum_days: 14 },
+    }
+    api.stores.mockResolvedValue({ items: [hong], limit: 100 })
+    api.insights.mockImplementation(async (filter: { store_id?: string }) => ({
+      ...details(filter.store_id ?? null), diagnostics,
+    }))
+    const wrapper = await page()
+    expect(wrapper.get('.operations-diagnostics').text()).toContain('支付转化暂未诊断')
+    expect(wrapper.get('.operations-diagnostics').text()).toContain('在售商品已售罄')
+    await wrapper.get(`button[aria-label="筛选 ${green.name}"]`).trigger('click')
+    await flushPromises()
+    expect(api.insights).toHaveBeenLastCalledWith(expect.objectContaining({ store_id: green.id }))
+    expect(wrapper.get('.deep-panel .mini-tag').text()).toBe(green.name)
+    expect(wrapper.get('select[aria-label="选择店铺分析范围"]').text()).toContain(green.name)
+    expect(wrapper.find(`button[aria-label="筛选 ${green.name}"]`).exists()).toBe(false)
+    await wrapper.findAll('input[type="date"]')[0]!.setValue('2026-10-20')
+    expect(wrapper.find('.operations-diagnostics').exists()).toBe(false)
     wrapper.unmount()
   })
 })

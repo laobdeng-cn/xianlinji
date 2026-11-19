@@ -14,18 +14,21 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.v1.routes.platform_analytics import dates, money, LOCAL_TZ
+from app.api.v1.routes.platform_analytics import dates, money
 from app.core.security import get_current_platform_admin
 from app.db.session import get_db
 from app.models.after_sales import AfterSaleRequest
-from app.models.order import ConsumerOrder, MerchantOrder, OrderItem
+from app.models.order import ConsumerOrder, MerchantOrder
 from app.models.product import Product
 from app.models.refund import RefundRecord
 from app.models.store import Store
 from app.models.user import User
+from app.services.operations_analytics import (
+    build_diagnostics, paid_in_window, product_sales, sellable_inventory, verified_paid,
+)
 
 router = APIRouter(prefix="/platform/analytics", tags=["平台运营与数据分析"])
 Db = Annotated[Session, Depends(get_db)]
@@ -63,13 +66,6 @@ def _store(db: Session, store_id: uuid.UUID | None):
     return {"id": str(store.id), "name": store.name, "type": "store"}
 
 
-def _paid_condition(lo, hi):
-    return (
-        ConsumerOrder.status == "paid", ConsumerOrder.paid_at.is_not(None),
-        ConsumerOrder.paid_at >= lo, ConsumerOrder.paid_at < hi,
-    )
-
-
 def _refund_condition(lo, hi):
     return (
         RefundRecord.state == "succeeded",
@@ -84,15 +80,13 @@ def store_performance(db: Session, lo, hi, store_id: uuid.UUID | None, limit: in
         func.count(MerchantOrder.id).label("paid_count"),
         func.sum(MerchantOrder.subtotal_amount).label("gmv"),
     ).join(ConsumerOrder, ConsumerOrder.id == MerchantOrder.consumer_order_id)
-      .where(*_paid_condition(lo, hi))
+      .where(*paid_in_window(lo, hi))
       .group_by(MerchantOrder.store_id).subquery())
 
     created_sub = (select(
         MerchantOrder.store_id.label("sid"),
         func.count(MerchantOrder.id).label("cohort_count"),
-        func.count(MerchantOrder.id).filter(
-            ConsumerOrder.status == "paid", ConsumerOrder.paid_at.is_not(None),
-        ).label("cohort_paid"),
+        func.count(MerchantOrder.id).filter(*verified_paid()).label("cohort_paid"),
     ).join(ConsumerOrder, ConsumerOrder.id == MerchantOrder.consumer_order_id)
       .where(MerchantOrder.created_at >= lo, MerchantOrder.created_at < hi)
       .group_by(MerchantOrder.store_id).subquery())
@@ -140,14 +134,7 @@ def store_performance(db: Session, lo, hi, store_id: uuid.UUID | None, limit: in
 def product_performance(db: Session, lo, hi, store_id: uuid.UUID | None, limit: int,
                         *, only_sellable: bool = False, stock_threshold: int = 10,
                         days: int = 30):
-    sales = (select(
-        OrderItem.product_id.label("pid"),
-        func.sum(OrderItem.quantity).label("units"),
-        func.sum(OrderItem.line_total).label("gmv"),
-    ).join(MerchantOrder, MerchantOrder.id == OrderItem.merchant_order_id)
-      .join(ConsumerOrder, ConsumerOrder.id == MerchantOrder.consumer_order_id)
-      .where(*_paid_condition(lo, hi))
-      .group_by(OrderItem.product_id).subquery())
+    sales = product_sales(lo, hi, store_id)
     stmt = (select(
         Product.id, Product.name, Product.sku, Product.status, Product.review_status,
         Product.stock_quantity, Product.deleted_at, Store.name, Store.status,
@@ -157,10 +144,7 @@ def product_performance(db: Session, lo, hi, store_id: uuid.UUID | None, limit: 
     if store_id is not None:
         stmt = stmt.where(Product.store_id == store_id)
     if only_sellable:
-        stmt = stmt.where(
-            Product.deleted_at.is_(None), Product.status == "on_sale",
-            Product.review_status == "approved", Store.status == "active",
-        ).order_by(Product.stock_quantity.asc(), Product.id)
+        stmt = stmt.where(*sellable_inventory()).order_by(Product.stock_quantity.asc(), Product.id)
     else:
         stmt = stmt.order_by(func.coalesce(sales.c.gmv, Decimal("0")).desc(), Product.id)
     rows = db.execute(stmt.limit(limit)).all()
@@ -194,34 +178,32 @@ def product_performance(db: Session, lo, hi, store_id: uuid.UUID | None, limit: 
 
 
 def build_insights(db: Session, start: date | None, end: date | None,
-                   store_id: uuid.UUID | None, threshold: int, limit: int) -> dict:
+                   store_id: uuid.UUID | None, threshold: int, limit: int,
+                   *, include_diagnostics: bool = False) -> dict:
     first, last, lo, hi = dates(start, end)
     scope = _store(db, store_id)
     days = (last - first).days + 1
+    now = datetime.now(timezone.utc)
 
     if store_id is None:
         created, converted = db.execute(select(
             func.count(ConsumerOrder.id),
-            func.count(ConsumerOrder.id).filter(
-                ConsumerOrder.status == "paid", ConsumerOrder.paid_at.is_not(None),
-            ),
+            func.count(ConsumerOrder.id).filter(*verified_paid()),
         ).where(ConsumerOrder.created_at >= lo, ConsumerOrder.created_at < hi)).one()
         paid_count, gross = _count_and_sum(db, select(
             func.count(ConsumerOrder.id), func.sum(ConsumerOrder.total_amount),
-        ).where(*_paid_condition(lo, hi)))
+        ).where(*paid_in_window(lo, hi)))
     else:
         created, converted = db.execute(select(
             func.count(MerchantOrder.id),
-            func.count(MerchantOrder.id).filter(
-                ConsumerOrder.status == "paid", ConsumerOrder.paid_at.is_not(None),
-            ),
+            func.count(MerchantOrder.id).filter(*verified_paid()),
         ).join(ConsumerOrder, ConsumerOrder.id == MerchantOrder.consumer_order_id)
           .where(MerchantOrder.store_id == store_id,
                  MerchantOrder.created_at >= lo, MerchantOrder.created_at < hi)).one()
         paid_count, gross = _count_and_sum(db, select(
             func.count(MerchantOrder.id), func.sum(MerchantOrder.subtotal_amount),
         ).join(ConsumerOrder, ConsumerOrder.id == MerchantOrder.consumer_order_id)
-          .where(MerchantOrder.store_id == store_id, *_paid_condition(lo, hi)))
+          .where(MerchantOrder.store_id == store_id, *paid_in_window(lo, hi)))
 
     refunds_stmt = (select(func.count(RefundRecord.id),
                            func.sum(RefundRecord.refund_cents))
@@ -237,12 +219,12 @@ def build_insights(db: Session, start: date | None, end: date | None,
     if store_id is None:
         trend_stmt = (select(paid_time, func.count(ConsumerOrder.id),
                              func.sum(ConsumerOrder.total_amount))
-                      .where(*_paid_condition(lo, hi)).group_by(paid_time))
+                      .where(*paid_in_window(lo, hi)).group_by(paid_time))
     else:
         trend_stmt = (select(paid_time, func.count(MerchantOrder.id),
                              func.sum(MerchantOrder.subtotal_amount))
                       .join(ConsumerOrder, ConsumerOrder.id == MerchantOrder.consumer_order_id)
-                      .where(MerchantOrder.store_id == store_id, *_paid_condition(lo, hi))
+                      .where(MerchantOrder.store_id == store_id, *paid_in_window(lo, hi))
                       .group_by(paid_time))
     refund_time = func.date(func.timezone("Asia/Shanghai", RefundRecord.verified_at))
     refund_trend = (select(refund_time, func.count(RefundRecord.id),
@@ -269,16 +251,15 @@ def build_insights(db: Session, start: date | None, end: date | None,
                                     only_sellable=True, days=days, stock_threshold=threshold)
     base_inventory = (select(func.count(Product.id))
         .join(Store, Store.id == Product.store_id)
-        .where(Product.deleted_at.is_(None), Product.status == "on_sale",
-               Product.review_status == "approved", Store.status == "active"))
+        .where(*sellable_inventory()))
     if store_id is not None:
         base_inventory = base_inventory.where(Product.store_id == store_id)
     sellable_count = int(db.scalar(base_inventory) or 0)
-    return {
+    report = {
         "scope": scope,
         "window": {"start": first.isoformat(), "end": last.isoformat(),
                    "timezone": "Asia/Shanghai",
-                   "generated_at": datetime.now(timezone.utc).isoformat()},
+                   "generated_at": now.isoformat()},
         "conversion": {
             "created_cohort": int(created), "cohort_paid_as_of_now": int(converted),
             "rate_percent": _percent(int(converted), int(created)),
@@ -301,6 +282,9 @@ def build_insights(db: Session, start: date | None, end: date | None,
             "note": "基于当前可售库存和所选日期内可信已付销量估算静态可售覆盖天数；不是标准库存周转率。无已付销量时覆盖天数为空。库存为实时快照。",
         },
     }
+    if include_diagnostics:
+        report["diagnostics"] = build_diagnostics(db, lo, hi, now=now, store_id=store_id, threshold=threshold)
+    return report
 
 
 @router.get("/stores")
@@ -321,7 +305,7 @@ def insights(db: Db, admin: Admin,
              store_id: uuid.UUID | None = Query(default=None),
              low_stock_threshold: int = Query(default=10, ge=0, le=100),
              limit: int = Query(default=30, ge=1, le=100)):
-    return build_insights(db, start, end, store_id, low_stock_threshold, limit)
+    return build_insights(db, start, end, store_id, low_stock_threshold, limit, include_diagnostics=True)
 
 
 @router.get("/export/{kind}.csv")
