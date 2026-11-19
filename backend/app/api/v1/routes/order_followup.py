@@ -65,8 +65,10 @@ def owned_by_merchant(db: Session, merchant_id: uuid.UUID, child_id: uuid.UUID) 
 
 def lock_pair(db: Session, parent_id: uuid.UUID, child_id: uuid.UUID) -> tuple[ConsumerOrder, MerchantOrder]:
     # Lock order before suborder; consistent with payment + shipment state writes.
-    parent = db.scalar(select(ConsumerOrder).where(ConsumerOrder.id == parent_id).with_for_update())
-    child = db.scalar(select(MerchantOrder).where(MerchantOrder.id == child_id).with_for_update())
+    parent = db.scalar(select(ConsumerOrder).where(ConsumerOrder.id == parent_id)
+                       .with_for_update().execution_options(populate_existing=True))
+    child = db.scalar(select(MerchantOrder).where(MerchantOrder.id == child_id)
+                      .with_for_update().execution_options(populate_existing=True))
     if not parent or not child or child.consumer_order_id != parent_id:
         raise HTTPException(404, "订单不存在")
     return parent, child
@@ -78,6 +80,8 @@ def request_after_sale(child_id: uuid.UUID, payload: AfterSaleIn, db: Db, buyer:
     parent, child = lock_pair(db, parent.id, visible.id)
     if parent.status != "paid" or child.status not in ("awaiting_fulfillment", "shipped", "completed"):
         raise HTTPException(409, "订单尚未完成可信支付或不支持售后")
+    if child.subtotal_amount <= 0:
+        raise HTTPException(409, "该店铺子订单没有可退金额")
     prior = db.scalar(select(AfterSaleRequest.id).where(AfterSaleRequest.merchant_order_id == child.id))
     if prior:
         raise HTTPException(409, "此店铺子订单已有售后申请，请在详情中查看")

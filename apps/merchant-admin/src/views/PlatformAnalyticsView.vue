@@ -31,9 +31,20 @@ const downloading = ref(false)
 const error = ref('')
 const report = ref<AnalyticsResponse | null>(null)
 const range = (): AnalyticsQuery => ({ start: start.value, end: end.value, low_stock_threshold: threshold.value })
+const overviewFilters = ref<AnalyticsQuery | null>(null)
+function sameRange(loaded: AnalyticsQuery, current: AnalyticsQuery) {
+  return loaded.start === current.start && loaded.end === current.end &&
+    loaded.low_stock_threshold === current.low_stock_threshold
+}
+const canExportOverview = computed(() => !!report.value && !loading.value &&
+  !!overviewFilters.value && sameRange(overviewFilters.value, range()))
+let overviewSequence = 0
 
 async function refresh() {
   if (!platformSession.token) return
+  const sequence = ++overviewSequence
+  const filters = range()
+  overviewFilters.value = null
   // A changed date/threshold must not leave an old scoped report exportable.
   deepSequence++
   deepReport.value = null
@@ -41,9 +52,21 @@ async function refresh() {
   deepLoading.value = true
   loading.value = true
   error.value = ''
-  try { report.value = await analyticsApi.overview(range()) }
-  catch (reason) { error.value = reason instanceof Error ? reason.message : '运营数据获取失败' }
-  finally { loading.value = false; void loadDetails() }
+  try {
+    const result = await analyticsApi.overview(filters)
+    if (sequence === overviewSequence) {
+      report.value = result
+      overviewFilters.value = filters
+    }
+  } catch (reason) {
+    if (sequence === overviewSequence)
+      error.value = reason instanceof Error ? reason.message : '运营数据获取失败'
+  } finally {
+    if (sequence === overviewSequence) {
+      loading.value = false
+      void loadDetails()
+    }
+  }
 }
 function preset(days: number) {
   selectedPreset.value = days
@@ -52,9 +75,11 @@ function preset(days: number) {
   void refresh()
 }
 async function exportCsv() {
+  if (!canExportOverview.value || downloading.value || !overviewFilters.value) return
+  const filters = overviewFilters.value
   downloading.value = true
   error.value = ''
-  try { await analyticsApi.exportDaily(range()) }
+  try { await analyticsApi.exportDaily(filters) }
   catch (reason) { error.value = reason instanceof Error ? reason.message : '导出失败' }
   finally { downloading.value = false }
 }
@@ -107,8 +132,7 @@ const canExportDetails = computed(() => {
   if (!deepReport.value || !loadedDetailFilters.value || deepLoading.value) return false
   const current = scopedFilters()
   const loaded = loadedDetailFilters.value
-  return loaded.start === current.start && loaded.end === current.end &&
-    loaded.low_stock_threshold === current.low_stock_threshold &&
+  return sameRange(loaded, current) &&
     (loaded.store_id ?? '') === (current.store_id ?? '') &&
     deepReport.value.scope.id === (current.store_id ?? null)
 })
@@ -212,10 +236,11 @@ onMounted(()=>{
         <label>结束日期 <input v-model="end" type="date" @change="selectedPreset=0" /></label>
         <label>库存预警 ≤ <input v-model.number="threshold" type="number" min="0" max="100" step="1" /></label>
         <button type="button" class="primary" :disabled="loading" @click="refresh">{{loading?'刷新中…':'更新数据'}}</button>
-        <button type="button" :disabled="loading || downloading || !report" @click="exportCsv">{{downloading?'导出中…':'导出每日 CSV'}}</button>
+        <button type="button" :disabled="downloading || !canExportOverview" @click="exportCsv">{{downloading?'导出中…':'导出每日 CSV'}}</button>
       </section>
 
       <p v-if="error" class="error" role="alert">{{error}}</p>
+      <p v-if="report && !loading && !canExportOverview" class="hint">更新数据后可导出当前筛选范围的全平台每日 CSV。</p>
       <div v-if="loading && !report" class="empty-message">正在统计订单、库存和售后数据…</div>
       <template v-if="report">
         <div class="report-meta">
@@ -246,7 +271,7 @@ onMounted(()=>{
           </article>
           <article class="metric">
             <span>低库存预警</span><strong :class="{negative:report.inventory.low_stock_total>0}">{{report.inventory.low_stock_total}}</strong>
-            <small>已审核、在售、活跃店铺中库存 ≤ {{report.inventory.threshold}}</small>
+            <small>当前公开在售商品中库存 ≤ {{report.inventory.threshold}}</small>
           </article>
         </section>
 
@@ -400,7 +425,7 @@ onMounted(()=>{
         </div>
 
         <section class="panel inventory-panel">
-          <div class="panel-title"><div><span class="eyebrow">INVENTORY RISK</span><h2>低库存商品预警</h2><p>当前数据库实时快照，不随日期筛选改变 · 活跃店铺已审核在售商品</p></div>
+          <div class="panel-title"><div><span class="eyebrow">INVENTORY RISK</span><h2>低库存商品预警</h2><p>当前公开在售商品的库存快照，不随日期筛选改变。</p></div>
             <span class="warning-pill">{{report.inventory.low_stock_total}} 个商品</span></div>
           <div class="table-scroll"><table><thead><tr><th>店铺</th><th>商品</th><th>SKU</th><th>剩余库存</th></tr></thead>
           <tbody>

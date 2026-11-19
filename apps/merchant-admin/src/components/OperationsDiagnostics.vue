@@ -22,8 +22,8 @@ const labels: Record<DiagnosticCode, { title: string; unit: string; action: stri
 function evidence(code: DiagnosticCode) {
   const { conversion, mature_order_hours: hours, zero_sales: zeroSales } = props.report
   switch (code) {
-    case 'refund_review': return '统计窗口内创建，目前状态为异常或结果待核查。'
-    case 'late_fulfillment': return `窗口内确认付款，已满 ${props.report.fulfillment_grace_hours} 小时，目前仍待发货。`
+    case 'refund_review': return '统计窗口内创建，目前已关闭、存在异常或有结果待核查。'
+    case 'late_fulfillment': return `窗口内确认付款，已满 ${props.report.fulfillment_grace_hours} 小时，目前仍可发货。`
     case 'out_of_stock': return '当前已审核在售，剩余库存为 0。'
     case 'low_stock': return `当前已审核在售，库存为 1 至 ${props.threshold} 件。`
     case 'low_conversion': return `创建已满 ${hours} 小时的订单，已支付 ${conversion.paid} / ${conversion.created} 笔（${conversion.rate_percent}%），低于 ${conversion.threshold_percent}%。`

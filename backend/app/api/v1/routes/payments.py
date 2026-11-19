@@ -13,7 +13,7 @@ from app.core.consumer_auth import get_current_consumer
 from app.db.session import get_db
 from app.models.order import ConsumerOrder
 from app.models.user import User
-from app.services.payment_flow import apply_verified_payment, amount_cents, log_unknown_notification
+from app.services.payment_flow import apply_verified_payment, amount_cents, is_unattempted_payment, log_unknown_notification
 from app.services.wechatpay import GatewayError, WechatPay, configured
 
 
@@ -38,11 +38,14 @@ def initiate_wechat_payment(order_id: uuid.UUID, db: Db, user: Auth):
     ).with_for_update())
     if not order:
         raise HTTPException(404, "订单不存在")
-    if order.status != "pending_payment" or order.payment_initiated_at is not None:
+    if order.status != "pending_payment" or not is_unattempted_payment(db, order):
         raise HTTPException(409, "订单已发起过支付或状态已变化，请先进行查单/对账")
     if order.expires_at <= datetime.now(timezone.utc) + timedelta(seconds=90):
         raise HTTPException(409, "订单即将到期，请重新下单")
-    cents = amount_cents(order.total_amount)
+    try:
+        cents = amount_cents(order.total_amount)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
     # Commit the reservation marker BEFORE network I/O. If request times out,
     # the order is held for remote reconciliation and cannot release stock.
     order.payment_initiated_at = datetime.now(timezone.utc)

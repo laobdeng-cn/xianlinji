@@ -11,6 +11,7 @@ from app.db.session import get_db
 from app.models.merchant import Merchant
 from app.models.store import Store
 from app.schemas.catalog import Page, StoreOut
+from app.services.catalog import public_store_conditions
 
 
 router = APIRouter(prefix="/stores", tags=["店铺"])
@@ -26,7 +27,7 @@ def list_stores(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ):
-    filters = [Store.status == "active", Merchant.status == "approved", Merchant.qualification_status == "approved"]
+    filters = list(public_store_conditions())
     if city:
         filters.append(Store.city == city)
     if district:
@@ -50,7 +51,7 @@ def get_store(store_id: uuid.UUID, db: DbSession):
     stmt = (
         select(Store)
         .join(Merchant, Store.merchant_id == Merchant.id)
-        .where(Store.id == store_id, Store.status == "active", Merchant.status == "approved", Merchant.qualification_status == "approved")
+        .where(Store.id == store_id, *public_store_conditions())
     )
     store = db.scalar(stmt)
     if store is None:

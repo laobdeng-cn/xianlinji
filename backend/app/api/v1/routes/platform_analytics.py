@@ -25,6 +25,7 @@ from app.models.product import Product
 from app.models.refund import RefundRecord
 from app.models.store import Store
 from app.models.user import User
+from app.services.catalog import product_catalog, public_product_conditions
 
 router = APIRouter(prefix="/platform/analytics", tags=["平台运营与数据分析"])
 Db = Annotated[Session, Depends(get_db)]
@@ -130,17 +131,11 @@ def aggregate(db: Session, start: date | None, end: date | None, threshold: int)
     top_products = [{"id": str(product_id), "name": name, "units": int(units),
                      "gmv": money(amount)} for product_id, name, units, amount in product_rows]
 
-    low_filters = (
-        Product.deleted_at.is_(None), Product.status == "on_sale",
-        Product.review_status == "approved", Product.stock_quantity <= threshold,
-        Store.status == "active",
-    )
-    low_count = db.scalar(select(func.count(Product.id)).join(
-        Store, Store.id == Product.store_id,
-    ).where(*low_filters)) or 0
-    low_rows = db.execute(select(
+    low_filters = (*public_product_conditions(), Product.stock_quantity <= threshold)
+    low_count = db.scalar(product_catalog(select(func.count(Product.id))).where(*low_filters)) or 0
+    low_rows = db.execute(product_catalog(select(
         Product.id, Product.name, Product.sku, Product.stock_quantity, Store.name,
-    ).join(Store, Store.id == Product.store_id).where(*low_filters)
+    )).where(*low_filters)
       .order_by(Product.stock_quantity, Product.id).limit(20)).all()
     low_inventory = [{"id": str(pid), "name": pname, "sku": sku,
                       "stock": qty, "store_name": sname}
@@ -149,12 +144,10 @@ def aggregate(db: Session, start: date | None, end: date | None, threshold: int)
     all_stores, active_stores = db.execute(select(
         func.count(Store.id), func.count(Store.id).filter(Store.status == "active"),
     )).one()
-    all_products, sellable = db.execute(select(
+    all_products, sellable = db.execute(product_catalog(select(
         func.count(Product.id),
-        func.count(Product.id).filter(
-            Product.status == "on_sale", Product.review_status == "approved",
-        ),
-    ).where(Product.deleted_at.is_(None))).one()
+        func.count(Product.id).filter(*public_product_conditions()),
+    )).where(Product.deleted_at.is_(None))).one()
 
     gross_amount = Decimal(gross or 0)
     refund_amount = Decimal(refund_cents or 0) / 100

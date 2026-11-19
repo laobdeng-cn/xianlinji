@@ -10,27 +10,18 @@ os.environ.setdefault("JWT_SECRET", "local-test-only-jwt-secret-do-not-use-in-pr
 import fakeredis
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
-from sqlalchemy.pool import StaticPool
 
 from app.api.v1.routes import merchant as merchant_routes
 from app.core.security import hash_password
-from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
 from app.models import Category, Merchant, Product, Store, User
 
 
 @pytest.fixture
-def fixture_client(monkeypatch):
-    engine = create_engine("sqlite+pysqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-
-    @event.listens_for(engine, "connect")
-    def register_uuid(dbapi_connection, _connection_record):
-        dbapi_connection.create_function("gen_random_uuid", 0, lambda: uuid.uuid4().hex)
-
-    Base.metadata.create_all(engine)
+def fixture_client(monkeypatch, sqlite_engine):
+    engine = sqlite_engine
     mock_redis = fakeredis.FakeRedis(decode_responses=True)
     monkeypatch.setattr(merchant_routes, "redis_client", mock_redis)
 
@@ -65,7 +56,6 @@ def fixture_client(monkeypatch):
             "alien_product_id": str(alien_product_id),
         }
     app.dependency_overrides.clear()
-    engine.dispose()
 
 
 def login(client: TestClient):

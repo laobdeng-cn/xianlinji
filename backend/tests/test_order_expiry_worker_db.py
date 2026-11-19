@@ -4,15 +4,19 @@ import uuid
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
+from app.api.v1.routes import payment_investigations
+from app.core.security import create_platform_access_token
 from app.db.session import SessionLocal
 from app.models.inventory_movement import InventoryMovement
 from app.models.order import ConsumerOrder, MerchantOrder
 from app.models.order_expiry_event import OrderExpiryEvent
 from app.models.product import Product
+from app.models.user import User
 from app.scripts.expire_orders import run_once
 from app.services.payment_flow import apply_verified_payment
 from app.services.wechatpay import GatewayError
@@ -187,6 +191,32 @@ class OrderExpiryWorkerDatabaseTests(unittest.TestCase):
         self.assertEqual(self.current(order["id"]).status, "pending_payment")
         self.assertEqual(self.stock(self.products[0]), 3)
         self.assertTrue(any(e.exception_code == "expiry_provider_mismatch" for e in self.attempts(order["id"])))
+
+    def test_platform_closed_recheck_preserves_unresolved_payment_anomaly(self):
+        order = self.order()
+        order_id = uuid.UUID(order["id"])
+        self.make_overdue(order["id"], initiated=True)
+        with SessionLocal() as db:
+            db.get(User, self.other_id).is_platform_admin = True
+            db.get(ConsumerOrder, order_id).payment_exception = "amount_mismatch"
+            db.commit()
+        token, _ = create_platform_access_token(self.other_id)
+        url = f"/api/v1/platform/payment-anomalies/{order_id}/recheck"
+        gateway = self.flow(order["id"], "CLOSED", "CLOSED")
+        headers = {"Authorization": "Bearer " + token}
+        with patch.object(payment_investigations, "WechatPay", return_value=gateway):
+            result = self.client.post(url, headers=headers)
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(result.json()["result"], "needs_manual_review")
+            self.assertEqual(self.stock(self.products[0]), 3)
+            with SessionLocal() as db:
+                db.get(ConsumerOrder, order_id).payment_exception = "expiry_query_failed"
+                db.commit()
+            result = self.client.post(url, headers=headers)
+            self.assertEqual(result.json()["result"], "confirmed_closed_stock_released")
+        self.assertEqual(self.current(order["id"]).status, "expired")
+        self.assertIsNone(self.current(order["id"]).payment_exception)
+        self.assertEqual(self.stock(self.products[0]), 5)
 
     def test_already_verified_paid_is_never_expired(self):
         order = self.order()

@@ -1,9 +1,9 @@
 <template>
   <view class="page-root checkout-page">
     <text class="page-title">确认订单</text>
-    <view class="banner">仅用于开发测试：创建待支付订单会预占库存 15 分钟，当前无法付款。</view>
+    <view class="banner">创建待支付订单会预占库存 15 分钟。<text v-if="paymentEnabled === false">当前环境暂未开启微信支付。</text></view>
     <view class="section-header"><text class="section-name">收货地址</text><text class="section-more" @tap="addressesPage">管理地址 ›</text></view>
-    <view v-if="addresses.length" class="address surface" @tap="addressesPage">
+    <view v-if="recipient" class="address surface" @tap="addressesPage">
       <text class="recipient">{{recipient.recipient_name}}　{{recipient.recipient_phone}}</text>
       <text class="place">{{recipient.province}} {{recipient.city}} {{recipient.district}} {{recipient.detail}}</text>
       <text class="choose">更换地址　›</text>
@@ -13,59 +13,77 @@
     <view class="section-header"><text class="section-name">商品清单</text><text class="section-more">可按商品勾选</text></view>
     <view v-if="items.length" class="surface order-items">
       <view v-for="item in items" :key="item.productId" class="item" @tap="toggle(item.productId)">
-        <text class="checkbox">{{selected.includes(item.productId)?'☑':'□'}}</text>
+        <text class="checkbox">{{selected?.includes(item.productId)?'☑':'□'}}</text>
         <view class="item-info"><text class="item-name">{{item.name}}</text><text class="item-sub">{{item.unit}} · 库存 {{item.stock}}</text></view>
         <view class="item-amount"><text>¥{{yuan(item.price)}}</text><text>× {{item.quantity}}</text></view>
       </view>
     </view>
     <view v-else class="empty-panel"><text class="empty-title">购物车没有可结算商品</text></view>
     <view class="section-header"><text class="section-name">订单备注</text></view>
-    <input v-model="note" maxlength="200" class="note surface" placeholder="选填：配送或商品备注" />
+    <input v-model="note" maxlength="200" class="note surface" placeholder="选填：配送或商品备注" :disabled="busy" />
     <view class="summary surface">
       <view><text>商品总额（本地预估）</text><text class="total">¥{{total}}</text></view>
       <text class="disclaimer">实际金额与库存由服务器下单时重新校验；当前不含运费计算。</text>
     </view>
-    <view class="bottom-confirm"><view><text class="muted">预计合计</text><text class="total">¥{{total}}</text></view><view class="primary-button submit" @tap="submit">{{busy?'创建中...':'创建待支付订单'}}</view></view>
+    <view class="bottom-confirm"><view><text class="muted">预计合计</text><text class="total">¥{{total}}</text></view><view class="primary-button submit" @tap="submit">{{busy?'创建中...':loading?'加载中...':'创建待支付订单'}}</view></view>
   </view>
 </template>
 <script setup lang="ts">
 import {ref,computed} from 'vue'
 import {onShow} from '@dcloudio/uni-app'
-import {getCart,refreshCart,removeFromCart,type CartItem} from '@/services/cart'
+import {refreshCart,removeFromCart,type CartItem} from '@/services/cart'
 import {yuan} from '@/services/api'
-import {fetchAddresses,isLoggedIn,createOrder,newRequestId,type Address} from '@/services/consumer'
+import {fetchAddresses,isLoggedIn,createOrder,newRequestId,paymentCapabilities,type Address} from '@/services/consumer'
 const addresses=ref<Address[]>([])
 const items=ref<CartItem[]>([])
-const selected=ref<string[]>([])
+const selected=ref<string[] | null>(null)
 const note=ref('')
 const busy=ref(false)
-const requestId=ref(newRequestId())
+const loading=ref(false)
+const ready=ref(false)
+const paymentEnabled=ref<boolean | null>(null)
+let lastSubmission: { fingerprint: string; id: string } | undefined
 const recipient=computed(()=>addresses.value.find(x=>x.is_default)||addresses.value[0])
-const chosen=computed(()=>items.value.filter(x=>x.available && selected.value.includes(x.productId)))
+const chosen=computed(()=>items.value.filter(x=>x.available && selected.value?.includes(x.productId)))
 const total=computed(()=> (chosen.value.reduce((sum,x)=>sum+Math.round(Number(x.price)*100)*x.quantity,0)/100).toFixed(2))
-function addressesPage(){uni.navigateTo({url:'/pages/address/index'})}
-function toggle(id:string){selected.value=selected.value.includes(id)?selected.value.filter(x=>x!==id):[...selected.value,id];requestId.value=newRequestId()}
+function addressesPage(){if (!busy.value) uni.navigateTo({url:'/pages/address/index'})}
+function toggle(id:string){
+  if (busy.value || loading.value || !selected.value) return
+  selected.value=selected.value.includes(id)?selected.value.filter(x=>x!==id):[...selected.value,id]
+}
 onShow(async()=>{
+  if (busy.value || loading.value) return
   if(!isLoggedIn()){uni.navigateTo({url:'/pages/auth/login'});return}
-  items.value=getCart()
+  ready.value=false
+  loading.value=true
+  void paymentCapabilities().then(result => { paymentEnabled.value = result.wechat_pay_enabled }).catch(() => { paymentEnabled.value = null })
   try {
     const [cart, list]=await Promise.all([refreshCart(),fetchAddresses()])
     items.value=cart.filter(x=>x.available);addresses.value=list
-    selected.value=items.value.filter(x=>selected.value.length===0||selected.value.includes(x.productId)).map(x=>x.productId)
+    const previous = selected.value
+    selected.value=items.value.filter(x=>previous===null||previous.includes(x.productId)).map(x=>x.productId)
+    ready.value=true
   }catch(e){uni.showToast({title:e instanceof Error?e.message:'加载订单资料失败',icon:'none'})}
+  finally{loading.value=false}
 })
 async function submit(){
-  if(busy.value)return
+  if(busy.value || loading.value)return
+  if(!ready.value)return uni.showToast({title:'订单资料尚未加载，请返回后重试',icon:'none'})
   if(!recipient.value)return uni.showToast({title:'请先添加收货地址',icon:'none'})
   if(!chosen.value.length)return uni.showToast({title:'至少选择一件商品',icon:'none'})
+  const draft = {
+    address_id: recipient.value.id,
+    buyer_note: note.value.trim(),
+    items: chosen.value.map(x => ({product_id:x.productId, quantity:x.quantity}))
+      .sort((left, right) => left.product_id.localeCompare(right.product_id)),
+  }
+  const fingerprint = JSON.stringify(draft)
+  if (lastSubmission?.fingerprint !== fingerprint) lastSubmission = { fingerprint, id: newRequestId() }
   busy.value=true
   try{
-    const result=await createOrder({
-      client_request_id:requestId.value,address_id:recipient.value.id,buyer_note:note.value.trim(),
-      items:chosen.value.map(x=>({product_id:x.productId,quantity:x.quantity}))
-    })
+    const result=await createOrder({ ...draft, client_request_id: lastSubmission.id })
     // Only remove the purchased lines, preserve other local-cart products.
-    for(const item of chosen.value)removeFromCart(item.productId)
+    for(const item of draft.items)removeFromCart(item.product_id)
     uni.redirectTo({url:'/pages/orders/index?created='+encodeURIComponent(result.id)})
   }catch(e){uni.showToast({title:e instanceof Error?e.message:'创建失败',icon:'none',duration:3500})}
   finally{busy.value=false}

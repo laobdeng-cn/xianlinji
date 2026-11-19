@@ -16,7 +16,8 @@ from app.models.order import ConsumerOrder
 from app.models.payment_investigation import PaymentInvestigation
 from app.models.payment_notification import PaymentNotification
 from app.models.user import User
-from app.services.payment_flow import apply_verified_payment
+from app.services.checkout import close_unpaid_order
+from app.services.payment_flow import TRANSIENT_EXCEPTIONS, apply_verified_payment, requires_manual_payment_review
 from app.services.wechatpay import GatewayError, WechatPay
 
 router = APIRouter(prefix="/platform/payment-anomalies", tags=["平台支付异常对账"])
@@ -110,12 +111,13 @@ def signed_recheck(order_id: uuid.UUID, db: Db, admin: Admin):
     if state == "SUCCESS":
         outcome = apply_verified_payment(db, order, remote, merchant_id=gateway.mchid, appid=gateway.appid)
     elif state == "CLOSED" and order.status == "pending_payment" and order.payment_initiated_at:
-        # Signed confirmed closure is enough to release reserved inventory.
-        from app.services.checkout import close_unpaid_order
-        close_unpaid_order(db, order, expired=True)
-        outcome = "confirmed_closed_stock_released"
+        if not requires_manual_payment_review(order):
+            close_unpaid_order(db, order, expired=True)
+            outcome = "confirmed_closed_stock_released"
     else:
         outcome = "hold_inventory_or_no_change"
+    if outcome in ("applied", "confirmed_closed_stock_released") and order.payment_exception in TRANSIENT_EXCEPTIONS:
+        order.payment_exception = None
     db.add(PaymentInvestigation(
         consumer_order_id=order.id, reviewer_user_id=admin.id,
         remote_state=state or "UNKNOWN", result=outcome,

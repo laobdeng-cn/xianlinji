@@ -9,11 +9,9 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.core import product_images
-from app.models.category import Category
-from app.models.merchant import Merchant
 from app.models.product import Product
-from app.models.store import Store
 from app.schemas.catalog import Page, ProductOut
+from app.services.catalog import product_catalog, public_product_conditions
 
 
 router = APIRouter(prefix="/products", tags=["商品"])
@@ -29,15 +27,7 @@ def list_products(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ):
-    filters = [
-        Product.status == "on_sale",
-        Product.review_status == "approved",
-        Product.deleted_at.is_(None),
-        Store.status == "active",
-        Merchant.status == "approved",
-        Merchant.qualification_status == "approved",
-        Category.is_active.is_(True),
-    ]
+    filters = list(public_product_conditions())
     if store_id is not None:
         filters.append(Product.store_id == store_id)
     if category_id is not None:
@@ -45,21 +35,8 @@ def list_products(
     if q and q.strip():
         filters.append(Product.name.ilike(f"%{q.strip()}%"))
 
-    stmt = (
-        select(Product)
-        .join(Store, Product.store_id == Store.id)
-        .join(Merchant, Store.merchant_id == Merchant.id)
-        .join(Category, Product.category_id == Category.id)
-        .where(*filters)
-    )
-    count_stmt = (
-        select(func.count(Product.id))
-        .select_from(Product)
-        .join(Store, Product.store_id == Store.id)
-        .join(Merchant, Store.merchant_id == Merchant.id)
-        .join(Category, Product.category_id == Category.id)
-        .where(*filters)
-    )
+    stmt = product_catalog(select(Product)).where(*filters)
+    count_stmt = product_catalog(select(func.count(Product.id))).where(*filters)
     items = db.scalars(
         stmt.order_by(Product.created_at.desc(), Product.id).offset(offset).limit(limit)
     ).all()
@@ -68,22 +45,7 @@ def list_products(
 
 @router.get("/{product_id}", response_model=ProductOut)
 def get_product(product_id: uuid.UUID, db: DbSession):
-    stmt = (
-        select(Product)
-        .join(Store, Product.store_id == Store.id)
-        .join(Merchant, Store.merchant_id == Merchant.id)
-        .join(Category, Product.category_id == Category.id)
-        .where(
-            Product.id == product_id,
-            Product.status == "on_sale",
-            Product.review_status == "approved",
-            Product.deleted_at.is_(None),
-            Store.status == "active",
-            Merchant.status == "approved",
-            Merchant.qualification_status == "approved",
-            Category.is_active.is_(True),
-        )
-    )
+    stmt = product_catalog(select(Product)).where(Product.id == product_id, *public_product_conditions())
     product = db.scalar(stmt)
     if product is None:
         raise HTTPException(status_code=404, detail="商品不存在或已下架")
@@ -92,11 +54,7 @@ def get_product(product_id: uuid.UUID, db: DbSession):
 
 @router.get("/{product_id}/image")
 def product_image(product_id: uuid.UUID, db: DbSession):
-    product = db.scalar(select(Product).join(Store, Product.store_id == Store.id).join(
-        Merchant, Store.merchant_id == Merchant.id,
-    ).where(Product.id == product_id, Product.deleted_at.is_(None),
-            Product.review_status == "approved", Product.status == "on_sale",
-            Store.status == "active", Merchant.status == "approved", Merchant.qualification_status == "approved"))
+    product = db.scalar(product_catalog(select(Product)).where(Product.id == product_id, *public_product_conditions()))
     if product is None or not product.image_storage_key:
         raise HTTPException(status_code=404, detail="商品图片不存在或尚未公开")
     # Browser and mini-program public previews use JPEG for widest decoder support.

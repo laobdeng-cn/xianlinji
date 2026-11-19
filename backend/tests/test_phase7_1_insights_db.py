@@ -12,6 +12,7 @@ from sqlalchemy import select
 from app.core.security import create_access_token, create_platform_access_token
 from app.db.session import SessionLocal
 from app.models.order import ConsumerOrder, MerchantOrder
+from app.models.category import Category
 from app.models.product import Product
 from app.models.store import Store
 from app.models.user import User
@@ -219,6 +220,35 @@ class PlatformDetailedAnalyticsTests(unittest.TestCase):
         self.assertNotIn("low_conversion", [item["code"] for item in updated["items"]])
         self.assertEqual(next(item for item in updated["items"] if item["code"] == "late_fulfillment")["count"], 2)
 
+        child_id = orders[0]["stores"][0]["id"]
+        ticket = self.client.post(f"/api/v1/consumer/merchant-orders/{child_id}/after-sale",
+                                  headers=self.headers, json={"reason": "希望退款无需继续配送商品"})
+        self.assertEqual(ticket.status_code, 201, ticket.text)
+        paused = self.insights(start=start, end=end, store=self.stores[0]).json()["diagnostics"]
+        self.assertEqual(next(item for item in paused["items"] if item["code"] == "late_fulfillment")["count"], 1)
+
+    def test_disabled_category_is_hidden_from_catalog_checkout_and_inventory_views(self):
+        product_id = self.products[0]
+        with SessionLocal() as db:
+            product = db.get(Product, product_id)
+            product.image_storage_key = "f" * 48 + ".webp"
+            db.get(Category, product.category_id).is_active = False
+            db.commit()
+        products = self.client.get("/api/v1/products", params={"store_id": str(self.stores[0])}).json()
+        self.assertEqual(products["total"], 0)
+        self.assertEqual(self.client.get(f"/api/v1/products/{product_id}").status_code, 404)
+        image = self.client.get(f"/api/v1/products/{product_id}/image")
+        self.assertIn("尚未公开", image.json()["detail"])
+        order = self.client.post("/api/v1/consumer/orders", headers=self.headers, json=self.payload())
+        self.assertEqual(order.status_code, 409, order.text)
+        data = self.insights(store=self.stores[0]).json()
+        self.assertEqual(data["inventory"]["sellable_count"], 0)
+        self.assertEqual(data["inventory"]["items"], [])
+        self.assertFalse(data["products"]["items"][0]["is_sellable"])
+        self.assertNotIn("low_stock", [item["code"] for item in data["diagnostics"]["items"]])
+        overview = self.client.get("/api/v1/platform/analytics/overview", headers=self.admin()).json()
+        self.assertNotIn(str(product_id), [item["id"] for item in overview["inventory"]["items"]])
+
     def test_diagnostics_inventory_counts_full_scope_and_checks_window(self):
         now = datetime.now(timezone.utc)
         old = now - timedelta(days=45)
@@ -280,7 +310,19 @@ class PlatformDetailedAnalyticsTests(unittest.TestCase):
             db.get(RefundRecord, record_id).state = "closed"
             db.commit()
         updated = self.insights(start=today, end=today, store=self.stores[0]).json()["diagnostics"]
-        self.assertNotIn("refund_review", [item["code"] for item in updated["items"]])
+        self.assertIn("refund_review", [item["code"] for item in updated["items"]])
+        with SessionLocal() as db:
+            record = db.get(RefundRecord, record_id)
+            record.state = "processing"
+            record.exception_code = "refund_query_unavailable"
+            db.commit()
+        uncertain = self.insights(start=today, end=today, store=self.stores[0]).json()["diagnostics"]
+        self.assertIn("refund_review", [item["code"] for item in uncertain["items"]])
+        with SessionLocal() as db:
+            db.get(RefundRecord, record_id).exception_code = None
+            db.commit()
+        settled = self.insights(start=today, end=today, store=self.stores[0]).json()["diagnostics"]
+        self.assertNotIn("refund_review", [item["code"] for item in settled["items"]])
 
     def test_csv_sanitization_bom_store_scope_and_leading_dates(self):
         with SessionLocal() as db:

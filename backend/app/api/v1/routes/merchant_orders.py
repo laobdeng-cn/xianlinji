@@ -12,8 +12,7 @@ from app.core.security import MerchantIdentity, get_current_merchant
 from app.db.session import get_db
 from app.models.order import ConsumerOrder, MerchantOrder, OrderItem
 from app.models.logistics import LogisticsEvent
-from app.models.after_sales import AfterSaleRequest
-from app.services.order_followup import logistics_history, after_sale_for_child
+from app.services.order_followup import logistics_history, after_sale_for_child, shipment_blocked_by_after_sale
 from app.models.store import Store
 
 router = APIRouter(prefix="/merchant/orders", tags=["商家订单"])
@@ -81,17 +80,15 @@ def ship_order(merchant_order_id: uuid.UUID, payload: ShipmentIn, db: Db, auth: 
     visible = authorized_order(db, auth, merchant_order_id)
     # Always lock parent before child; callback also locks parent first.
     parent = db.scalar(select(ConsumerOrder).where(ConsumerOrder.id == visible.consumer_order_id).with_for_update())
-    row = db.scalar(select(MerchantOrder).where(MerchantOrder.id == merchant_order_id).with_for_update())
+    row = db.scalar(select(MerchantOrder).where(MerchantOrder.id == merchant_order_id)
+                    .with_for_update().execution_options(populate_existing=True))
     if parent is None or row is None or parent.status != "paid":
         raise HTTPException(409, "订单未验证支付成功，禁止发货")
     if row.status == "shipped" and row.shipping_carrier == payload.carrier and row.shipping_tracking == payload.tracking_number:
         return detail(db, row)
     if row.status != "awaiting_fulfillment":
         raise HTTPException(409, "当前订单状态不可发货或已使用其他运单发货")
-    if db.scalar(select(AfterSaleRequest.id).where(
-        AfterSaleRequest.merchant_order_id == row.id,
-        AfterSaleRequest.status.in_(("requested", "approved_pending_refund")),
-    )):
+    if db.scalar(select(shipment_blocked_by_after_sale(row.id))):
         raise HTTPException(409, "该订单存在待处理或已同意的售后申请，暂不可发货")
     row.status = "shipped"
     row.shipping_carrier = payload.carrier

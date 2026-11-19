@@ -11,13 +11,12 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.category import Category
 from app.models.consumer_address import ConsumerAddress
 from app.models.inventory_movement import InventoryMovement
-from app.models.merchant import Merchant
 from app.models.order import ConsumerOrder, MerchantOrder, OrderItem
 from app.models.product import Product
 from app.models.store import Store
+from app.services.catalog import product_catalog, public_product_conditions
 from app.services.order_followup import logistics_history, after_sale_for_child
 from app.schemas.consumer import CreateOrderIn
 
@@ -88,18 +87,12 @@ def create_order(db: Session, user_id: uuid.UUID, payload: CreateOrderIn) -> Con
 
     # All products lock in stable ascending order to prevent overselling and deadlocks.
     for line in sorted(payload.items, key=lambda item: item.product_id.int):
-        product = db.scalar(select(Product).where(Product.id == line.product_id).with_for_update())
-        if product is None or product.deleted_at is not None:
-            raise HTTPException(409, "部分商品已下架，请刷新购物车")
-        store = db.scalar(select(Store).where(Store.id == product.store_id).join(
-            Merchant, Store.merchant_id == Merchant.id,
-        ).where(Store.status == "active", Merchant.status == "approved",
-                Merchant.qualification_status == "approved"))
-        category = db.scalar(select(Category).where(
-            Category.id == product.category_id, Category.is_active.is_(True),
-        ))
-        if product.status != "on_sale" or product.review_status != "approved" or store is None or category is None:
+        row = db.execute(product_catalog(select(Product, Store))
+                         .where(Product.id == line.product_id, *public_product_conditions())
+                         .with_for_update(of=Product)).one_or_none()
+        if row is None:
             raise HTTPException(409, "部分商品暂不可购买，请刷新购物车")
+        product, store = row
         if product.stock_quantity < line.quantity:
             raise HTTPException(409, f"商品【{product.name}】库存不足")
         product.stock_quantity -= line.quantity
@@ -108,6 +101,8 @@ def create_order(db: Session, user_id: uuid.UUID, payload: CreateOrderIn) -> Con
         stores[product.store_id] = store
 
     total = sum(subtotal.values(), Decimal("0.00"))
+    if total <= 0:
+        raise HTTPException(422, "订单支付金额须至少为 0.01 元")
     if total > Decimal("9999999999.99"):
         raise HTTPException(422, "订单金额超出上限")
     now = datetime.now(timezone.utc)

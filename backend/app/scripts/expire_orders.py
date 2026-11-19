@@ -18,24 +18,20 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import exists, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.session import SessionLocal
 from app.models.order import ConsumerOrder
 from app.models.order_expiry_event import OrderExpiryEvent
-from app.models.payment_notification import PaymentNotification
 from app.services.checkout import close_unpaid_order
-from app.services.payment_flow import apply_verified_payment
+from app.services.payment_flow import (
+    TRANSIENT_EXCEPTIONS, apply_verified_payment, requires_manual_payment_review, unattempted_payment,
+)
 from app.services.wechatpay import GatewayError, WechatPay
 
 log = logging.getLogger("xianlinji.order_expiry")
 MAX_BATCH = 200
-TRANSIENT_EXCEPTIONS = {
-    "expiry_gateway_unavailable", "expiry_query_failed",
-    "expiry_provider_mismatch", "expiry_close_unconfirmed", "expiry_close_failed",
-    "expiry_remote_state_unresolved",
-}
 
 
 def pending_counts() -> dict[str, int]:
@@ -43,9 +39,7 @@ def pending_counts() -> dict[str, int]:
     with SessionLocal() as db:
         base = (ConsumerOrder.status == "pending_payment", ConsumerOrder.expires_at <= now)
         fresh = db.scalar(select(func.count(ConsumerOrder.id)).where(
-            *base, ConsumerOrder.payment_initiated_at.is_(None),
-            ConsumerOrder.payment_exception.is_(None),
-            ~exists(select(PaymentNotification.id).where(PaymentNotification.consumer_order_id == ConsumerOrder.id)),
+            *base, *unattempted_payment(),
         )) or 0
         initiated = db.scalar(select(func.count(ConsumerOrder.id)).where(
             *base, ConsumerOrder.payment_initiated_at.is_not(None),
@@ -124,7 +118,7 @@ def resolve_initiated(db: Session, order: ConsumerOrder, gateway_factory: Callab
         return "held"
 
     if state == "CLOSED":
-        if order.payment_exception and order.payment_exception not in TRANSIENT_EXCEPTIONS:
+        if requires_manual_payment_review(order):
             record(db, order, state=state, outcome="held", code="preexisting_payment_exception")
             return "held"
         if close_unpaid_order(db, order, expired=True):
@@ -135,7 +129,7 @@ def resolve_initiated(db: Session, order: ConsumerOrder, gateway_factory: Callab
         return "held"
 
     if state == "NOTPAY":
-        if order.payment_exception and order.payment_exception not in TRANSIENT_EXCEPTIONS:
+        if requires_manual_payment_review(order):
             record(db, order, state=state, outcome="held", code="preexisting_payment_exception")
             return "held"
         # Close is only attempted *after* a signed and matched NOTPAY query.
@@ -153,7 +147,7 @@ def resolve_initiated(db: Session, order: ConsumerOrder, gateway_factory: Callab
             return "held"
         new_state = str(confirmed.get("trade_state", ""))[:32]
         if new_state == "CLOSED":
-            if order.payment_exception and order.payment_exception not in TRANSIENT_EXCEPTIONS:
+            if requires_manual_payment_review(order):
                 record(db, order, state=new_state, outcome="held", code="preexisting_payment_exception")
                 return "held"
             if close_unpaid_order(db, order, expired=True):
@@ -188,6 +182,7 @@ def run_once(
     *,
     gateway_factory: Callable[[], WechatPay] = WechatPay,
     target_order_id: uuid.UUID | None = None,
+    initiated_only: bool = False,
 ) -> dict[str, int]:
     """Process at most batch_size overdue orders, preserving transactions.
 
@@ -199,20 +194,18 @@ def run_once(
         raise ValueError(f"batch_size must be between 1 and {MAX_BATCH}")
     stats: Counter[str] = Counter()
     seen: set = set()
-    for initiated in (False, True):
+    for initiated in ((True,) if initiated_only else (False, True)):
         while sum(stats.values()) < batch_size:
             try:
                 with SessionLocal() as db, db.begin():
                     conditions = [
                         ConsumerOrder.status == "pending_payment",
                         ConsumerOrder.expires_at <= datetime.now(timezone.utc),
-                        ConsumerOrder.payment_initiated_at.is_not(None) if initiated else ConsumerOrder.payment_initiated_at.is_(None),
                     ]
-                    if not initiated:
-                        conditions.extend([
-                            ConsumerOrder.payment_exception.is_(None),
-                            ~exists(select(PaymentNotification.id).where(PaymentNotification.consumer_order_id == ConsumerOrder.id)),
-                        ])
+                    if initiated:
+                        conditions.append(ConsumerOrder.payment_initiated_at.is_not(None))
+                    else:
+                        conditions.extend(unattempted_payment())
                     # Eligibility is evaluated under row lock at every attempt.
                     # Never release an anomalous signed callback just because
                     # payment_initiated_at is NULL.
@@ -232,7 +225,7 @@ def run_once(
                         result = resolve_initiated(db, order, gateway_factory)
                     else:
                         result = "expired" if close_unpaid_order(db, order, expired=True) else "held"
-                    stats[result] += 1
+                stats[result] += 1
             except Exception:
                 # The active transaction has rolled back, including any stock
                 # movement. IDs in 'seen' prevent hot-looping on bad records.

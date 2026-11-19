@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.after_sales import AfterSaleRequest
@@ -12,6 +12,8 @@ from app.models.order import ConsumerOrder, MerchantOrder, OrderItem
 from app.models.product import Product
 from app.models.refund import RefundRecord
 from app.models.store import Store
+from app.services.catalog import product_catalog, public_product_conditions
+from app.services.order_followup import shipment_blocked_by_after_sale
 
 EXAMPLE_LIMIT = 5
 MATURE_ORDER_HOURS = 48
@@ -27,11 +29,6 @@ def verified_paid():
 
 def paid_in_window(lo, hi):
     return (*verified_paid(), ConsumerOrder.paid_at >= lo, ConsumerOrder.paid_at < hi)
-
-
-def sellable_inventory():
-    return (Product.deleted_at.is_(None), Product.status == "on_sale",
-            Product.review_status == "approved", Store.status == "active")
 
 
 def product_sales(lo, hi, store_id: UUID | None):
@@ -87,11 +84,11 @@ def build_diagnostics(db: Session, lo: datetime, hi: datetime, *, now: datetime,
                   .where(MerchantOrder.store_id == store_id))
     created, paid = db.execute(cohort).one()
 
-    inventory = _scope(select(
+    inventory = _scope(product_catalog(select(
         Product.id, Product.name, Product.stock_quantity, Product.store_id,
         Store.name.label("store_name"), Store.status.label("store_status"),
         func.count().over().label("total"),
-    ).join(Store, Store.id == Product.store_id).where(*sellable_inventory()), store_id)
+    )).where(*public_product_conditions()), store_id)
     out = _inventory_signal(db, inventory.where(Product.stock_quantity == 0), "out_of_stock", "high")
     low = _inventory_signal(db, inventory.where(
         Product.stock_quantity > 0, Product.stock_quantity <= threshold,
@@ -112,7 +109,8 @@ def build_diagnostics(db: Session, lo: datetime, hi: datetime, *, now: datetime,
     ).join(MerchantOrder, MerchantOrder.store_id == Store.id)
      .join(ConsumerOrder, ConsumerOrder.id == MerchantOrder.consumer_order_id)
      .where(*paid_in_window(lo, hi), ConsumerOrder.paid_at <= fulfillment_cutoff,
-            MerchantOrder.status == "awaiting_fulfillment"), store_id), "late_fulfillment")
+            MerchantOrder.status == "awaiting_fulfillment",
+            ~shipment_blocked_by_after_sale(MerchantOrder.id)), store_id), "late_fulfillment")
 
     refunds = _order_signal(db, _scope(select(
         Store.id.label("store_id"), Store.name.label("store_name"), Store.status.label("store_status"),
@@ -121,7 +119,8 @@ def build_diagnostics(db: Session, lo: datetime, hi: datetime, *, now: datetime,
      .join(AfterSaleRequest, AfterSaleRequest.merchant_order_id == MerchantOrder.id)
      .join(RefundRecord, RefundRecord.after_sale_request_id == AfterSaleRequest.id)
      .where(RefundRecord.created_at >= lo, RefundRecord.created_at < hi, RefundRecord.created_at <= now,
-            RefundRecord.state.in_(("abnormal", "verification_required"))), store_id), "refund_review")
+            or_(RefundRecord.state.in_(("closed", "abnormal", "verification_required")),
+                RefundRecord.exception_code.is_not(None))), store_id), "refund_review")
 
     low_conversion = None
     if created >= MIN_CONVERSION_ORDERS and paid * 100 < created * LOW_CONVERSION_PERCENT:

@@ -203,7 +203,8 @@ function trackingEmptyTitle(value: string) {
 }
 function timeline(store: StoreOrder) { return [...(store.logistics || [])].reverse() }
 function canRequestAfterSale(store: StoreOrder) {
-  return order.value?.status === 'paid' && ['awaiting_fulfillment','shipped','completed'].includes(store.status)
+  return order.value?.status === 'paid' && Number(store.subtotal_amount) > 0 &&
+    ['awaiting_fulfillment','shipped','completed'].includes(store.status)
 }
 function time(value: string) {
   const date = new Date(value)

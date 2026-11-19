@@ -99,6 +99,20 @@ class OrderDatabaseTests(unittest.TestCase):
         conflict=self.client.post("/api/v1/consumer/orders",json=payload,headers=self.headers)
         self.assertEqual(conflict.status_code,409)
 
+    def test_zero_amount_checkout_does_not_reserve_stock(self):
+        with SessionLocal() as db:
+            db.get(Product, self.products[0]).price = Decimal("0.00")
+            db.commit()
+        response = self.client.post("/api/v1/consumer/orders", json=self.payload(), headers=self.headers)
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn("0.01 元", response.json()["detail"])
+        self.assertEqual(self.stock(self.products[0]), 5)
+        with SessionLocal() as db:
+            self.assertIsNone(db.scalar(select(ConsumerOrder.id).where(ConsumerOrder.user_id == self.user_id)))
+            self.assertIsNone(db.scalar(select(InventoryMovement.id).where(
+                InventoryMovement.product_id == self.products[0],
+            )))
+
     def test_cross_user_order_access_denied(self):
         response=self.client.post("/api/v1/consumer/orders",json=self.payload(),headers=self.headers)
         self.assertEqual(response.status_code,201,response.text)

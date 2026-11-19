@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { merchantApi, type MerchantOrder } from '../api/merchant'
 
@@ -9,6 +9,10 @@ const order=ref<MerchantOrder|null>(null)
 const loading=ref(true), busy=ref(false), error=ref(''), success=ref('')
 const carrier=ref(''), tracking=ref(''), eventType=ref('in_transit'), eventText=ref('')
 const reviewNote=ref('')
+const shipmentBlocked = computed(() => {
+  const status = order.value?.after_sale?.status
+  return status === 'requested' || status === 'approved_pending_refund'
+})
 const names:Record<string,string>={pending_payment:'待支付',cancelled:'已取消',expired:'已超时',
  awaiting_fulfillment:'待发货',shipped:'配送中',completed:'已完成'}
 const saleNames:Record<string,string>={requested:'待商家审核',approved_pending_refund:'商家审核同意',rejected:'审核驳回'}
@@ -75,7 +79,8 @@ onMounted(load)
     <ol v-if="order.logistics.length" class="timeline"><li v-for="ev in order.logistics" :key="ev.id">
       <strong>{{ev.description}}</strong><small>{{time(ev.created_at)}} · {{ev.source==='customer_confirmation'?'消费者确认':'商家记录'}}</small>
     </li></ol><p v-else class="hint">尚无发货节点。</p>
-    <div v-if="order.status==='awaiting_fulfillment'" class="form"><input v-model="carrier" maxlength="80" placeholder="物流公司"/><input v-model="tracking" maxlength="100" placeholder="运单号"/><button :disabled="busy" @click="sendShipment">确认发货</button></div>
+    <div v-if="order.status==='awaiting_fulfillment' && !shipmentBlocked" class="form"><input v-model="carrier" maxlength="80" placeholder="物流公司"/><input v-model="tracking" maxlength="100" placeholder="运单号"/><button :disabled="busy" @click="sendShipment">确认发货</button></div>
+    <p v-else-if="order.status==='awaiting_fulfillment' && shipmentBlocked" class="hint">该订单的售后申请待审核或已同意，已暂停发货。</p>
     <div v-if="order.status==='shipped'" class="form">
       <select v-model="eventType"><option v-for="type in eventTypes" :key="type.key" :value="type.key">{{type.label}}</option></select>
       <input v-model="eventText" maxlength="200" placeholder="补充物流节点说明（4–200字）"/>

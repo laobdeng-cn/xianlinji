@@ -27,6 +27,7 @@ from app.schemas.consumer import (
 )
 from app.schemas.catalog import Page
 from app.services.checkout import close_unpaid_order, create_order, snapshot
+from app.services.payment_flow import is_unattempted_payment
 
 
 router = APIRouter(prefix="/consumer", tags=["消费者"])
@@ -226,8 +227,8 @@ def cancel_order(order_id: uuid.UUID, db: Db, user: Auth):
     if order.status not in ("pending_payment", "cancelled", "expired"):
         raise HTTPException(409, "订单当前不可取消")
     if order.status == "pending_payment":
-        if order.payment_initiated_at is not None:
-            raise HTTPException(409, "已发起微信支付，须由服务端完成查单与关单后才能释放库存")
+        if not is_unattempted_payment(db, order):
+            raise HTTPException(409, "订单已有支付记录或存在异常，须先核查付款状态")
         close_unpaid_order(db, order, expired=order.expires_at <= datetime.now(timezone.utc))
         db.commit()
     return snapshot(db, order)
@@ -245,7 +246,8 @@ def confirm_receipt(merchant_order_id: uuid.UUID, db: Db, user: Auth):
         ConsumerOrder.id == visible.consumer_order_id,
         ConsumerOrder.user_id == user.id,
     ).with_for_update())
-    child = db.scalar(select(MerchantOrder).where(MerchantOrder.id == merchant_order_id).with_for_update())
+    child = db.scalar(select(MerchantOrder).where(MerchantOrder.id == merchant_order_id)
+                      .with_for_update().execution_options(populate_existing=True))
     if parent is None or child is None or parent.status != "paid":
         raise HTTPException(409, "订单尚未验证支付成功")
     if child.status == "completed":

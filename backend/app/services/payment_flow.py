@@ -3,12 +3,34 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
 from app.models.order import ConsumerOrder, MerchantOrder
 from app.models.payment_notification import PaymentNotification
 from app.models.user import User
+
+TRANSIENT_EXCEPTIONS = {
+    "expiry_gateway_unavailable", "expiry_query_failed",
+    "expiry_provider_mismatch", "expiry_close_unconfirmed", "expiry_close_failed",
+    "expiry_remote_state_unresolved",
+}
+
+
+def unattempted_payment():
+    return (
+        ConsumerOrder.payment_initiated_at.is_(None),
+        ConsumerOrder.payment_exception.is_(None),
+        ~exists(select(PaymentNotification.id).where(PaymentNotification.consumer_order_id == ConsumerOrder.id)),
+    )
+
+
+def is_unattempted_payment(db: Session, order: ConsumerOrder) -> bool:
+    return db.scalar(select(ConsumerOrder.id).where(ConsumerOrder.id == order.id, *unattempted_payment())) is not None
+
+
+def requires_manual_payment_review(order: ConsumerOrder) -> bool:
+    return bool(order.payment_exception and order.payment_exception not in TRANSIENT_EXCEPTIONS)
 
 
 def amount_cents(amount: Decimal) -> int:
@@ -31,7 +53,11 @@ def paid_payload_reason(db: Session, order: ConsumerOrder, data: dict, *, mercha
     amount = data.get("amount")
     if not isinstance(amount, dict) or type(amount.get("total")) is not int:
         return "invalid_payment_amount"
-    if amount["total"] != amount_cents(order.total_amount) or amount.get("currency", "CNY") != "CNY":
+    try:
+        expected_cents = amount_cents(order.total_amount)
+    except ValueError:
+        return "invalid_order_amount"
+    if amount["total"] != expected_cents or amount.get("currency", "CNY") != "CNY":
         return "amount_mismatch"
     user = db.get(User, order.user_id)
     payer = data.get("payer")

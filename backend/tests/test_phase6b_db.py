@@ -4,17 +4,23 @@ import subprocess
 import sys
 import unittest
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from threading import Barrier
+from unittest.mock import patch
 
 from sqlalchemy import select
 from fastapi.testclient import TestClient
 
+from app.api.v1.routes import merchant_orders
 from app.core.security import create_access_token
 from app.db.session import SessionLocal
 from app.main import app
 from app.models.order import ConsumerOrder, MerchantOrder
+from app.models.payment_notification import PaymentNotification
+from app.models.product import Product
 from app.services.payment_flow import apply_verified_payment
 from test_phase6_db import OrderDatabaseTests
 
@@ -89,6 +95,63 @@ class PaymentFulfillmentDatabaseTests(unittest.TestCase):
             headers={"Authorization":"Bearer "+token},json={"carrier":"顺丰","tracking_number":"SF1234567"})
         self.assertEqual(ship.status_code,409,ship.text)
         self.assertEqual(self.stock(self.products[0]),3)
+
+    def test_cancel_checks_persisted_payment_notification_even_without_marker(self):
+        order = self.order()
+        order_id = uuid.UUID(order["id"])
+        with SessionLocal() as db:
+            db.add(PaymentNotification(consumer_order_id=order_id, event_id=uuid.uuid4().hex,
+                                       outcome="exception", reason="payment_not_initiated"))
+            db.commit()
+        response = self.client.post(f"/api/v1/consumer/orders/{order_id}/cancel", headers=self.headers)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(self.stock(self.products[0]), 3)
+        with SessionLocal() as db:
+            self.assertEqual(db.get(ConsumerOrder, order_id).status, "pending_payment")
+
+    def test_paid_order_free_suborder_returns_clear_refund_rejection(self):
+        with SessionLocal() as db:
+            db.get(Product, self.products[1]).price = Decimal("0.00")
+            db.commit()
+        result = self.client.post("/api/v1/consumer/orders", headers=self.headers, json=self.payload(items=[
+            {"product_id": str(self.products[0]), "quantity": 2},
+            {"product_id": str(self.products[1]), "quantity": 1},
+        ]))
+        self.assertEqual(result.status_code, 201, result.text)
+        order = result.json()
+        self.assertEqual(self.mark_verified_payment(order["id"]), "applied")
+        free_child = next(child for child in order["stores"] if child["store_id"] == str(self.stores[1]))
+        response = self.client.post(f"/api/v1/consumer/merchant-orders/{free_child['id']}/after-sale",
+                                    headers=self.headers, json={"reason": "商品质量存在问题申请售后"})
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn("没有可退金额", response.json()["detail"])
+
+    def test_concurrent_shipments_keep_first_waybill_and_record_one_event(self):
+        order = self.order()
+        self.assertEqual(self.mark_verified_payment(order["id"]), "applied")
+        child_id = order["stores"][0]["id"]
+        token, _ = create_access_token(self.owner_id, self.merchant_id)
+        headers = {"Authorization": "Bearer " + token}
+        barrier = Barrier(2, timeout=5)
+        authorized_order = merchant_orders.authorized_order
+
+        def load_before_lock(*args):
+            child = authorized_order(*args)
+            barrier.wait()
+            return child
+
+        def ship(tracking_number):
+            return self.client.post(f"/api/v1/merchant/orders/{child_id}/ship", headers=headers,
+                                    json={"carrier": "顺丰", "tracking_number": tracking_number})
+
+        with patch.object(merchant_orders, "authorized_order", side_effect=load_before_lock):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                responses = list(pool.map(ship, ("SF00000001", "SF00000002")))
+        self.assertEqual(sorted(response.status_code for response in responses), [200, 409])
+        accepted = next(response.json() for response in responses if response.status_code == 200)
+        detail = self.client.get(f"/api/v1/merchant/orders/{child_id}", headers=headers).json()
+        self.assertEqual(detail["shipping_tracking"], accepted["shipping_tracking"])
+        self.assertEqual([event["event_type"] for event in detail["logistics"]], ["shipped"])
 
     def test_verified_paid_shipment_and_buyer_receipt(self):
         order=self.order()

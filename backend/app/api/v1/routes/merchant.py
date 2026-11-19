@@ -187,7 +187,7 @@ def update_product(product_id: uuid.UUID, payload: ProductUpdateIn, db: DbSessio
 
 @router.delete("/products/{product_id}", status_code=204)
 def delete_product(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
-    product = _my_product(db, auth.merchant.id, product_id)
+    product = _my_product(db, auth.merchant.id, product_id, lock=True)
     if product.review_status == "pending":
         raise HTTPException(status_code=409, detail="审核中的商品不能删除")
     if product.status == "on_sale":

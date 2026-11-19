@@ -4,13 +4,20 @@ All event sources are first-party audit entries, NOT carrier-verified tracking
 or confirmations of refund settlement.
 """
 import uuid
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
 from app.models.after_sales import AfterSaleRequest, AfterSaleEvent
 from app.models.logistics import LogisticsEvent
 from app.models.refund import RefundRecord
 from app.services.refund_flow import refund_snapshot
+
+
+def shipment_blocked_by_after_sale(child_id):
+    return exists(select(AfterSaleRequest.id).where(
+        AfterSaleRequest.merchant_order_id == child_id,
+        AfterSaleRequest.status.in_(("requested", "approved_pending_refund")),
+    ))
 
 
 def logistics_history(db: Session, child_id: uuid.UUID) -> list[dict]:

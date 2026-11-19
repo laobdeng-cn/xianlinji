@@ -14,7 +14,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from app.api.v1.routes.platform_analytics import dates, money
@@ -26,8 +26,9 @@ from app.models.product import Product
 from app.models.refund import RefundRecord
 from app.models.store import Store
 from app.models.user import User
+from app.services.catalog import product_catalog, public_product_conditions
 from app.services.operations_analytics import (
-    build_diagnostics, paid_in_window, product_sales, sellable_inventory, verified_paid,
+    build_diagnostics, paid_in_window, product_sales, verified_paid,
 )
 
 router = APIRouter(prefix="/platform/analytics", tags=["平台运营与数据分析"])
@@ -135,23 +136,21 @@ def product_performance(db: Session, lo, hi, store_id: uuid.UUID | None, limit: 
                         *, only_sellable: bool = False, stock_threshold: int = 10,
                         days: int = 30):
     sales = product_sales(lo, hi, store_id)
-    stmt = (select(
-        Product.id, Product.name, Product.sku, Product.status, Product.review_status,
-        Product.stock_quantity, Product.deleted_at, Store.name, Store.status,
+    stmt = product_catalog(select(
+        Product.id, Product.name, Product.sku, Product.status,
+        Product.stock_quantity, Store.name, and_(*public_product_conditions()),
         func.coalesce(sales.c.units, 0), func.coalesce(sales.c.gmv, Decimal("0")),
-    ).join(Store, Store.id == Product.store_id)
-      .outerjoin(sales, sales.c.pid == Product.id))
+    )).outerjoin(sales, sales.c.pid == Product.id)
     if store_id is not None:
         stmt = stmt.where(Product.store_id == store_id)
     if only_sellable:
-        stmt = stmt.where(*sellable_inventory()).order_by(Product.stock_quantity.asc(), Product.id)
+        stmt = stmt.where(*public_product_conditions()).order_by(Product.stock_quantity.asc(), Product.id)
     else:
         stmt = stmt.order_by(func.coalesce(sales.c.gmv, Decimal("0")).desc(), Product.id)
     rows = db.execute(stmt.limit(limit)).all()
     result = []
-    for pid, name, sku, status, review, stock, deleted, store_name, store_status, units, gmv in rows:
+    for pid, name, sku, status, stock, store_name, is_sellable, units, gmv in rows:
         units = int(units)
-        is_sellable = deleted is None and status == "on_sale" and review == "approved" and store_status == "active"
         daily = Decimal(units) / days
         # 1-decimal-day estimate, NOT historical inventory turnover.
         cover = ((Decimal(stock) / daily).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
@@ -249,9 +248,7 @@ def build_insights(db: Session, start: date | None, end: date | None,
                                    stock_threshold=threshold)
     inventory = product_performance(db, lo, hi, store_id, limit,
                                     only_sellable=True, days=days, stock_threshold=threshold)
-    base_inventory = (select(func.count(Product.id))
-        .join(Store, Store.id == Product.store_id)
-        .where(*sellable_inventory()))
+    base_inventory = product_catalog(select(func.count(Product.id))).where(*public_product_conditions())
     if store_id is not None:
         base_inventory = base_inventory.where(Product.store_id == store_id)
     sellable_count = int(db.scalar(base_inventory) or 0)

@@ -5,13 +5,14 @@ import PlatformAnalyticsView from '../PlatformAnalyticsView.vue'
 
 const api = vi.hoisted(() => ({
   overview: vi.fn(),
+  exportDaily: vi.fn(),
   stores: vi.fn(),
   insights: vi.fn(),
   download: vi.fn(),
 }))
 
 vi.mock('../../api/analytics', () => ({
-  analyticsApi: { overview: api.overview, exportDaily: vi.fn() },
+  analyticsApi: { overview: api.overview, exportDaily: api.exportDaily },
 }))
 vi.mock('../../api/analyticsDetail', () => ({
   analyticsDetailApi: { stores: api.stores, insights: api.insights, download: api.download },
@@ -141,6 +142,27 @@ describe('Platform Analytics store scope', () => {
     await flushPromises()
     expect(wrapper.get('select[aria-label="选择店铺分析范围"]').text()).toContain('宏运农场')
     expect(wrapper.get('select[aria-label="选择店铺分析范围"]').text()).not.toContain('青禾农场')
+    wrapper.unmount()
+  })
+
+  it('exports the displayed overview range and ignores late overview responses', async () => {
+    const wrapper = await page()
+    await wrapper.findAll('input[type="date"]')[0]!.setValue('2026-10-20')
+    expect(button(wrapper, '导出每日 CSV').attributes('disabled')).toBeDefined()
+
+    let finishOld!: (value: typeof overview) => void
+    api.overview.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve }))
+    await button(wrapper, '近 7 天').trigger('click')
+    const newest = { ...overview, window: { ...overview.window, note: '最新总览' } }
+    api.overview.mockResolvedValueOnce(newest)
+    await button(wrapper, '近 90 天').trigger('click')
+    await flushPromises()
+    finishOld({ ...overview, window: { ...overview.window, note: '旧的总览' } })
+    await flushPromises()
+    expect(wrapper.get('.financial-note').text()).toContain('最新总览')
+    const filters = api.overview.mock.lastCall?.[0]
+    await button(wrapper, '导出每日 CSV').trigger('click')
+    expect(api.exportDaily).toHaveBeenCalledExactlyOnceWith(filters)
     wrapper.unmount()
   })
 
