@@ -29,6 +29,8 @@ class Store(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     logo_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     cover_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    logo_storage_key: Mapped[str | None] = mapped_column(String(90), nullable=True)
+    cover_storage_key: Mapped[str | None] = mapped_column(String(90), nullable=True)
     province: Mapped[str | None] = mapped_column(String(80), nullable=True)
     city: Mapped[str | None] = mapped_column(String(80), nullable=True)
     district: Mapped[str | None] = mapped_column(String(80), nullable=True)
@@ -36,3 +38,11 @@ class Store(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     latitude: Mapped[Decimal | None] = mapped_column(Numeric(10, 7), nullable=True)
     longitude: Mapped[Decimal | None] = mapped_column(Numeric(10, 7), nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="draft")
+
+    @property
+    def uploaded_logo(self) -> bool:
+        return bool(self.logo_storage_key)
+
+    @property
+    def uploaded_cover(self) -> bool:
+        return bool(self.cover_storage_key)

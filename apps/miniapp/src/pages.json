@@ -3,86 +3,364 @@
     {
       "path": "pages/index/index",
       "style": {
+        "navigationStyle": "custom",
         "navigationBarTitleText": "鲜邻集",
+        "backgroundColor": "#f5f5f7",
         "enablePullDownRefresh": true
       }
     },
     {
       "path": "pages/category/index",
       "style": {
-        "navigationBarTitleText": "时令分类"
-      }
-    },
-    {
-      "path": "pages/nearby/index",
-      "style": {
-        "navigationBarTitleText": "本地农场",
-        "enablePullDownRefresh": true
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "分类",
+        "backgroundColor": "#f5f5f7"
       }
     },
     {
       "path": "pages/cart/index",
       "style": {
-        "navigationBarTitleText": "购物车"
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "购物车",
+        "backgroundColor": "#f5f5f7"
       }
     },
     {
       "path": "pages/mine/index",
       "style": {
-        "navigationBarTitleText": "我的"
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "我的",
+        "backgroundColor": "#f5f5f7"
       }
     },
     {
-      "path": "pages/product/detail",
+      "path": "pages/mine/settings",
       "style": {
-        "navigationBarTitleText": "商品详情"
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "设置",
+        "navigationBarBackgroundColor": "#f5f5f7",
+        "backgroundColor": "#f5f5f7"
       }
     },
     {
-      "path": "pages/store/detail",
+      "path": "pages/mine/profile",
+      "style": { "navigationStyle": "custom", "navigationBarTitleText": "个人资料", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+    },
+    {
+      "path": "pages/mine/favorites",
+      "style": { "navigationStyle": "custom", "navigationBarTitleText": "我的收藏", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+    },
+    {
+      "path": "pages/mine/membership",
+      "style": { "navigationStyle": "custom", "navigationBarTitleText": "会员与积分", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+    },
+    {
+      "path": "pages/mine/following",
+      "style": { "navigationStyle": "custom", "navigationBarTitleText": "我的关注", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+    },
+    {
+      "path": "pages/mine/history",
+      "style": { "navigationStyle": "custom", "navigationBarTitleText": "浏览记录", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+    },
+    {
+      "path": "pages/mine/notifications",
       "style": {
-        "navigationBarTitleText": "农场店铺"
+        "navigationBarTitleText": "消息通知",
+        "navigationBarBackgroundColor": "#ffffff",
+        "backgroundColor": "#f5f5f5",
+        "enablePullDownRefresh": true
       }
     },
     {
-      "path": "pages/auth/login",
-      "style": {
-        "navigationBarTitleText": "消费者登录"
-      }
+      "path": "pages/live/index",
+      "style": { "navigationStyle": "custom", "navigationBarTitleText": "本地直播", "backgroundColor": "#f5f5f7", "enablePullDownRefresh": true }
     },
     {
-      "path": "pages/address/index",
-      "style": {
-        "navigationBarTitleText": "收货地址"
-      }
+      "path": "pages/live/detail",
+      "style": { "navigationStyle": "custom", "navigationBarTitleText": "直播场次" }
+    }
+  ],
+  "subPackages": [
+    {
+      "root": "pages/product",
+      "pages": [
+        {
+          "path": "detail",
+          "style": {
+            "navigationStyle": "custom",
+            "navigationBarTitleText": "商品详情",
+            "backgroundColor": "#f5f5f7"
+          }
+        }
+      ]
     },
     {
-      "path": "pages/address/edit",
-      "style": {
-        "navigationBarTitleText": "编辑地址"
-      }
+      "root": "pages/checkout",
+      "pages": [
+        {
+          "path": "index",
+          "style": {
+            "navigationStyle": "custom",
+            "navigationBarTitleText": "确认订单"
+          }
+        }
+      ]
     },
     {
-      "path": "pages/checkout/index",
-      "style": {
-        "navigationBarTitleText": "确认订单"
-      }
+      "root": "pages/payment",
+      "pages": [
+        {
+          "path": "index",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "支付订单", "backgroundColor": "#f5f5f7" }
+        }
+      ]
     },
     {
-      "path": "pages/orders/detail",
-      "style": { "navigationBarTitleText": "订单详情" }
+      "root": "pages/legal",
+      "pages": [
+        {
+          "path": "terms",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "用户协议", "backgroundColor": "#f3f7f5" }
+        }
+      ]
     },
     {
-      "path": "pages/orders/index",
-      "style": {
-        "navigationBarTitleText": "我的订单"
-      }
+      "root": "pages/store",
+      "pages": [
+        {
+          "path": "detail",
+          "style": { "navigationBarTitleText": "店铺首页", "navigationBarBackgroundColor": "#ffffff", "navigationBarTextStyle": "black" }
+        }
+      ]
+    },
+    {
+      "root": "pages/replay",
+      "pages": [
+        {
+          "path": "index",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "直播回放", "backgroundColor": "#f5f5f7", "enablePullDownRefresh": true }
+        },
+        {
+          "path": "detail",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "直播回放", "backgroundColor": "#f5f7f4" }
+        }
+      ]
+    },
+    {
+      "root": "pages/security",
+      "pages": [
+        {
+          "path": "index",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "账号与安全", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+        },
+        {
+          "path": "phone",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "手机号", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+        }
+      ]
+    },
+    {
+      "root": "pages/support",
+      "pages": [
+        {
+          "path": "help",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "帮助中心", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+        },
+        {
+          "path": "onboarding",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "商家入驻指引", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+        }
+      ]
+    },
+    {
+      "root": "pages/after-sale",
+      "pages": [
+        {
+          "path": "index",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "退款 / 售后", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+        },
+        {
+          "path": "apply",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "申请售后", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+        },
+        {
+          "path": "result",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "申请结果", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+        },
+        {
+          "path": "return",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "退货寄回", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+        }
+      ]
+    },
+    {
+      "root": "pages/coupons",
+      "pages": [
+        {
+          "path": "index",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "优惠券", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+        },
+        {
+          "path": "center",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "领券中心", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+        },
+        {
+          "path": "activity",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "活动详情", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+        }
+      ]
+    },
+    {
+      "root": "pages/invoices",
+      "pages": [
+        {
+          "path": "index",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "发票管理", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+        },
+        {
+          "path": "apply",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "申请开票", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+        },
+        {
+          "path": "records",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "开票记录", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+        },
+        {
+          "path": "detail",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "开票详情", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+        },
+        {
+          "path": "titles",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "发票抬头", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+        }
+      ]
+    },
+    {
+      "root": "pages/reviews",
+      "pages": [
+        {
+          "path": "write",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "发表评价", "backgroundColor": "#f5f7f5" }
+        },
+        {
+          "path": "result",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "评价提交成功", "backgroundColor": "#f5f7f5" }
+        },
+        {
+          "path": "feed",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "评价", "backgroundColor": "#f5f7f5" }
+        }
+      ]
+    },
+    {
+      "root": "pages/promotion",
+      "pages": [
+        {
+          "path": "index",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "推广中心", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+        },
+        {
+          "path": "wallet",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "佣金账户", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+        }
+      ]
+    },
+    {
+      "root": "pages/orders",
+      "pages": [
+        {
+          "path": "detail",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "订单详情", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7", "enablePullDownRefresh": true }
+        },
+        {
+          "path": "logistics",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "查看物流", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7", "enablePullDownRefresh": true }
+        },
+        {
+          "path": "index",
+          "style": {
+            "navigationStyle": "custom",
+            "navigationBarTitleText": "我的订单",
+            "navigationBarBackgroundColor": "#f5f5f7",
+            "backgroundColor": "#f5f5f7",
+            "enablePullDownRefresh": true
+          }
+        }
+      ]
+    },
+    {
+      "root": "pages/auth",
+      "pages": [
+        {
+          "path": "login",
+          "style": {
+            "navigationStyle": "custom",
+            "navigationBarTitleText": "消费者登录",
+            "navigationBarBackgroundColor": "#f5f5f7",
+            "backgroundColor": "#f5f5f7"
+          }
+        }
+      ]
+    },
+    {
+      "root": "pages/address",
+      "pages": [
+        {
+          "path": "index",
+          "style": {
+            "navigationStyle": "custom",
+            "navigationBarTitleText": "收货地址",
+            "navigationBarBackgroundColor": "#f5f5f7",
+            "backgroundColor": "#f5f5f7"
+          }
+        },
+        {
+          "path": "edit",
+          "style": {
+            "navigationStyle": "custom",
+            "navigationBarTitleText": "新增收货地址",
+            "navigationBarBackgroundColor": "#f5f5f7",
+            "backgroundColor": "#f5f5f7"
+          }
+        }
+      ]
+    },
+    {
+      "root": "pages/region",
+      "pages": [
+        {
+          "path": "index",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "选择地区", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+        }
+      ]
+    },
+    {
+      "root": "pages/search",
+      "pages": [
+        {
+          "path": "index",
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "搜索", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
+        }
+      ]
+    },
+    {
+      "root": "pages/nearby",
+      "pages": [
+        {
+          "path": "index",
+          "style": {
+            "navigationStyle": "custom",
+            "navigationBarTitleText": "本地农场",
+            "enablePullDownRefresh": true
+          }
+        }
+      ]
     }
   ],
   "globalStyle": {
     "navigationBarTextStyle": "black",
     "navigationBarTitleText": "鲜邻集",
-    "navigationBarBackgroundColor": "#f4f6f1",
-    "backgroundColor": "#f4f6f1"
+    "navigationBarBackgroundColor": "#f3f5ed",
+    "backgroundColor": "#f3f5ed"
   }
 }

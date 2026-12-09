@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 270 173">
+  <defs>
+    <linearGradient id="bubble" x2=".86" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#e9f5da"/><stop offset="1" stop-color="#edf5e2"/></linearGradient>
+    <linearGradient id="wechat" x2=".9" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#80c016"/><stop offset="1" stop-color="#6bae17"/></linearGradient>
+  </defs>
+  <path fill="#e0efca" d="M204 58c7-42 34-28 43-47 0 26-12 46-40 48 8-10 15-17 27-26-13 6-21 15-30 25Zm12 27c16-23 35-21 51-17-15 15-26 25-48 20 10-6 20-11 32-14-12 0-24 4-35 11Z"/>
+  <path fill="#cce8a2" d="M74 150c-24-37-45-18-69-29 13 26 37 42 66 33-17-8-33-14-49-19 14 1 31 5 52 15Z"/>
+  <path fill="url(#bubble)" d="M135 0a83 83 0 1 1-41 155l-16 6 5-15A83 83 0 0 1 135 0Z"/>
+  <g fill="url(#wechat)" fill-rule="evenodd">
+    <path d="M121 41c-22 0-40 14-40 33 0 11 4 19 14 26l-4 12 14-6c5 2 10 3 16 3-3-18 13-38 39-38-1-17-17-30-39-30Zm-14 27a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11Zm27 0a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11Z"/>
+    <path d="M158 70c-18 0-33 12-33 28s15 27 33 27c5 0 8 0 12-2l12 6-3-10c8-5 12-12 12-21 0-16-14-28-33-28Zm-11 24a4.7 4.7 0 1 0 0-9.4 4.7 4.7 0 0 0 0 9.4Zm22 0a4.7 4.7 0 1 0 0-9.4 4.7 4.7 0 0 0 0 9.4Z"/>
+  </g>
+</svg>

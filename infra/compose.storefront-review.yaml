@@ -1,0 +1,11 @@
+name: xianlinji-storefront-review
+
+services:
+  api:
+    environment:
+      XIANLINJI_STOREFRONT_TEST_LOGIN_PORT: "${PILOT_PORT:-18083}"
+      CONSUMER_MEMBERSHIP_OPEN_ENABLED: "true"
+      CONSUMER_POINTS_ENABLED: "true"
+  web:
+    ports: !override
+      - "127.0.0.1:${PILOT_PORT:-18083}:80"

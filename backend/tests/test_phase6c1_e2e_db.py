@@ -8,7 +8,8 @@ import uuid
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -25,6 +26,7 @@ from app.models.order import ConsumerOrder, MerchantOrder
 from app.models.refund import RefundEvent, RefundRecord
 from app.models.user import User
 import test_phase6b_db as phase6b_fixtures
+from test_wechat_trade_bills import APPID, BILL_DAY, MERCHANT_NO, bill_csv, bill_row
 
 
 def safe_test_database() -> bool:
@@ -181,7 +183,15 @@ class Phase6C1EndToEndTests(unittest.TestCase):
         ship_url = f"/api/v1/merchant/orders/{child}/ship"
         ship_payload = {"carrier": "顺丰", "tracking_number": "SFTEST12345"}
         self.assertEqual(self.client.post(ship_url, json=ship_payload, headers=merchant).status_code, 409)
-        self.assertEqual(self.mark_verified_payment(oid), "applied")
+        payment = {**self.paid_provider_data(oid), "appid": APPID, "mchid": MERCHANT_NO,
+                   "success_time": f"{BILL_DAY}T18:21:05+08:00"}
+        with SessionLocal() as db:
+            db.get(ConsumerOrder, uuid.UUID(oid)).payment_initiated_at = datetime.now(timezone.utc)
+            db.commit()
+        gateway = SimpleNamespace(appid=APPID, mchid=MERCHANT_NO,
+                                  decode_callback=lambda *_: (f"e2e-payment-{oid}", payment))
+        with patch("app.api.v1.routes.payments.WechatPay", return_value=gateway):
+            self.assertEqual(self.client.post("/api/v1/payments/wechat/notify").status_code, 204)
         self.assertEqual(self.client.get(f"/api/v1/consumer/orders/{oid}", headers=self.other_headers).status_code, 404)
 
         first_ship = self.client.post(ship_url, json=ship_payload, headers=merchant)
@@ -229,6 +239,7 @@ class Phase6C1EndToEndTests(unittest.TestCase):
                                          headers=merchant,
                                          json={"decision": "rejected", "note": "不可重复审核"}).status_code, 409)
         provider = self.provider(oid)
+        provider.appid, provider.mchid = APPID, MERCHANT_NO
         settings_patch, gateway_patch = self.patched_gateway(provider)
         refund_url = f"/api/v1/platform/refunds/{ticket['id']}"
         with settings_patch, gateway_patch:
@@ -236,10 +247,15 @@ class Phase6C1EndToEndTests(unittest.TestCase):
             self.assertEqual(first.status_code, 200, first.text)
             self.assertEqual(first.json()["refund"]["status"], "processing")
             self.assertFalse(first.json()["refund"]["funds_settled"])
+            while_processing = self.client.get(f"/api/v1/consumer/orders/{oid}", headers=self.headers).json()
+            self.assertEqual(Decimal(while_processing["refund_amount"]), 0)
+            self.assertIsNotNone(while_processing["paid_at"])
+            self.assertEqual(while_processing["payment_method"], "wechat")
             second = self.client.post(refund_url + "/submit", headers=admin)
             self.assertEqual(second.status_code, 200)
             self.assertEqual(provider.submissions, 1)
             refund_no = first.json()["refund"]["out_refund_no"]
+            provider.refunds[refund_no]["create_time"] = f"{BILL_DAY}T18:21:05+08:00"
             provider.queries[refund_no] = "SUCCESS"
             checked = self.client.post(refund_url + "/recheck", headers=admin)
             self.assertEqual(checked.status_code, 200, checked.text)
@@ -258,7 +274,9 @@ class Phase6C1EndToEndTests(unittest.TestCase):
             detail = self.client.get(endpoint, headers=headers)
             self.assertEqual(detail.status_code, 200, detail.text)
             if endpoint.startswith("/api/v1/consumer"):
-                returned = detail.json()["stores"][0]["after_sale"]
+                summary = detail.json()
+                returned = summary["stores"][0]["after_sale"]
+                self.assertEqual(Decimal(summary["refund_amount"]), Decimal(returned["refund"]["amount"]))
             else:
                 returned = detail.json()["after_sale"]
             self.assertEqual(returned["refund"]["status"], "succeeded")
@@ -271,6 +289,25 @@ class Phase6C1EndToEndTests(unittest.TestCase):
         self.assertEqual(n_refund, 4)  # submitting, processing, succeeded, rejected stale query
         self.assertIn(-2, movements)
         self.assertNotIn(+2, movements)
+        bill_url = "/api/v1/platform/wechat-trade-bills"
+        trade = uuid.UUID(oid).hex
+        transaction = payment["transaction_id"]
+        statement = bill_csv(
+            bill_row(trade=trade, transaction=transaction, pay=created["total_amount"]),
+            bill_row(trade=trade, transaction=transaction, kind="REFUND", pay="0.00", refund=returned["refund"]["amount"],
+                     refund_number=refund_no, refund_id=provider.refunds[refund_no]["refund_id"], refund_state="SUCCESS"),
+        )
+        account = SimpleNamespace(wechat_pay_mchid=MERCHANT_NO, wechat_appid=APPID)
+        with patch("app.api.v1.routes.wechat_trade_bills.get_settings", return_value=account):
+            imported = self.client.post(bill_url, headers=admin, data={"bill_date": str(BILL_DAY)},
+                                        files={"file": ("sample.csv", statement, "text/csv")})
+            self.assertEqual(imported.status_code, 201, imported.text)
+            report = self.client.get(bill_url + "/" + imported.json()["bill"]["id"], headers=admin,
+                                     params={"outcome": "matched"})
+            self.assertEqual(report.status_code, 200, report.text)
+            sample = {item["kind"]: item for item in report.json()["items"] if item["trade_number"] == trade}
+            self.assertEqual({kind: item["outcome"] for kind, item in sample.items()},
+                             {"SUCCESS": "matched", "REFUND": "matched"})
 
     def test_multiple_stores_refund_only_child_subtotals(self):
         products = [
@@ -299,6 +336,11 @@ class Phase6C1EndToEndTests(unittest.TestCase):
                 self.assertEqual(int(provider.refunds[refund_no]["amount"]["refund"]),
                                  round(float(child["subtotal_amount"]) * 100))
                 self.assertEqual(provider.refunds[refund_no]["amount"]["total"], 3240)
+                # Simulate the required interval before sending the next refund for this payment.
+                with SessionLocal() as db:
+                    record = db.scalar(select(RefundRecord).where(RefundRecord.out_refund_no == refund_no))
+                    record.requested_at -= timedelta(minutes=2)
+                    db.commit()
             self.assertEqual(provider.submissions, 2)
             buyer_detail = self.client.get(
                 f"/api/v1/consumer/orders/{order['id']}", headers=self.headers)

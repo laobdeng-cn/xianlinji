@@ -1,0 +1,602 @@
+.member-page {
+  min-height: 100vh;
+  background: #f5f5f7;
+  color: #1a1a1a;
+  box-sizing: border-box;
+}
+
+/* 自定义胶囊感知顶部栏 */
+.mem-nav {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: #f5f5f7;
+}
+
+.mem-nav-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+}
+
+.mem-nav-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.mem-nav-back::after {
+  border: 0;
+}
+
+.mem-back-chevron {
+  width: 10px;
+  height: 10px;
+  border-left: 2px solid #1a1a1a;
+  border-bottom: 2px solid #1a1a1a;
+  transform: rotate(45deg);
+  margin-left: 4px;
+}
+
+.mem-nav-title {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 56%;
+  color: #1a1a1a;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mem-nav-spacer {
+  width: 36px;
+  height: 36px;
+}
+
+.member-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 6px 14px calc(28px + env(safe-area-inset-bottom, 0px));
+}
+
+.mem-card {
+  min-width: 0;
+  padding: 16px;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+}
+
+/* 黑金鲜邻集会员主卡 */
+.member-hero {
+  position: relative;
+  overflow: hidden;
+  padding: 18px 16px 16px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #29282e 0%, #1d1c21 56%, #141418 100%);
+  box-shadow: 0 8px 22px rgba(18, 18, 22, 0.16);
+  color: #f5e2b8;
+}
+
+.hero-sheen {
+  position: absolute;
+  top: -42px;
+  right: -24px;
+  width: 190px;
+  height: 145px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(236, 194, 122, 0.28) 0%, rgba(236, 194, 122, 0) 70%);
+  pointer-events: none;
+}
+
+.hero-arc {
+  position: absolute;
+  right: -30px;
+  top: 46px;
+  width: 168px;
+  height: 76px;
+  border-top: 1.5px solid rgba(245, 226, 184, 0.32);
+  border-radius: 50%;
+  transform: rotate(-16deg);
+  pointer-events: none;
+}
+
+.hero-top {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.hero-badge-circle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #4b3e2a 0%, #241e17 100%);
+  border: 1px solid rgba(243, 219, 168, 0.38);
+}
+
+.hero-crown-icon {
+  width: 24px;
+  height: 24px;
+}
+
+.hero-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.hero-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hero-name {
+  color: #f5e2b8;
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+}
+
+.hero-status {
+  display: inline-flex;
+  align-items: center;
+  height: 21px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(243, 219, 168, 0.35);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(245, 226, 184, 0.78);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.hero-status--active {
+  border-color: rgba(243, 219, 168, 0.62);
+  background: rgba(243, 219, 168, 0.12);
+  color: #f7e6c0;
+}
+
+.hero-expiry {
+  display: block;
+  margin-top: 6px;
+  color: rgba(245, 226, 184, 0.78);
+  font-size: 12.5px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-activate {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  margin: 0;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(100deg, #f6e2b7 0%, #e1bc77 100%);
+  color: #24190a;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.hero-activate::after {
+  border: 0;
+}
+
+.hero-activate[disabled] {
+  opacity: 0.65;
+}
+
+.hero-divider {
+  position: relative;
+  z-index: 1;
+  height: 1px;
+  margin: 15px 0 13px;
+  background: linear-gradient(90deg, rgba(243, 219, 168, 0.14), rgba(243, 219, 168, 0.36), rgba(243, 219, 168, 0.14));
+}
+
+.hero-perks {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.hero-perk {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.hero-perk--sep {
+  padding-left: 10px;
+  border-left: 1px solid rgba(243, 219, 168, 0.18);
+}
+
+.perk-icon {
+  flex: none;
+  width: 21px;
+  height: 21px;
+}
+
+.perk-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.perk-title {
+  display: block;
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.perk-desc {
+  display: block;
+  margin-top: 3px;
+  color: rgba(255, 255, 255, 0.68);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.hero-closed-note {
+  position: relative;
+  z-index: 1;
+  display: block;
+  color: rgba(245, 226, 184, 0.78);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+/* 卡片公共头 */
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.card-title {
+  color: #1a1a1a;
+  font-size: 16.5px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.expiry-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #fff2f3;
+  color: #dc2430;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 我的积分卡片 */
+.balance-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 14px 0 14px;
+}
+
+.balance-num {
+  color: #dc2430;
+  font-size: 38px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.balance-unit {
+  color: #666666;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.points-rules {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f5f5f7;
+}
+
+.rules-text {
+  display: block;
+  color: #666666;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.mem-primary,
+.mem-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.mem-primary::after,
+.mem-outline::after {
+  border: 0;
+}
+
+.mem-primary {
+  height: 44px;
+  padding: 0 22px;
+  background: linear-gradient(100deg, #eb323f 0%, #d41c2b 100%);
+  color: #ffffff;
+  font-size: 14.5px;
+  box-shadow: 0 4px 12px rgba(220, 36, 48, 0.22);
+}
+
+.mem-outline {
+  height: 40px;
+  padding: 0 20px;
+  background: #ffffff;
+  border-color: #e4959d;
+  color: #dc2430;
+  font-size: 13.5px;
+}
+
+.mem-outline[disabled] {
+  opacity: 0.55;
+}
+
+.points-cta {
+  width: 100%;
+  margin-top: 14px;
+}
+
+.points-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: 12px;
+  background: #fff5f6;
+  text-align: center;
+}
+
+.error-text {
+  color: #c9202d;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.retry-btn {
+  height: 36px;
+}
+
+/* 积分流水卡片 */
+.ledger-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 26px 12px 14px;
+  text-align: center;
+}
+
+.ledger-empty-icon {
+  width: 34px;
+  height: 34px;
+  opacity: 0.5;
+}
+
+.ledger-empty-title {
+  color: #333333;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.ledger-empty-desc {
+  color: #8c8c8c;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.ledger-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 6px;
+}
+
+.point-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 0;
+  border-bottom: 1px solid #f0f0f3;
+}
+
+.point-row:last-of-type {
+  border-bottom: 0;
+  padding-bottom: 4px;
+}
+
+.point-row--link:active {
+  opacity: 0.72;
+}
+
+.point-icon-wrap {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+}
+
+.point-icon-wrap--blush {
+  background: #fff2f3;
+}
+
+.point-icon-wrap--gray {
+  background: #f2f3f5;
+}
+
+.point-icon {
+  width: 19px;
+  height: 19px;
+}
+
+.point-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.point-title {
+  display: block;
+  color: #1a1a1a;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.point-date {
+  display: block;
+  margin-top: 3px;
+  color: #8c8c8c;
+  font-size: 12.5px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.point-right {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.point-delta {
+  color: #2c2c32;
+  font-size: 16.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.point-delta--plus {
+  color: #dc2430;
+}
+
+.point-delta--muted {
+  color: #666666;
+}
+
+.point-chevron {
+  color: #b4b4bc;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.load-more-btn {
+  align-self: center;
+  margin-top: 14px;
+  height: 36px;
+}
+
+/* 空态 / 未登录卡片 */
+.mem-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 36px 20px;
+  text-align: center;
+}
+
+.empty-crown-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #2d2c32 0%, #17171b 100%);
+}
+
+.empty-crown-icon {
+  width: 28px;
+  height: 28px;
+}
+
+.empty-title {
+  color: #1a1a1a;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.empty-desc {
+  color: #8c8c8c;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.empty-cta {
+  margin-top: 6px;
+  min-width: 140px;
+}
+
+@media (max-width: 349px) {
+  .hero-perks {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .hero-perk--sep {
+    padding-left: 0;
+    border-left: 0;
+    padding-top: 10px;
+    border-top: 1px solid rgba(243, 219, 168, 0.14);
+  }
+  .balance-num {
+    font-size: 32px;
+  }
+}

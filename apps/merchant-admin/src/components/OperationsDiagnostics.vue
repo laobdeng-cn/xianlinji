@@ -83,25 +83,25 @@ function isOrderSignal(code: DiagnosticCode) {
 </template>
 
 <style scoped>
-.operations-diagnostics{margin:24px 0;padding:18px;border:1px solid #e1ebe3;border-radius:14px;background:#f8fbf8}
+.operations-diagnostics{margin:24px 0;padding:18px;border:1px solid #ececf1;border-radius:14px;background:#f8fbf8}
 h3,h4,p{margin:0}h3{font-size:17px}h4{font-size:14px}
-p,.unavailable{color:#4d6b59;font-size:12px;line-height:1.6}
+p,.unavailable{color:#dc2430;font-size:12px;line-height:1.6}
 header p{margin:5px 0 14px}
 .signals{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:12px}
-.signal{display:grid;align-content:start;gap:8px;min-width:0;padding:15px;border:1px solid #dce8df;border-radius:11px;background:white}
+.signal{display:grid;align-content:start;gap:8px;min-width:0;padding:15px;border:1px solid #ececf1;border-radius:11px;background:white}
 .signal[data-priority=high]{border-color:#dfc2ac}
 .signal-header,.examples li{display:flex;gap:9px;align-items:center;justify-content:space-between}
-.priority{flex:none;font-size:11px;font-weight:700;border-radius:6px;padding:4px 7px;background:#eaf3ed;color:#286448}
+.priority{flex:none;font-size:11px;font-weight:700;border-radius:6px;padding:4px 7px;background:#f8f8fa;color:#dc2430}
 [data-priority=high] .priority{background:#f9eadf;color:#8a452a}
-.count strong{font-size:24px;font-variant-numeric:tabular-nums;color:#214b34}
+.count strong{font-size:24px;font-variant-numeric:tabular-nums;color:#dc2430}
 .examples{padding:0;margin:4px 0 0;list-style:none}
-.examples li{border-top:1px solid #e9efe9;padding:6px 0;font-size:12px}
+.examples li{border-top:1px solid #f8f8fa;padding:6px 0;font-size:12px}
 .examples li>span:first-child{flex:1;overflow-wrap:anywhere}
-.examples small{display:block;color:#5d7465;font-size:11px}
+.examples small{display:block;color:#666666;font-size:11px}
 .example-value{flex:none;font-variant-numeric:tabular-nums}
-button{flex:none;padding:4px 6px;font:inherit;border:1px solid #c8dcd0;border-radius:6px;color:#17643e;background:white;cursor:pointer}
+button{flex:none;padding:4px 6px;font:inherit;border:1px solid #ececf1;border-radius:6px;color:#dc2430;background:white;cursor:pointer}
 button:disabled{opacity:.55;cursor:not-allowed}
-a{justify-self:start;color:#17643e;font-size:12px;font-weight:700}
+a{justify-self:start;color:#dc2430;font-size:12px;font-weight:700}
 .sample-note{font-size:11px}
 .unavailable{padding-left:17px;margin:10px 0 0}
 .empty{padding:10px 0}

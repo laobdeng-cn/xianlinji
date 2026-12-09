@@ -220,7 +220,9 @@ class Phase6CRefundTests(unittest.TestCase):
             self.assertEqual(first.status_code, 204, first.text)
             self.assertEqual(second.status_code, 204, second.text)
             with SessionLocal() as db:
-                record = db.scalar(select(RefundRecord))
+                record = db.scalar(select(RefundRecord).where(
+                    RefundRecord.after_sale_request_id == uuid.UUID(ticket["id"]),
+                ))
                 self.assertEqual(record.state, "succeeded")
                 count = db.scalar(select(func.count(RefundEvent.id)).where(
                     RefundEvent.provider_event_id == FakeRefundGateway.callback_event_id,

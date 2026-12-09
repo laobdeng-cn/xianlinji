@@ -1,0 +1,14 @@
+FROM node:24-alpine AS frontend
+WORKDIR /src
+COPY package.json package-lock.json .
+RUN npm ci --no-audit --no-fund
+COPY index.html vite.config.ts env.d.ts ./
+COPY public public
+COPY src src
+RUN npm run build-only
+
+FROM nginx:alpine
+ARG RELEASE_ID=local
+COPY --from=frontend /src/dist /usr/share/nginx/html
+COPY preprod.nginx.conf /etc/nginx/conf.d/default.conf
+RUN printf '{"release":"%s"}\n' "$RELEASE_ID" > /usr/share/nginx/html/release.json

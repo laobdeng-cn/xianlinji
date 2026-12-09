@@ -1,33 +1,71 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import { computed, onMounted, ref } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
+import { money } from '../api/catalog'
+import AppIcon from '../components/AppIcon.vue'
+import ActionConfirmDialog from '../components/ActionConfirmDialog.vue'
 import { platformApi, platformSession, type RefundQueue, type RefundQueueRow, type RefundView } from '../api/qualification'
 
 const loading=ref(false),working=ref(false),error=ref(''),notice=ref('')
 const queue=ref<RefundQueue|null>(null),selected=ref<RefundQueueRow|null>(null)
+const queueView = ref<'all' | 'new' | 'existing'>('all')
+const search = ref('')
+const currentRows = computed(() => (queue.value?.items || []).filter(item => {
+  if (queueView.value === 'new' && item.refund) return false
+  if (queueView.value === 'existing' && !item.refund) return false
+  const term = search.value.trim().toLowerCase()
+  return !term || [item.store_name, item.merchant_order_id].some(value => value.toLowerCase().includes(term))
+}))
+const offset = ref(0)
 const details=ref<RefundView|null>(null)
+const route = useRoute()
+const confirmDialog = ref<InstanceType<typeof ActionConfirmDialog> | null>(null)
 const labels:Record<string,string>={
  submitting:'退款申请已登记 · 等待查询',processing:'微信受理 · 退款处理中',
- succeeded:'微信已确认退款成功',closed:'退款关闭 · 需人工处理',
+ succeeded:'微信已确认退款成功',closed:'退款已关闭',
  abnormal:'退款异常 · 需人工处理',verification_required:'退款结果不确定 · 待核查',
 }
-function time(s:string|null){return s?new Date(s).toLocaleString('zh-CN',{hour12:false}):'—'}
-async function load(){
+const sources: Record<string, string> = { platform: '平台提交', query: '官方查单', callback: '支付回调' }
+function time(s: string | null) {
+  return s ? new Date(s).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' }) : '—'
+}
+async function load(nextOffset = offset.value, caseId = selected.value?.request_id){
  if(!platformSession.token)return
  loading.value=true;error.value=''
  try{
-  queue.value=await platformApi.refundQueue()
-  if(selected.value){
-   selected.value=queue.value.items.find(x=>x.request_id===selected.value?.request_id)||null
-   details.value=selected.value?.refund||null
+  queue.value=await platformApi.refundQueue(nextOffset)
+  offset.value = nextOffset
+  if(caseId){
+   let row = queue.value.items.find(x=>x.request_id===caseId)
+   if (!row) {
+    const sale = await platformApi.refundDetail(caseId)
+    row = {
+     request_id: sale.id, merchant_order_id: sale.merchant_order_id, store_name: sale.store_name,
+     requested_amount: sale.requested_amount, reviewed_at: sale.reviewed_at, items: sale.items, refund: sale.refund,
+    }
+   }
+   selected.value = row
+   details.value = row.refund
   }
  }catch(e){error.value=e instanceof Error?e.message:'读取售后退款队列失败'}
  finally{loading.value=false}
 }
-function choose(item:RefundQueueRow){selected.value=item;details.value=item.refund;notice.value='';error.value=''}
+function choose(item: RefundQueueRow) {
+  if (working.value || loading.value) return
+  selected.value = item
+  details.value = item.refund
+  notice.value = ''
+  error.value = ''
+}
 async function submit(){
  if(!selected.value||selected.value.refund||working.value)return
- if(!confirm('此操作会向微信支付发起真实资金退款，不能撤销。确认已审查该店铺订单的退款金额及原交易？'))return
+ const accepted = await confirmDialog.value?.ask({
+   title: '确认发起微信退款',
+   description: `将向微信支付提交 ${money(selected.value.requested_amount)} 的真实退款申请。提交后无法撤销，请先核对原交易。`,
+   action: '确认发起退款',
+   destructive: true,
+ })
+ if (!accepted) return
  working.value=true;error.value='';notice.value=''
  try{
   const res=await platformApi.submitRefund(selected.value.request_id)
@@ -47,76 +85,133 @@ async function recheck(){
  }catch(e){error.value=e instanceof Error?e.message:'微信退款查单失败，资金状态没有被强制修改'}
  finally{working.value=false}
 }
-onMounted(load)
+onMounted(() => load(0, typeof route.query.case === 'string' ? route.query.case : undefined))
 </script>
 <template>
- <div class="refund-page">
-  <header><div><RouterLink to="/platform-review">‹ 返回平台审核中心</RouterLink> · <RouterLink to="/platform-analytics">运营数据分析</RouterLink>
-   <h1>退款售后工作台</h1><p>独立平台权限 · 商家审批后 · 微信签名退款申请与可信查询</p></div>
-   <button :disabled="loading" @click="load">刷新队列</button>
-  </header>
-  <p class="warning"><strong>资金安全：</strong>点击“发起微信退款”会发生真实资金操作，必须配置生产商户与专用 HTTPS 回调地址。受理不等于成功；仅可信退款回调/官方查单 SUCCESS 可标记成功。退款异常请前往微信支付商户平台人工核查。</p>
-  <div v-if="!platformSession.token" class="panel">请先使用独立平台审核员账号在 <RouterLink to="/platform-review">平台审核中心</RouterLink> 登录。</div>
-  <p v-if="error" role="alert" class="error">{{error}}</p><p v-if="notice" class="info">{{notice}}</p>
-  <div v-if="platformSession.token" class="layout">
-   <section class="panel">
-    <h2>商家已同意的售后 <span>{{queue?.total||0}}</span></h2>
-    <p v-if="loading&&!queue">加载中…</p>
-    <p v-if="!queue?.items.length" class="muted">暂时没有需要退款处理的售后单。</p>
-    <button v-for="item in queue?.items||[]" :key="item.request_id" class="queue-item"
-      :class="{active:selected?.request_id===item.request_id}" @click="choose(item)">
-      <strong>{{item.store_name}}</strong>
-      <span>申请 ¥{{Number(item.requested_amount).toFixed(2)}} · {{time(item.reviewed_at)}}</span>
-      <small>{{item.refund?(labels[item.refund.status]||item.refund.status):'待发起真实退款'}}</small>
-    </button>
-   </section>
-   <section class="panel">
-    <h2>退款详情与官方结果</h2>
-    <p v-if="!selected" class="muted">选择左侧一笔已审核售后单。</p>
-    <template v-else>
-      <p><strong>店铺：</strong>{{selected.store_name}}</p>
-      <p><strong>子订单：</strong><code>{{selected.merchant_order_id}}</code></p>
-      <p><strong>退款金额：</strong>¥{{Number(selected.requested_amount).toFixed(2)}}</p>
-      <div v-if="details" class="refund-state">
-        <strong>{{labels[details.status]||details.status}}</strong>
-        <p><strong>退款编号：</strong>{{details.out_refund_no}}</p>
-        <p><strong>申请时间：</strong>{{time(details.requested_at)}}</p>
-        <p v-if="details.verified_at"><strong>可信结果时间：</strong>{{time(details.verified_at)}}</p>
-        <p v-if="details.exception_code" class="error"><strong>异常：</strong>{{details.exception_code}}</p>
-      </div>
-      <p v-else class="muted">尚未发起真实微信退款；没有任何已退款资金记录。</p>
-      <div class="actions">
-        <button v-if="!details" class="primary" :disabled="working" @click="submit">{{working?'处理中…':'发起真实微信退款'}}</button>
-        <button v-else class="primary" :disabled="working" @click="recheck">{{working?'查询中…':'向微信支付查询最新退款结果'}}</button>
-      </div>
-      <h3>结果审计</h3>
-      <div v-for="event in details?.events||[]" :key="event.id" class="event">
-        <strong>{{event.action}}</strong> · {{event.source}}<small>{{time(event.created_at)}}</small>
-      </div>
-      <p class="muted">退款关闭或异常不会自动创建第二笔退款；需要人工处理，避免重复扣减资金。</p>
-    </template>
-   </section>
-  </div>
- </div>
+  <main class="refund-page page-flow">
+    <header class="page-heading">
+      <div><h1>退款售后工作台</h1><p>处理商家已同意的售后申请，核对微信退款结果。</p></div>
+      <button v-if="platformSession.token" type="button" class="outline-button" :disabled="loading || working" @click="load()">
+        <AppIcon name="refresh" :size="16" />刷新队列
+      </button>
+    </header>
+    <div v-if="!platformSession.token" class="panel state-placeholder">
+      请先使用独立审核员账号在 <RouterLink to="/platform-review">平台审核中心</RouterLink> 登录。
+    </div>
+    <p v-if="error" role="alert" class="alert-error">{{ error }}</p>
+    <p v-if="notice" role="status" class="success-notice">{{ notice }}</p>
+    <div v-if="platformSession.token" class="refund-layout">
+      <section class="panel refund-queue" aria-label="已审核售后">
+        <header class="panel-header">
+          <h2>已审核售后</h2><span v-if="queue" class="count">{{ queue.total }} 笔</span>
+        </header>
+        <div class="refund-controls">
+          <div class="refund-tabs" aria-label="筛选本页退款">
+            <button type="button" :aria-pressed="queueView === 'all'" @click="queueView = 'all'">全部</button>
+            <button type="button" :aria-pressed="queueView === 'new'" @click="queueView = 'new'">待发起</button>
+            <button type="button" :aria-pressed="queueView === 'existing'" @click="queueView = 'existing'">已发起</button>
+          </div>
+          <label class="filter-search"><AppIcon name="search" :size="16" /><input v-model="search" type="search" placeholder="搜索本页店铺或子订单" aria-label="搜索本页退款" /></label>
+        </div>
+        <p v-if="loading && !queue" class="state-placeholder">正在读取售后队列…</p>
+        <p v-else-if="!currentRows.length" class="state-placeholder">{{ error ? '暂未读取到售后队列' : queue?.items.length ? '本页无匹配售后单' : '暂无需要退款处理的售后单' }}</p>
+        <button v-for="item in currentRows" :key="item.request_id" type="button" class="queue-item"
+          :aria-pressed="selected?.request_id === item.request_id" :disabled="loading || working" @click="choose(item)">
+          <span class="queue-title"><strong>{{ item.store_name }}</strong><strong>{{ money(item.requested_amount) }}</strong></span>
+          <span :class="['workflow-status', item.refund?.status || 'pending']">{{ item.refund ? labels[item.refund.status] || item.refund.status : '待发起退款' }}</span>
+          <small>子订单 {{ item.merchant_order_id.slice(0, 8) }} · {{ time(item.reviewed_at) }}</small>
+        </button>
+        <div v-if="queue && queue.total > queue.limit" class="refund-pagination">
+          <button type="button" class="outline-button" :disabled="offset === 0 || loading || working" @click="load(Math.max(0, offset - queue.limit))">上一页</button>
+          <button type="button" class="outline-button" :disabled="offset + queue.limit >= queue.total || loading || working" @click="load(offset + queue.limit)">下一页</button>
+        </div>
+      </section>
+
+      <section class="panel refund-details" aria-label="退款详情">
+        <header class="panel-header"><h2>退款详情</h2></header>
+        <div v-if="!selected" class="state-placeholder detail-empty"><AppIcon name="wallet" :size="25" />选择一笔售后单查看退款详情</div>
+        <div v-else class="detail-content" :aria-busy="working">
+          <div class="refund-summary">
+            <div><span>申请退款金额</span><strong>{{ money(selected.requested_amount) }}</strong></div>
+            <span :class="['workflow-status', details?.status || 'pending']">{{ details ? labels[details.status] || details.status : '待发起退款' }}</span>
+          </div>
+          <dl class="refund-facts">
+            <div><dt>店铺</dt><dd>{{ selected.store_name }}</dd></div>
+            <div><dt>商家同意时间</dt><dd>{{ time(selected.reviewed_at) }}</dd></div>
+            <div class="wide"><dt>子订单编号</dt><dd><code>{{ selected.merchant_order_id }}</code></dd></div>
+            <template v-if="details">
+              <div><dt>退款编号</dt><dd>{{ details.out_refund_no }}</dd></div>
+              <div><dt>申请时间</dt><dd>{{ time(details.requested_at) }}</dd></div>
+              <div v-if="details.wechat_accepted_at"><dt>微信受理时间</dt><dd>{{ time(details.wechat_accepted_at) }}</dd></div>
+              <div v-if="details.verified_at"><dt>微信确认时间</dt><dd>{{ time(details.verified_at) }}</dd></div>
+              <div v-if="details.exception_code"><dt>待核查异常</dt><dd>{{ details.exception_code }}</dd></div>
+            </template>
+          </dl>
+          <template v-if="selected.items.length">
+            <h3>退款商品</h3>
+            <ul class="refund-lines">
+              <li v-for="item in selected.items" :key="item.order_item_id">
+                <span>{{ item.name }} × {{ item.quantity }} {{ item.unit }}</span><strong>{{ money(item.amount) }}</strong>
+              </li>
+            </ul>
+          </template>
+          <p v-else class="audit-empty">整笔店铺订单退款</p>
+          <div class="refund-action">
+            <p v-if="!details" class="refund-warning">发起后将向微信支付提交真实退款。请核对原交易与金额，退款状态以微信支付确认结果为准。</p>
+            <button v-if="!details" type="button" class="primary-button" :disabled="working || loading" @click="submit">{{ working ? '处理中…' : '发起微信退款' }}</button>
+            <button v-else type="button" class="outline-button" :disabled="working || loading" @click="recheck">{{ working ? '查询中…' : '查询微信退款结果' }}</button>
+          </div>
+          <h3>处理记录</h3>
+          <p v-if="!details?.events.length" class="audit-empty">暂无微信退款处理记录。</p>
+          <ol v-else class="event-list">
+            <li v-for="event in details.events" :key="event.id">
+              <strong>{{ labels[event.action] || event.action }}</strong><small>{{ time(event.created_at) }} · {{ sources[event.source] || event.source }}</small>
+            </li>
+          </ol>
+        </div>
+      </section>
+    </div>
+    <ActionConfirmDialog ref="confirmDialog" />
+  </main>
 </template>
+
 <style scoped>
-.refund-page{padding:35px 5%;background:#f5f9f4;min-height:100vh;color:#244e34}
-header{display:flex;align-items:center;justify-content:space-between;gap:20px}
-h1{font-size:28px;margin:10px 0}h2{font-size:19px;margin:0 0 15px}h3{font-size:15px;margin-top:28px}
-a{color:#127f48;text-decoration:none}header p,.muted{font-size:13px;color:#849a87;line-height:1.8}
-button{padding:12px 19px;border-radius:10px;color:#22794b;background:white;border:1px solid #cfe4d4;cursor:pointer}
-button:disabled{opacity:.48;cursor:not-allowed}
-.warning{background:#fff2df;color:#95652b;border-radius:12px;padding:18px;line-height:1.8;font-size:13px}
-.layout{display:grid;grid-template-columns:minmax(290px,1fr) minmax(400px,1.6fr);gap:18px;margin-top:22px}
-.panel{border-radius:16px;border:1px solid #e0ebe0;background:#fff;padding:24px;min-width:0}
-.queue-item{display:flex;flex-direction:column;width:100%;gap:8px;text-align:left;margin:8px 0;color:#234d35;background:#fff}
-.queue-item.active{background:#e8f5e9;border-color:#279654}
-.queue-item small{font-size:12px;color:#4b9a64}.queue-item span{font-size:12px;color:#8da18e}
-.refund-state{border-radius:12px;background:#f0f9ef;padding:18px;line-height:1.75;font-size:13px;overflow-wrap:anywhere}
-.refund-state>strong{font-size:16px;color:#167846}
-.actions{margin:20px 0}.primary{background:#117c44;color:white;border:0}
-.event{border-bottom:1px solid #e7eee7;padding:12px 0;font-size:13px}
-.event small{display:block;margin-top:5px;color:#8ea193}.error{color:#af3632}.info{color:#20824d}
-code{font-size:12px;word-break:break-all}
-@media(max-width:800px){.layout{grid-template-columns:1fr}header{flex-direction:column;align-items:start}}
+.refund-controls { display:grid; gap:9px; padding:0 12px 10px; }
+.refund-controls .filter-search { width:100%; }
+.refund-tabs { display:flex; gap:7px; }
+.refund-tabs button { flex:1; padding:7px 8px; border:1px solid #ececf1; border-radius:7px; background:#fafafa; color:#dc2430; font-size:12px; font-weight:680; }
+.refund-tabs [aria-pressed=true] { background:#f7d8dc; border-color:#f7c6ca; color:#dc2430; }
+
+.refund-page { padding:35px 5%; color:var(--ink); }
+.refund-layout { display:grid; grid-template-columns:minmax(250px,.77fr) minmax(0,1.52fr); align-items:start; gap:16px; }
+.refund-layout h2 { margin:0; font-size:16px; }
+.refund-layout .panel-header { border-bottom:1px solid var(--border); }
+.count { color:#666666; font-size:12px; }
+.refund-queue { padding-bottom:10px; }
+.refund-pagination { display:flex; gap:8px; padding:10px; }
+.refund-lines { list-style:none; padding:0; margin:8px 0 14px; }
+.refund-lines li { display:flex; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid var(--border); font-size:13px; }
+.queue-item { display:grid; justify-items:start; width:calc(100% - 24px); gap:9px; padding:12px; text-align:left; margin:9px 12px; border:1px solid #ececf1; border-radius:11px; background:white; color:var(--ink); }
+.queue-item[aria-pressed=true] { background:#f8f8fa; border-color:#d8dae3; }
+.queue-item:hover:not(:disabled) { border-color:#d8dae3; }
+.queue-title { display:flex; justify-content:space-between; gap:9px; width:100%; font-size:13px; overflow-wrap:anywhere; }
+.queue-title strong:last-child { white-space:nowrap; }
+.queue-item small,.audit-empty,.event-list small { color:#666666; font-size:12px; }
+.detail-empty { display:grid; justify-items:center; gap:10px; padding:46px 16px; }
+.detail-content { padding:16px; }
+.refund-summary { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:15px; border-radius:13px; background:#f8f8fa; }
+.refund-summary div span { display:block; font-size:12px; color:#dc2430; }
+.refund-summary strong { display:block; font-size:29px; margin-top:5px; font-variant-numeric:tabular-nums; }
+.refund-facts { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:14px 0; }
+.refund-facts>div { min-width:0; padding:8px 0; border-bottom:1px solid var(--border); }
+.refund-facts .wide { grid-column:1 / -1; }
+.refund-facts dt { color:#666666; font-size:12px; }
+.refund-facts dd { margin:5px 0 0; font-size:13px; overflow-wrap:anywhere; }
+.refund-facts code { font-size:12px; }
+.refund-warning { background:#f9eedb; color:#785324; border-radius:10px; padding:10px 12px; line-height:1.6; font-size:12px; }
+.detail-content h3 { font-size:14px; margin:18px 0 8px; border-top:1px solid var(--border); padding-top:12px; }
+.event-list { list-style:none; padding:0; margin:0; }
+.event-list li { border-left:2px solid #ececf1; padding:8px 12px; font-size:13px; }
+.event-list small { display:block; margin-top:4px; }
+@media(max-width:870px) { .refund-layout { grid-template-columns:minmax(0,1fr); } }
 </style>

@@ -2,7 +2,7 @@
 
 import uuid
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, Text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, String, Text, text
 from datetime import datetime
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.dialects.postgresql import UUID
@@ -23,6 +23,8 @@ class Merchant(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="ck_merchants_qualification_status",
         ),
         Index("ix_merchants_owner_user_id", "owner_user_id"),
+        Index("uq_merchants_consumer_onboarding_owner", "owner_user_id", unique=True,
+              postgresql_where=text("consumer_onboarding"), sqlite_where=text("consumer_onboarding")),
     )
 
     owner_user_id: Mapped[uuid.UUID] = mapped_column(
@@ -34,3 +36,4 @@ class Merchant(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="pending")
     qualification_status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="unverified")
     qualification_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    consumer_onboarding: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))

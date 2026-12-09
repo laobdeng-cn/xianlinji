@@ -12,14 +12,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from redis.exceptions import RedisError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.cache import redis_client
-from app.core.config import BACKEND_DIR
+from app.core.config import BACKEND_DIR, get_settings
+from app.core.consumer_auth import get_current_consumer
 from app.core.security import (
     MerchantIdentity, create_platform_access_token, get_current_merchant,
     get_current_platform_admin, hash_password, verify_password,
@@ -27,18 +28,22 @@ from app.core.security import (
 from app.db.session import get_db
 from app.models.merchant import Merchant
 from app.models.qualification import QualificationApplication, QualificationDocument
+from app.models.store import Store
 from app.models.user import User
 from app.schemas.merchant import LoginIn, TokenOut
 from app.schemas.qualification import (
     ApplicationCreateIn, ApplicationOut, DocumentOut, QualificationStateOut,
     ReviewDecisionIn,
 )
+from app.services.consumer_inbox import add_consumer_message
 
 merchant_router = APIRouter(prefix="/merchant/qualification", tags=["商家资质认证"])
 platform_router = APIRouter(prefix="/platform", tags=["平台资质审核"])
+consumer_router = APIRouter(prefix="/consumer/merchant-onboarding", tags=["小程序商家入驻"])
 DbSession = Annotated[Session, Depends(get_db)]
 MerchantAuth = Annotated[MerchantIdentity, Depends(get_current_merchant)]
 PlatformAuth = Annotated[User, Depends(get_current_platform_admin)]
+Buyer = Annotated[User, Depends(get_current_consumer)]
 EVIDENCE_DIR = (
     Path(os.environ["LOCALAPPDATA"]) / "XianLinJi" / "qualification-evidence"
     if os.environ.get("LOCALAPPDATA") else BACKEND_DIR / ".private" / "qualification-evidence"
@@ -217,6 +222,103 @@ def submit_application(application_id: uuid.UUID, db: DbSession, auth: MerchantA
     return _dto(db, application)
 
 
+def _consumer_merchant(db: Session, user: User) -> Merchant | None:
+    return db.scalar(select(Merchant).where(Merchant.owner_user_id == user.id, Merchant.consumer_onboarding.is_(True)))
+
+
+def _require_onboarding():
+    if not get_settings().consumer_onboarding_enabled:
+        raise HTTPException(503, "小程序申请暂未开放，请联系入驻客服")
+
+
+def _onboarding_identity(db: Session, user: User, *, write: bool = False) -> MerchantIdentity:
+    if write:
+        _require_onboarding()
+    merchant = _consumer_merchant(db, user)
+    if merchant is None:
+        raise HTTPException(404, "认证申请不存在")
+    if write and merchant.status == "suspended":
+        raise HTTPException(403, "当前商家账号不可修改申请")
+    # This identity is passed only to the qualification operations below. No merchant session is issued.
+    return MerchantIdentity(user=user, merchant=merchant)
+
+
+@consumer_router.get("")
+def consumer_applications(db: DbSession, user: Buyer, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    enabled = get_settings().consumer_onboarding_enabled
+    merchant = _consumer_merchant(db, user)
+    if merchant:
+        state = my_qualifications(db, MerchantIdentity(user=user, merchant=merchant))
+        store = db.scalar(select(Store).where(Store.merchant_id == merchant.id).order_by(Store.created_at).limit(1))
+        return {
+            **state,
+            "enabled": enabled and merchant.status != "suspended",
+            "merchant_status": merchant.status,
+            "store_id": store.id if store else None,
+            "store_status": store.status if store else None,
+        }
+    existing = db.scalar(select(Merchant.id).where(Merchant.owner_user_id == user.id).limit(1))
+    return {"enabled": enabled and existing is None, "existing_merchant": existing is not None, "applications": []}
+
+
+@consumer_router.post("", response_model=ApplicationOut, status_code=201)
+def create_consumer_application(payload: ApplicationCreateIn, db: DbSession, user: Buyer):
+    _require_onboarding()
+    # Serialize starting a draft and resubmitting after rejection for this account.
+    db.scalar(select(User.id).where(User.id == user.id).with_for_update())
+    merchant = _consumer_merchant(db, user)
+    if merchant is None:
+        if db.scalar(select(Merchant.id).where(Merchant.owner_user_id == user.id).limit(1)) is not None:
+            raise HTTPException(409, "已有商家账号，请到商家后台办理资质认证")
+        merchant = Merchant(owner_user_id=user.id, business_name=payload.legal_name, contact_phone=payload.contact_phone,
+                            status="pending", consumer_onboarding=True)
+        db.add(merchant)
+        db.flush()
+    elif merchant.status == "suspended":
+        raise HTTPException(403, "当前商家账号不可修改申请")
+    merchant.business_name, merchant.contact_phone = payload.legal_name, payload.contact_phone
+    return start_application(payload, db, MerchantIdentity(user=user, merchant=merchant))
+
+
+@consumer_router.put("/{application_id}", response_model=ApplicationOut)
+def edit_consumer_application(application_id: uuid.UUID, payload: ApplicationCreateIn, db: DbSession, user: Buyer):
+    auth = _onboarding_identity(db, user, write=True)
+    application = _owned(db, auth.merchant.id, application_id, lock=True)
+    if application.status != "draft":
+        raise HTTPException(409, "仅可修改未提交的申请")
+    for field, value in payload.model_dump().items():
+        setattr(application, field, value)
+    auth.merchant.business_name, auth.merchant.contact_phone = payload.legal_name, payload.contact_phone
+    db.commit()
+    return _dto(db, application)
+
+
+@consumer_router.post("/{application_id}/documents", response_model=DocumentOut, status_code=201)
+def upload_consumer_document(application_id: uuid.UUID, db: DbSession, user: Buyer,
+                             document_type: str = Form(...), file: UploadFile = File(...)):
+    return upload_document(application_id, db, _onboarding_identity(db, user, write=True), document_type, file)
+
+
+@consumer_router.delete("/{application_id}/documents/{document_id}", status_code=204)
+def remove_consumer_document(application_id: uuid.UUID, document_id: uuid.UUID, db: DbSession, user: Buyer):
+    return remove_document(application_id, document_id, db, _onboarding_identity(db, user, write=True))
+
+
+@consumer_router.get("/{application_id}/documents/{document_id}")
+def download_consumer_document(application_id: uuid.UUID, document_id: uuid.UUID, db: DbSession, user: Buyer):
+    return download_own_document(application_id, document_id, db, _onboarding_identity(db, user))
+
+
+@consumer_router.post("/{application_id}/submit", response_model=ApplicationOut)
+def submit_consumer_application(application_id: uuid.UUID, db: DbSession, user: Buyer):
+    auth = _onboarding_identity(db, user, write=True)
+    application = _owned(db, auth.merchant.id, application_id, lock=True)
+    if application.status != "draft":
+        return _dto(db, application)
+    return submit_application(application_id, db, auth)
+
+
 @platform_router.post("/auth/login", response_model=TokenOut)
 def platform_login(payload: LoginIn, request: Request, db: DbSession):
     email = payload.email.strip().lower()
@@ -302,6 +404,66 @@ def decide_application(application_id: uuid.UUID, payload: ReviewDecisionIn, db:
     application.review_note = payload.note
     merchant.qualification_status = payload.decision
     merchant.qualification_verified_at = application.reviewed_at if payload.decision == "approved" else None
+    if merchant.consumer_onboarding:
+        approved = payload.decision == "approved"
+        if approved and db.scalar(select(Store.id).where(Store.merchant_id == merchant.id).limit(1)) is None:
+            db.add(Store(
+                merchant_id=merchant.id,
+                name=application.legal_name[:150],
+                slug=f"shop-{merchant.id.hex[:12]}",
+                address_line=application.business_address[:255] if application.business_address else None,
+                status="draft",
+            ))
+        add_consumer_message(db, user_id=merchant.owner_user_id, event_key=f"onboarding:{application.id}:{payload.decision}",
+                             category="system", title="商家资质审核结果",
+                             body="资质审核已通过，已为您初始化草稿店铺，等待平台完成正式开通。" if approved else "资质审核未通过，请查看审核意见并按提示补充材料。",
+                             target="/pages/support/onboarding")
     db.commit()
     db.refresh(application)
     return _dto(db, application)
+
+
+@platform_router.post("/merchants/{merchant_id}/activate")
+def activate_onboarded_merchant(
+    merchant_id: uuid.UUID,
+    db: DbSession,
+    admin: PlatformAuth,
+    activate_store: bool = Query(default=False),
+):
+    merchant = db.scalar(select(Merchant).where(Merchant.id == merchant_id).with_for_update())
+    if merchant is None:
+        raise HTTPException(status_code=404, detail="商家不存在")
+    if merchant.qualification_status != "approved":
+        raise HTTPException(status_code=409, detail="商家资质尚未审核通过，无法开通")
+    if merchant.status == "suspended":
+        raise HTTPException(status_code=409, detail="商家账号已被停用")
+    merchant.status = "approved"
+    store = db.scalar(select(Store).where(Store.merchant_id == merchant.id).order_by(Store.created_at).limit(1).with_for_update())
+    if store is None:
+        store = Store(
+            merchant_id=merchant.id,
+            name=merchant.business_name[:150],
+            slug=f"shop-{merchant.id.hex[:12]}",
+            status="active" if activate_store else "draft",
+        )
+        db.add(store)
+        db.flush()
+    elif activate_store and store.status == "draft":
+        store.status = "active"
+    if merchant.consumer_onboarding:
+        add_consumer_message(
+            db,
+            user_id=merchant.owner_user_id,
+            event_key=f"onboarding:merchant-activated:{merchant.id}",
+            category="system",
+            title="商家账号已开通",
+            body="您的入驻商家账号已完成开通，可登录商家端完善店铺资料并上架商品。",
+            target="/pages/support/onboarding",
+        )
+    db.commit()
+    return {
+        "merchant_id": merchant.id,
+        "merchant_status": merchant.status,
+        "store_id": store.id,
+        "store_status": store.status,
+    }

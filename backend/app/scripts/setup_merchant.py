@@ -5,6 +5,7 @@ Run: python -m app.scripts.setup_merchant --store-slug qinghe-farm-demo --apply
 
 import argparse
 import getpass
+import os
 import re
 import secrets
 
@@ -19,6 +20,10 @@ from app.models.user import User
 
 
 def create_secret_if_needed() -> bool:
+    if "JWT_SECRET" in os.environ:
+        if len(os.environ["JWT_SECRET"]) < 32:
+            raise RuntimeError("运行环境的 JWT_SECRET 至少需要 32 字符")
+        return False
     env_path = BACKEND_DIR / ".env"
     if not env_path.is_file():
         raise RuntimeError("backend/.env 不存在，请先配置数据库连接。")

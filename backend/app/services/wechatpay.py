@@ -27,39 +27,34 @@ API_HOST = "https://api.mch.weixin.qq.com"
 MAX_PAYLOAD_BYTES = 64 * 1024
 
 
-def configured() -> bool:
+def merchant_credentials_configured() -> bool:
     s = get_settings()
     return all((
-        s.wechat_pay_enabled, s.wechat_appid, s.wechat_pay_mchid,
-        s.wechat_pay_merchant_serial, s.wechat_pay_private_key_path,
-        s.wechat_pay_public_key_id, s.wechat_pay_public_key_path,
-        s.wechat_pay_apiv3_key, s.wechat_pay_notify_url,
+        s.wechat_appid, s.wechat_pay_mchid, s.wechat_pay_merchant_serial, s.wechat_pay_private_key_path,
+        s.wechat_pay_public_key_id, s.wechat_pay_public_key_path, s.wechat_pay_apiv3_key,
     ))
+
+
+def configured() -> bool:
+    s = get_settings()
+    return s.wechat_pay_enabled and bool(s.wechat_pay_notify_url) and merchant_credentials_configured()
 
 
 class GatewayError(Exception):
     """Payment gateway unavailable, malformed response, or unverified signature."""
 
 
-class WechatPay:
+class WechatPayV3Client:
     def __init__(self):
         s = get_settings()
-        if not configured():
-            raise HTTPException(status_code=503, detail="微信支付尚未配置，当前无法发起真实付款")
+        if not merchant_credentials_configured():
+            raise HTTPException(503, "微信支付商户 API 凭证尚未配置")
         self.appid = str(s.wechat_appid)
         self.mchid = str(s.wechat_pay_mchid)
         self.serial = str(s.wechat_pay_merchant_serial)
         self.key_id = str(s.wechat_pay_public_key_id)
-        self.notify_url = str(s.wechat_pay_notify_url)
         if not re.fullmatch(r"PUB_KEY_ID_[0-9A-Za-z]+", self.key_id):
             raise HTTPException(503, "微信支付公钥 ID 配置错误")
-        parsed = urlparse(self.notify_url)
-        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.fragment or parsed.query or parsed.port:
-            raise HTTPException(503, "支付回调必须使用独立的公开 HTTPS 地址")
-        if parsed.hostname in ("localhost", "127.0.0.1", "::1") or parsed.hostname.endswith(".local"):
-            raise HTTPException(503, "支付回调不能使用本机地址")
-        if not parsed.path.endswith("/api/v1/payments/wechat/notify"):
-            raise HTTPException(503, "支付回调路径必须是 /api/v1/payments/wechat/notify")
         key = s.wechat_pay_apiv3_key.get_secret_value().encode()
         if len(key) != 32:
             raise HTTPException(503, "微信 API v3 对称密钥必须是 32 字节")
@@ -133,6 +128,22 @@ class WechatPay:
         if not isinstance(value, dict):
             raise GatewayError("Invalid WeChat Pay response payload")
         return value
+
+
+class WechatPay(WechatPayV3Client):
+    def __init__(self):
+        s = get_settings()
+        if not configured():
+            raise HTTPException(status_code=503, detail="微信支付尚未配置，当前无法发起真实付款")
+        self.notify_url = str(s.wechat_pay_notify_url)
+        parsed = urlparse(self.notify_url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.fragment or parsed.query or parsed.port:
+            raise HTTPException(503, "支付回调必须使用独立的公开 HTTPS 地址")
+        if parsed.hostname in ("localhost", "127.0.0.1", "::1") or parsed.hostname.endswith(".local"):
+            raise HTTPException(503, "支付回调不能使用本机地址")
+        if not parsed.path.endswith("/api/v1/payments/wechat/notify"):
+            raise HTTPException(503, "支付回调路径必须是 /api/v1/payments/wechat/notify")
+        super().__init__()
 
     def prepay(self, out_trade_no: str, total_cents: int, openid: str, expires_at: datetime) -> dict:
         if not 0 < total_cents <= 999999999999:

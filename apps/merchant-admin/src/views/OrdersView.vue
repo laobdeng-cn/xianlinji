@@ -2,8 +2,11 @@
 import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { money } from '../api/catalog'
-import { merchantApi, orderStatuses, type MerchantOrder, type OrderFilter, type OrderPage } from '../api/merchant'
+import { deliveryWindowLabel, merchantApi, orderStatusLabel, orderStatuses, type MerchantOrder, type OrderFilter, type OrderPage } from '../api/merchant'
 import AppIcon from '../components/AppIcon.vue'
+import CarrierFields from '../components/CarrierFields.vue'
+import ProductVisual from '../components/ProductVisual.vue'
+import { merchantShippingLabels } from '../api/shipping'
 
 const route = useRoute()
 const router = useRouter()
@@ -11,6 +14,11 @@ const filters = [
   { key: 'all', label: '全部订单' }, { key: 'ready_to_ship', label: '可发货' },
   { key: 'after_sale_requested', label: '待审核售后' },
   ...Object.entries(orderStatuses).map(([key, label]) => ({ key: key as keyof typeof orderStatuses, label })),
+] as const
+const workflowFilters = [
+  { key: 'ready_to_ship', label: '可发货', icon: 'truck' },
+  { key: 'after_sale_requested', label: '待审核售后', icon: 'refresh' },
+  { key: 'shipped', label: '配送中', icon: 'location' },
 ] as const
 const pageSize = 12
 const loading = ref(true)
@@ -23,20 +31,34 @@ const page = computed(() => {
   return Number.isSafeInteger(value) && value >= 1 ? Math.min(value, 100000) : 1
 })
 const pageCount = computed(() => Math.max(1, Math.ceil((data.value?.total ?? 0) / pageSize)))
+const defaultFilter = computed(() => route.path === '/fulfillment' ? 'ready_to_ship' : 'all')
 const selectedFilter = computed<OrderFilter | 'all'>(() => {
   const fromUrl = route.query.status
-  return filters.find(filter => filter.key === fromUrl)?.key ??
-    (route.path === '/fulfillment' ? 'ready_to_ship' : 'all')
+  return filters.find(filter => filter.key === fromUrl)?.key ?? defaultFilter.value
 })
 const appliedSearch = computed(() => typeof route.query.q === 'string' ? route.query.q.slice(0, 80).trim() : '')
+const liveSessionId = computed(() => typeof route.query.live === 'string' ? route.query.live : '')
+const hasFilters = computed(() => Boolean(appliedSearch.value || liveSessionId.value || selectedFilter.value !== defaultFilter.value))
 let sequence = 0
 
-function changeFilter(status: OrderFilter | 'all', nextPage = 1, q = appliedSearch.value) {
+function changeFilter(status: OrderFilter | 'all', nextPage = 1, q = appliedSearch.value, live = liveSessionId.value) {
   void router.push({ path: route.path, query: {
-    status, ...(q ? { q } : {}), ...(nextPage > 1 ? { page: String(nextPage) } : {}),
+    status, ...(q ? { q } : {}), ...(live ? { live } : {}), ...(nextPage > 1 ? { page: String(nextPage) } : {}),
   } })
 }
-function search() { changeFilter(selectedFilter.value, 1, keyword.value.trim()) }
+const statusSelection = computed({
+  get: () => selectedFilter.value,
+  set: value => changeFilter(value),
+})
+function search() {
+  const q = keyword.value.trim()
+  if (page.value === 1 && q === appliedSearch.value) void load()
+  else changeFilter(selectedFilter.value, 1, q)
+}
+function resetFilters() {
+  keyword.value = ''
+  changeFilter(defaultFilter.value, 1, '', '')
+}
 async function load() {
   const request = ++sequence
   loading.value = true
@@ -47,6 +69,7 @@ async function load() {
       offset: (page.value - 1) * pageSize,
       status: selectedFilter.value === 'all' ? undefined : selectedFilter.value,
       q: appliedSearch.value,
+      liveSessionId: liveSessionId.value,
     })
     if (request !== sequence) return
     data.value = response
@@ -68,38 +91,42 @@ watch(() => route.fullPath, () => {
 function dateText(value: string) {
   return new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
 }
-function statusLabel(status: string) {
-  return orderStatuses[status as keyof typeof orderStatuses] || status
-}
 function shipmentBlocked(row: MerchantOrder) {
-  return row.after_sale?.status === 'requested' || row.after_sale?.status === 'approved_pending_refund'
+  return row.shipment_blocked
 }
 
 const shipmentDialog = ref<HTMLDialogElement | null>(null)
 const shipment = ref<MerchantOrder | null>(null)
 const carrier = ref('')
+const providerCode = ref('')
 const tracking = ref('')
 const shipError = ref('')
 const shipping = ref(false)
 function openShipment(row: MerchantOrder) {
   shipment.value = row
   carrier.value = ''
+  providerCode.value = ''
   tracking.value = ''
   shipError.value = ''
   shipmentDialog.value?.showModal()
 }
 async function submitShipment() {
   if (!shipment.value || shipping.value) return
-  if (carrier.value.trim().length < 2 || !/^[A-Za-z0-9-]{4,100}$/.test(tracking.value.trim())) {
+  const localDelivery = !!shipment.value.delivery_slot
+  if (!localDelivery && shipment.value.wechat_shipping_enabled && !providerCode.value) {
+    shipError.value = '请选择微信支持的快递公司。'
+    return
+  }
+  if (!localDelivery && (carrier.value.trim().length < 2 || !/^[A-Za-z0-9-]{4,100}$/.test(tracking.value.trim()))) {
     shipError.value = '请输入物流公司和有效运单号。'; return
   }
   shipping.value = true
   shipError.value = ''
   notice.value = ''
   try {
-    await merchantApi.shipOrder(shipment.value.id, carrier.value.trim(), tracking.value.trim())
+    await merchantApi.shipOrder(shipment.value.id, localDelivery ? '商家配送' : carrier.value.trim(), localDelivery ? undefined : tracking.value.trim(), providerCode.value || undefined)
     shipmentDialog.value?.close()
-    notice.value = '已记录发货。'
+    notice.value = localDelivery ? '已记录开始配送。' : '已记录发货。'
     await load()
   } catch (reason) {
     shipError.value = reason instanceof Error ? reason.message : '发货失败'
@@ -108,98 +135,223 @@ async function submitShipment() {
 </script>
 
 <template>
-  <div class="page-flow orders-page">
+  <div class="page-flow orders-page" :class="{ 'fulfillment-page': route.path === '/fulfillment' }">
     <header class="page-heading">
-      <div><h1>{{ route.path === '/fulfillment' ? '配送履约' : '订单管理' }}</h1><p>查看店铺订单、录入发货和处理售后</p></div>
+      <div><h1>{{ route.path === '/fulfillment' ? '配送履约' : '订单管理' }}</h1>
+        <p>{{ route.path === '/fulfillment' ? '查看可发货订单与配送进度' : '按状态筛选，查询子订单与售后' }}</p></div>
       <button type="button" class="outline-button" :disabled="loading" @click="load"><AppIcon name="refresh" :size="16" />刷新</button>
     </header>
     <p v-if="notice" class="success-notice" role="status">{{ notice }}</p>
     <section class="panel order-panel">
-      <div class="tabs-scroll">
-        <div class="order-tabs" aria-label="订单状态筛选">
+      <div class="status-strip">
+        <div class="status-strip-group" role="group" aria-label="订单状态筛选">
           <button v-for="item in filters" :key="item.key" type="button"
             :aria-pressed="selectedFilter === item.key" @click="changeFilter(item.key)">
             {{ item.label }} <small v-if="data?.status_counts">{{ data.status_counts[item.key] }}</small>
           </button>
         </div>
       </div>
-      <form class="filter-bar order-search" @submit.prevent="search">
-        <label class="filter-search"><AppIcon name="search" :size="17" /><input v-model="keyword" type="search" maxlength="80" aria-label="搜索订单" placeholder="订单号、商品名称或店铺名称" /></label>
-        <button class="primary-button" type="submit">查询</button>
-        <button v-if="keyword || appliedSearch" class="outline-button" type="button" @click="keyword = ''; changeFilter(selectedFilter, 1, '')">清空</button>
-      </form>
-      <p v-if="error" class="alert-error inside-alert" role="alert">{{ error }}</p>
+      <div class="order-controls">
+        <label class="select-wrap mobile-order-filter"><span>订单状态</span>
+          <select v-model="statusSelection">
+            <option v-for="item in filters" :key="item.key" :value="item.key">
+              {{ item.label }}{{ data ? '（' + data.status_counts[item.key] + '）' : '' }}
+            </option>
+          </select>
+        </label>
+        <form class="order-search" role="search" aria-label="订单搜索" @submit.prevent="search">
+          <label class="filter-search"><AppIcon name="search" :size="17" /><input v-model="keyword" type="search" maxlength="80" aria-label="搜索订单" placeholder="订单号、商品名称或店铺名称" /></label>
+          <button class="primary-button" type="submit">查询</button>
+        </form>
+        <div v-if="appliedSearch || liveSessionId" class="applied-filters" aria-label="已应用的筛选">
+          <button v-if="appliedSearch" class="filter-chip" type="button" aria-label="移除订单搜索"
+            @click="keyword = ''; changeFilter(selectedFilter, 1, '')">
+            <span>关键词 {{ appliedSearch }}</span><AppIcon name="close" :size="14" />
+          </button>
+          <button v-if="liveSessionId" class="filter-chip" type="button" aria-label="移除直播场次筛选"
+            @click="changeFilter(selectedFilter, 1, appliedSearch, '')">
+            <AppIcon name="video" :size="15" /><span>{{ data?.live_filter?.title || '场次 ' + liveSessionId.slice(0, 8) }}</span><AppIcon name="close" :size="14" />
+          </button>
+        </div>
+      </div>
+    <section class="order-metrics" aria-label="快捷订单筛选">
+      <button v-for="item in workflowFilters" :key="item.key" :class="item.key" type="button" :aria-pressed="selectedFilter === item.key" @click="changeFilter(item.key)">
+        <span class="queue-icon"><AppIcon :name="item.icon" :size="18" /></span>
+        <span class="queue-copy"><span>{{ item.label }}</span><strong>{{ data?.status_counts[item.key] ?? '—' }}</strong></span>
+        <AppIcon class="queue-arrow" name="chevron" :size="15" />
+      </button>
+    </section>
       <div class="table-scroller" :aria-busy="loading">
-        <table class="data-table order-table">
-          <thead><tr><th>店铺 / 子订单</th><th>商品</th><th>订单状态</th><th>订单小计</th><th>操作</th></tr></thead>
-          <tbody>
-            <tr v-if="loading || !data?.items.length"><td colspan="5" class="table-empty">{{ loading ? '正在加载订单…' : error ? '暂未读取到订单' : '暂无符合条件的订单' }}</td></tr>
-            <tr v-for="row in loading ? [] : data?.items" :key="row.id">
-              <td><strong>{{ row.store_name }}</strong><small class="row-meta order-id" :title="row.id">{{ row.id.slice(0, 8) }}</small><small class="row-meta">{{ dateText(row.created_at) }}</small></td>
-              <td><div v-for="item in row.items.slice(0, 2)" :key="item.product_id" class="order-line">{{ item.name }}<small>{{ item.unit }} × {{ item.quantity }}</small></div><small v-if="row.items.length > 2" class="row-meta">共 {{ row.items.length }} 种商品</small></td>
-              <td><span :class="['order-status', row.status]">{{ statusLabel(row.status) }}</span>
-                <small v-if="row.after_sale?.status === 'requested'" class="row-meta after-sale">售后待审核</small>
-                <small v-else-if="shipmentBlocked(row)" class="row-meta after-sale">售后已同意</small>
-                <small v-else-if="row.shipping_tracking" class="row-meta">{{ row.shipping_carrier }} {{ row.shipping_tracking }}</small>
+        <table class="data-table order-table" role="table" aria-label="店铺订单">
+          <thead><tr role="row"><th scope="col">子订单 / 店铺</th><th scope="col">商品信息</th><th scope="col">订单状态</th><th scope="col">应付金额</th><th scope="col">操作</th></tr></thead>
+          <tbody role="rowgroup">
+            <tr v-if="loading || !data?.items.length" class="list-state-row">
+              <td colspan="5">
+                <div class="workspace-list-state" v-if="loading" role="status">
+                  <AppIcon class="list-state-icon is-loading" name="refresh" :size="21" /><strong>正在加载订单…</strong>
+                </div>
+                <div v-else-if="error" class="workspace-list-state" role="alert">
+                  <AppIcon class="list-state-icon" name="info" :size="21" /><strong>订单加载失败</strong>
+                  <p>{{ error }}</p><button class="outline-button" type="button" @click="load">重新加载</button>
+                </div>
+                <div v-else class="workspace-list-state">
+                  <AppIcon class="list-state-icon" name="bag" :size="21" />
+                  <strong>{{ hasFilters ? '暂无符合筛选条件的订单' : selectedFilter === 'ready_to_ship' ? '暂无可发货订单' : '暂无订单' }}</strong>
+                  <button v-if="hasFilters" class="outline-button" type="button" @click="resetFilters">重置筛选</button>
+                </div>
               </td>
-              <td class="order-subtotal">{{ money(row.subtotal_amount) }}</td>
-              <td><div class="order-actions">
-                <RouterLink class="text-link" :to="'/orders/' + row.id">{{ row.after_sale?.status === 'requested' ? '处理售后' : '订单详情' }}</RouterLink>
-                <button v-if="row.status === 'awaiting_fulfillment' && !shipmentBlocked(row)" type="button" class="outline-button" @click="openShipment(row)">录入发货</button>
+            </tr>
+            <tr v-for="row in loading ? [] : data?.items" :key="row.id" class="order-row" role="row">
+              <td class="order-identity" role="cell">
+                <strong class="order-id" :title="row.id">{{ row.id.slice(0, 8) }}</strong>
+                <small class="row-meta">{{ row.store_name }}<span class="order-date">{{ dateText(row.created_at) }}</span></small>
+                <span v-for="source in row.live_sources" :key="source.id" class="order-source"><AppIcon name="video" :size="14" />{{ source.title }}</span>
+                <small v-if="row.delivery_slot" class="row-meta">预约 {{ deliveryWindowLabel(row.delivery_slot) }}</small>
+              </td>
+              <td class="order-goods" role="cell">
+                <div v-for="item in row.items.slice(0, 2)" :key="item.product_id" class="order-line">
+                  <ProductVisual class="order-line-thumb" :name="item.name" :image-url="item.image_url" />
+                  <div class="order-line-copy"><span>{{ item.name }}</span><small>{{ item.unit }} × {{ item.quantity }}</small></div>
+                </div>
+                <small v-if="row.items.length > 2" class="row-meta">共 {{ row.items.length }} 种商品</small>
+              </td>
+              <td class="order-state" role="cell"><span :class="['workflow-status', row.status]">{{ orderStatusLabel(row.status) }}</span>
+                <small v-if="row.after_sale?.status === 'requested'" class="row-meta after-sale">售后待审核</small>
+                <small v-else-if="shipmentBlocked(row)" class="row-meta after-sale">{{ row.items.some(item => item.fulfillment_quantity > 0) ? '售后处理中' : '已退款 · 无需发货' }}</small>
+                <small v-else-if="row.shipping_tracking" class="row-meta">{{ row.shipping_carrier }} {{ row.shipping_tracking }}</small>
+                <small v-if="row.wechat_shipping?.status && row.wechat_shipping.status !== 'disabled' && ['shipped', 'completed'].includes(row.status)" class="row-meta">
+                  微信 · {{ merchantShippingLabels[row.wechat_shipping.status] }}
+                </small>
+              </td>
+              <td class="order-subtotal" role="cell">{{ money(row.charge_amount) }}</td>
+              <td class="order-entry" role="cell"><div class="order-actions">
+                <RouterLink class="text-link" :to="{ name: 'order-detail', params: { id: row.id }, query: { returnTo: route.fullPath } }">{{ row.after_sale?.status === 'requested' ? '处理售后' : '订单详情' }}</RouterLink>
+                <button v-if="row.status === 'awaiting_fulfillment' && !shipmentBlocked(row)" type="button" class="outline-button fulfillment-action" @click="openShipment(row)">{{ row.delivery_slot ? '开始配送' : '录入发货' }}</button>
               </div></td>
             </tr>
           </tbody>
         </table>
       </div>
-      <footer v-if="data" class="table-footer">
-        <span>共 {{ data.total }} 笔订单</span>
+      <footer v-if="!loading && data && data.total" class="table-footer">
+        <span role="status">共 {{ data.total }} 笔订单</span>
         <div class="page-actions"><button type="button" :disabled="loading || page <= 1" @click="changeFilter(selectedFilter, page - 1)">上一页</button><span>{{ page }} / {{ pageCount }}</span><button type="button" :disabled="loading || page >= pageCount" @click="changeFilter(selectedFilter, page + 1)">下一页</button></div>
       </footer>
     </section>
 
     <dialog ref="shipmentDialog" class="shipment-dialog" aria-labelledby="shipment-title" @cancel="shipping && $event.preventDefault()">
       <form @submit.prevent="submitShipment">
-        <h2 id="shipment-title">录入发货</h2>
-        <p>{{ shipment?.store_name }} · {{ shipment?.id.slice(0, 8) }}</p>
-        <label>物流公司<input v-model="carrier" required maxlength="80" placeholder="例如 顺丰速运" /></label>
-        <label>运单号<input v-model="tracking" required maxlength="100" placeholder="4–100 位字母、数字或横线" /></label>
+        <h2 id="shipment-title">{{ shipment?.delivery_slot ? '开始配送' : '录入发货' }}</h2>
+        <div v-if="shipment" class="shipment-summary">
+          <AppIcon name="truck" :size="20" />
+          <div><strong>{{ shipment.items[0]?.name || shipment.store_name }}</strong><small>{{ shipment.store_name }} · 子订单 {{ shipment.id.slice(0, 8) }}</small></div>
+        </div>
+        <p v-if="shipment?.delivery_slot">预约 {{ deliveryWindowLabel(shipment.delivery_slot) }}。实际出发配送后再确认。</p>
+        <template v-else>
+        <CarrierFields v-if="shipment" :official="shipment.wechat_shipping_enabled" :disabled="shipping"
+          v-model:carrier="carrier" v-model:provider-code="providerCode" v-model:tracking="tracking" />
         <p>请在实际交付承运人后确认。</p>
+        </template>
         <p v-if="shipError" class="alert-error" role="alert">{{ shipError }}</p>
-        <footer><button type="button" class="outline-button" :disabled="shipping" @click="shipmentDialog?.close()">取消</button><button type="submit" class="primary-button" :disabled="shipping">{{ shipping ? '提交中…' : '确认发货' }}</button></footer>
+        <footer><button type="button" class="outline-button" :disabled="shipping" @click="shipmentDialog?.close()">取消</button><button type="submit" class="primary-button" :disabled="shipping">{{ shipping ? '提交中…' : shipment?.delivery_slot ? '确认配送' : '确认发货' }}</button></footer>
       </form>
     </dialog>
   </div>
 </template>
 
 <style scoped>
-.tabs-scroll { overflow-x: auto; border-bottom: 1px solid var(--border); }
-.order-tabs { display: flex; min-width: max-content; padding: 0 14px; }
-.order-tabs button { background: transparent; border: 0; border-bottom: 3px solid transparent; color: var(--muted); padding: 15px 11px 12px; font-size: 13px; white-space: nowrap; }
-.order-tabs button[aria-pressed=true] { color: var(--green); border-bottom-color: var(--green); font-weight: 750; }
-.order-tabs small { font-variant-numeric: tabular-nums; color: inherit; opacity: .85; margin-left: 3px; }
-.order-search { margin: 15px 16px; }
-.order-search .filter-search { flex: 0 1 340px; }
-.order-search .primary-button { min-height: 42px; }
-.order-table { min-width: 690px; }
+.order-panel .status-strip { overflow-x: visible; }
+.order-panel .status-strip-group { display: flex; flex-wrap: wrap; min-width: 0; padding: 10px 16px; gap: 6px; }
+.order-panel .status-strip-group button { border: 0; border-radius: 999px; padding: 5px 11px; margin: 0; font-size: 12px; }
+.order-panel .status-strip-group button[aria-pressed="true"] { color: #ffffff; background: #dc2430; }
+.order-panel .status-strip-group button[aria-pressed="true"] small { background: rgba(255, 255, 255, 0.24); color: #ffffff; }
+.fulfillment-page .order-table th { background:#f8f8fa; }
+
+.order-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; padding:0 14px 13px; }
+.order-metrics button { --queue-bg:#fff2f3; --queue-ink:#dc2430; display:flex; gap:11px; align-items:center; text-align:left; border:1px solid #ececf1; border-radius:12px; background:#fafafa; color:var(--ink); padding:14px 16px; min-width:0; }
+.order-metrics button + button { border-left:1px solid var(--border); }
+.order-metrics button:focus-visible { outline-offset:-3px; }
+.order-metrics .after_sale_requested { --queue-bg:#fbefde; --queue-ink:#945115; }
+.order-metrics .shipped { --queue-bg:#fff2f3; --queue-ink:#dc2430; }
+.order-metrics button:hover,.order-metrics button[aria-pressed=true] { background:#f8f8fa; }
+.order-metrics button[aria-pressed=true] { box-shadow:inset 0 -2px var(--merchant-accent); }
+.queue-icon { display:grid; place-items:center; width:38px; height:38px; flex:none; border-radius:7px; background:var(--queue-bg); color:var(--queue-ink); }
+.queue-copy { display:grid; gap:3px; color:var(--muted); font-size:12px; font-weight:650; }
+.queue-copy strong { font-size:24px; line-height:1.1; color:var(--ink); font-variant-numeric:tabular-nums; }
+.queue-arrow { margin-left:auto; color:var(--queue-ink); flex:none; }
+.shipment-summary { display:flex; gap:10px; align-items:center; padding:13px; border-radius:7px; background:var(--merchant-accent-soft); color:var(--ink); margin:14px 0 15px; }
+.shipment-summary small { display:block; margin-top:4px; font-size:12px; color:var(--muted); }
+.shipment-dialog :deep(label + label) { margin-top:12px; }
+.after-sale { color:#865123; }
+.order-controls { display: grid; gap: 10px; padding: 12px 16px; }
+.mobile-order-filter { display: none; }
+.order-search { display: flex; align-items: center; gap: 8px; }
+.order-search .filter-search { flex: 0 1 360px; min-width: 0; }
+.order-search .primary-button { align-self: stretch; }
+.applied-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 8px;
+  background: var(--merchant-accent-soft);
+  border: 1px solid #f7c6ca;
+  border-radius: 999px;
+  color: #dc2430;
+  font-size: 12px;
+  text-align: left;
+}
+.filter-chip:hover { border-color: #dc2430; }
+.filter-chip span { overflow-wrap: anywhere; }
+.filter-chip svg { flex: none; }
+.order-table { min-width: 690px; white-space: normal; }
+.order-table th, .order-table .order-row td { padding-block:10px; }
 .order-table strong { color: var(--ink); }
-.row-meta { display: block; color: var(--muted); font-size: 11px; margin-top: 4px; }
-.order-id, .order-subtotal { font-variant-numeric: tabular-nums; }
+.row-meta { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
+.order-date { display: block; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.order-id, .order-subtotal { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.order-source { display: inline-flex; gap: 5px; align-items: center; margin-top: 4px; color: #666666; font-size: 11px; }
+.order-source svg { flex: none; color: #dc2430; }
+.order-line { display: flex; align-items: center; gap: 9px; font-weight: 650; }
+.order-line + .order-line { margin-top: 6px; }
+.order-line-thumb { width: 34px !important; height: 34px !important; border-radius: 8px !important; }
+.order-line-thumb :deep(span) { font-size: 18px !important; }
+.order-line-copy { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; min-width: 0; }
 .order-line + .order-line { margin-top: 5px; }
-.order-line small { color: var(--muted); margin-left: 7px; }
-.order-status { display: inline-block; border-radius: 5px; padding: 4px 7px; font-size: 11px; font-weight: 650; background: #eef0ef; color: #54615a; }
-.order-status.pending_payment, .order-status.awaiting_fulfillment, .after-sale { color: #8b510c; }
-.order-status.pending_payment, .order-status.awaiting_fulfillment { background: #fff0d9; }
-.order-status.shipped { background: #e4eef9; color: #255d96; }
-.order-status.completed { background: #e6f4ea; color: #23613d; }
+.order-line small { color: var(--muted); white-space: nowrap; font-weight: 500; }
 .order-subtotal { font-weight: 750; color: var(--ink); }
 .order-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.order-actions .fulfillment-action { padding:5px 9px; min-height:29px; color:var(--merchant-accent); }
 .page-actions { align-items: center; }
 .shipment-dialog { width: min(440px, calc(100% - 32px)); border: 1px solid var(--border); border-radius: 13px; color: var(--ink); padding: 22px; }
-.shipment-dialog::backdrop { background: #101f18a3; }
+.shipment-dialog::backdrop { background: #1415198c; }
 .shipment-dialog h2 { margin: 0; font-size: 19px; }
 .shipment-dialog p { font-size: 13px; color: var(--muted); }
-.shipment-dialog label { display: grid; gap: 7px; font-size: 13px; margin-top: 14px; }
-.shipment-dialog input { min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 7px; }
 .shipment-dialog footer { display: flex; justify-content: flex-end; gap: 9px; margin-top: 20px; }
-@media (max-width: 580px) { .order-search .filter-search { flex: 1 1 100%; } }
+@media (max-width: 720px) {
+  .status-strip { display: none; }
+  .order-controls { padding: 11px 12px; gap: 8px; }
+  .mobile-order-filter { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 650; }
+  .mobile-order-filter span { flex: none; }
+  .mobile-order-filter select { flex: 1; min-width: 0; font-size: 13px; }
+  .order-search .filter-search { flex: 1; }
+  .order-metrics button { padding:9px 8px; gap:6px; }
+  .queue-arrow { display:none; }
+  .queue-icon { width:27px; height:30px; }
+  .queue-copy { font-size:10px; }
+  .queue-copy strong { font-size:19px; }
+  .order-table { display:block; min-width:0; white-space:normal; }
+  .order-table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .order-table tbody { display:block; padding:0 11px; }
+  .order-table .list-state-row, .order-table .list-state-row td { display: block; }
+  .order-table .order-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,auto); margin-bottom:8px; border:1px solid var(--border); border-radius:8px; padding:5px 10px; }
+  .order-table .order-row td { min-width:0; border:0; padding:7px 0; }
+  .order-table .order-row .order-state { grid-column:2; grid-row:1; text-align:right; padding-left:10px; }
+  .order-state .row-meta { max-width:110px; overflow-wrap:anywhere; }
+  .order-table .order-row .order-goods { grid-column:1/-1; border-top:1px solid var(--border); }
+  .order-table .order-row .order-subtotal,
+  .order-table .order-row .order-entry { border-top: 1px solid var(--border); align-content: center; }
+  .order-actions { justify-content:flex-end; gap: 7px; }
+  .order-actions .text-link, .order-actions .fulfillment-action { min-height: 34px; }
+}
 </style>

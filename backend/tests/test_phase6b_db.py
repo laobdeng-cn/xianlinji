@@ -64,6 +64,7 @@ class PaymentFulfillmentDatabaseTests(unittest.TestCase):
 
     def test_payment_default_disabled(self):
         result=self.order()
+        self.assertFalse(result["payment_pending_confirmation"])
         pay=self.client.post("/api/v1/consumer/orders/"+result["id"]+"/wechat-prepay",headers=self.headers)
         self.assertEqual(pay.status_code,503,pay.text)
         self.assertEqual(self.stock(self.products[0]),3)
@@ -75,6 +76,10 @@ class PaymentFulfillmentDatabaseTests(unittest.TestCase):
             row.payment_initiated_at=datetime.now(timezone.utc)
             row.expires_at=datetime.now(timezone.utc)-timedelta(minutes=2)
             db.commit()
+        order_url = "/api/v1/consumer/orders/" + order["id"]
+        self.assertTrue(self.client.get(order_url, headers=self.headers).json()["payment_pending_confirmation"])
+        listed = self.client.get("/api/v1/consumer/orders", params={"q": order["id"]}, headers=self.headers).json()["items"]
+        self.assertTrue(listed[0]["payment_pending_confirmation"])
         cancel=self.client.post("/api/v1/consumer/orders/"+order["id"]+"/cancel",headers=self.headers)
         self.assertEqual(cancel.status_code,409,cancel.text)
         run=subprocess.run([sys.executable,"-m","app.scripts.expire_orders","--apply"],
@@ -105,6 +110,8 @@ class PaymentFulfillmentDatabaseTests(unittest.TestCase):
             db.commit()
         response = self.client.post(f"/api/v1/consumer/orders/{order_id}/cancel", headers=self.headers)
         self.assertEqual(response.status_code, 409, response.text)
+        detail = self.client.get(f"/api/v1/consumer/orders/{order_id}", headers=self.headers)
+        self.assertTrue(detail.json()["payment_pending_confirmation"])
         self.assertEqual(self.stock(self.products[0]), 3)
         with SessionLocal() as db:
             self.assertEqual(db.get(ConsumerOrder, order_id).status, "pending_payment")

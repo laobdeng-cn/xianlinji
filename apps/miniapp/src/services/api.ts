@@ -47,6 +47,7 @@ export interface Product {
   stock_quantity: number
   origin_place: string | null
   image_url: string | null
+  image_urls?: string[]
 }
 export interface Page<T> {
   items: T[]
@@ -62,7 +63,11 @@ function query(params: Record<string, string | number | undefined | null>) {
     .join('&')
 }
 
-function request<T>(path: string): Promise<T> {
+export class CatalogApiError extends Error {
+  constructor(public status: number, message: string) { super(message) }
+}
+
+export function requestCatalog<T>(path: string): Promise<T> {
   return new Promise((resolve, reject) => {
     uni.request({
       url: `${API_BASE}${path}`,
@@ -72,11 +77,11 @@ function request<T>(path: string): Promise<T> {
         if (response.statusCode >= 200 && response.statusCode < 300) {
           resolve(response.data as T)
         } else {
-          reject(new Error(`请求失败（HTTP ${response.statusCode}）`))
+          reject(new CatalogApiError(response.statusCode, `请求失败（HTTP ${response.statusCode}）`))
         }
       },
-      fail(error) {
-        reject(new Error(error.errMsg || '网络连接失败，请检查 API 地址'))
+      fail() {
+        reject(new CatalogApiError(0, '网络连接失败，请检查网络后重试'))
       }
     })
   })
@@ -88,21 +93,39 @@ export function imageUrl(path: string | null | undefined) {
   return `${API_BASE}${path.startsWith('/') ? '' : '/'}${path}`
 }
 export function fetchCategories() {
-  return request<Category[]>('/api/v1/categories')
+  return requestCatalog<Category[]>('/api/v1/categories')
 }
-export function fetchStores(params: { city?: string; district?: string; q?: string; limit?: number; offset?: number } = {}) {
+export function fetchStores(params: { city?: string; district?: string; q?: string; limit?: number; offset?: number;
+  region_province?: string; region_city?: string; region_district?: string } = {}) {
   const qs = query(params)
-  return request<Page<Store>>(`/api/v1/stores${qs ? '?' + qs : ''}`)
+  return requestCatalog<Page<Store>>(`/api/v1/stores${qs ? '?' + qs : ''}`)
 }
 export function fetchStore(id: string) {
-  return request<Store>(`/api/v1/stores/${encodeURIComponent(id)}`)
+  return requestCatalog<Store>(`/api/v1/stores/${encodeURIComponent(id)}`)
 }
-export function fetchProducts(params: { store_id?: string; category_id?: string; q?: string; limit?: number; offset?: number } = {}) {
-  const qs = query(params)
-  return request<Page<Product>>(`/api/v1/products${qs ? '?' + qs : ''}`)
+export type ProductSort = 'price_asc' | 'price_desc'
+
+export interface ProductFilters {
+  store_id?: string
+  category_id?: string
+  q?: string
+  origin?: string
+  sort?: ProductSort
+  in_stock?: boolean
+  discounted?: boolean
+  limit?: number
+  offset?: number
+  region_province?: string
+  region_city?: string
+  region_district?: string
+}
+export function fetchProducts(params: ProductFilters = {}) {
+  const { in_stock, discounted, ...fields } = params
+  const qs = query({ ...fields, in_stock: in_stock ? 'true' : undefined, discounted: discounted ? 'true' : undefined })
+  return requestCatalog<Page<Product>>(`/api/v1/products${qs ? '?' + qs : ''}`)
 }
 export function fetchProduct(id: string) {
-  return request<Product>(`/api/v1/products/${encodeURIComponent(id)}`)
+  return requestCatalog<Product>(`/api/v1/products/${encodeURIComponent(id)}`)
 }
 export function yuan(value: string | number) {
   const amount = Number(value)
@@ -111,9 +134,12 @@ export function yuan(value: string | number) {
 export function produceEmoji(name: string) {
   if (/草莓|莓/.test(name)) return '🍓'
   if (/橘|橙|柑/.test(name)) return '🍊'
-  if (/白菜|青菜|蔬菜|生菜/.test(name)) return '🥬'
+  if (/番茄|西红柿/.test(name)) return '🍅'
+  if (/白菜|青菜|蔬菜|生菜|油菜/.test(name)) return '🥬'
   if (/苹果/.test(name)) return '🍎'
+  if (/梨/.test(name)) return '🍐'
   if (/玉米/.test(name)) return '🌽'
   if (/蛋/.test(name)) return '🥚'
+  if (/小米|大米|杂粮/.test(name)) return '🌾'
   return '🌱'
 }

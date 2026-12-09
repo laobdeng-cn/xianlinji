@@ -1,154 +1,446 @@
 <template>
-  <view class="page-root">
-    <view class="section-header"><text class="section-name">我的订单</text><text class="section-more">已创建的订单</text></view>
-    <scroll-view scroll-x class="filter-scroll" :show-scrollbar="false">
-      <view class="filter-tabs">
-        <view v-for="tab in filters" :key="tab.key" class="filter-tab" :class="{ active: filter === tab.key }" @tap="chooseFilter(tab.key)">{{ tab.label }}</view>
-      </view>
-    </scroll-view>
-    <view class="tip">{{paymentEnabled ? '支付状态以服务器核验结果为准，前端付款提示不代表到账。' : '当前未开放真实微信支付；可浏览订单及测试取消流程。'}}</view>
-    <view v-if="loading"><view class="skeleton"/><view class="skeleton"/></view>
-    <view v-else-if="error" class="empty-panel"><text class="empty-title">{{error}}</text><view class="link" @tap="load">重试</view></view>
-    <view v-else-if="orders.length===0" class="empty-panel"><text class="empty-icon">📦</text><text class="empty-title">还没有订单</text><text class="empty-note">去购物车选择商品试着创建待支付订单</text></view>
-    <view v-else>
-      <view v-if="!visibleOrders.length" class="empty-panel"><text class="empty-icon">📋</text><text class="empty-title">当前已加载订单中暂无{{currentFilterLabel}}</text><text class="empty-note">{{hasMore ? '可继续加载更早的订单查找记录' : '其他状态可点击上方标签查看'}}</text></view>
-      <view v-for="order in visibleOrders" :key="order.id" class="order surface">
-        <view class="order-head"><text>订单号 {{order.id.slice(0,8)}}…</text><text class="status">{{statusText(order.status)}}</text></view>
-        <view v-for="store in order.stores" :key="store.id" class="store">
-          <text class="store-name">🌿 {{store.store_name}} · {{subStatus(store.status)}}</text>
-          <view v-for="item in store.items" :key="item.id" class="line"><text>{{item.name}} × {{item.quantity}}</text><text>¥{{yuan(item.line_total)}}</text></view>
-          <text v-if="store.shipping_tracking" class="tracking">物流：{{store.shipping_carrier}} · {{store.shipping_tracking}}</text>
-          <view v-if="store.status==='shipped'" class="confirm" @tap="receipt(store.id)">确认收货</view>
+  <view class="orders-page">
+    <view class="ord-sticky">
+      <view class="ord-nav" :style="{ paddingTop: navTop + 'px' }">
+        <view class="ord-nav-bar" :style="{ height: navHeight + 'px' }">
+          <button class="ord-nav-back" aria-label="返回" @tap="goBack">
+            <view class="ord-back-chevron" aria-hidden="true" />
+          </button>
+          <text class="ord-nav-title" role="heading">我的订单</text>
+          <view class="ord-nav-spacer" aria-hidden="true" />
         </view>
-        <view class="total-line"><text>总计 ¥{{yuan(order.total_amount)}}</text><view class="actions"><text v-if="order.status==='pending_payment' && paymentEnabled" class="pay" @tap="pay(order.id)">微信支付</text><text v-if="order.status==='pending_payment'" class="cancel" @tap="cancel(order.id)">取消订单</text></view></view>
-        <view class="detail-link" @tap="openDetail(order.id)">查看订单详情、物流与售后 ›</view>
-        <text class="date">创建于 {{formatTime(order.created_at)}} · {{order.status==='pending_payment'?'付款截止 '+formatTime(order.expires_at):'当前状态 '+statusText(order.status)}}</text>
       </view>
-      <view v-if="hasMore" class="load-more" @tap="loadMore">{{loadingMore ? '加载中…' : '加载更早的订单 (' + orders.length + '/' + total + ')'}}</view>
+
+      <view class="search-wrap">
+        <view class="search-pill" aria-label="搜索订单">
+          <image class="search-icon" src="/static/storefront/icons/search.svg" mode="aspectFit" aria-hidden="true" />
+          <input
+            v-model="searchInput"
+            class="search-input"
+            aria-label="订单商品或订单号"
+            placeholder="搜索商品名称、订单号"
+            placeholder-class="search-placeholder"
+            maxlength="150"
+            confirm-type="search"
+            @confirm="submitSearch"
+          />
+          <button v-if="searchInput || keyword" class="clear-search" aria-label="清除搜索" @tap="clearSearch">×</button>
+          <button class="search-button" @tap="submitSearch">搜索</button>
+        </view>
+      </view>
+
+      <scroll-view scroll-x class="filter-scroll" :show-scrollbar="false" :scroll-into-view="'order-filter-' + filter">
+        <view class="order-filters" role="tablist" aria-label="订单状态">
+          <button
+            v-for="tab in orderFilters"
+            :id="'order-filter-' + tab.key"
+            :key="tab.key"
+            class="filter-tab"
+            :class="{ active: filter === tab.key }"
+            role="tab"
+            :aria-selected="filter === tab.key"
+            @tap="selectFilter(tab.key)"
+          >
+            <view class="tab-inner">
+              <text class="tab-label">{{ tab.label }}</text>
+              <text v-if="badges[tab.key]" class="tab-badge">{{ badges[tab.key] }}</text>
+            </view>
+            <view v-if="filter === tab.key" class="tab-indicator" aria-hidden="true" />
+          </button>
+        </view>
+      </scroll-view>
     </view>
-    <view class="back" @tap="home">继续逛逛 ›</view>
+
+    <view class="order-feed">
+      <view v-if="loading" class="state-panel" role="status">
+        <image class="state-icon" src="/static/storefront/icons/mine-ord-pay.svg" mode="aspectFit" aria-hidden="true" />
+        <text class="state-title">正在加载订单…</text>
+      </view>
+      <view v-else-if="needsLogin" class="state-panel">
+        <image class="state-icon" src="/static/storefront/icons/mine-ord-pay.svg" mode="aspectFit" aria-hidden="true" />
+        <text class="state-title">登录后查看订单</text>
+        <text class="state-description">登录鲜邻集账号，查看实时订单与物流进度</text>
+        <view class="state-actions">
+          <button class="panel-button primary" @tap="openLogin">去登录</button>
+        </view>
+      </view>
+      <view v-else-if="error" class="state-panel" role="status">
+        <image class="state-icon" src="/static/storefront/icons/mine-ord-pay.svg" mode="aspectFit" aria-hidden="true" />
+        <text class="state-title">订单加载失败</text>
+        <text class="state-description">{{ error }}</text>
+        <view class="state-actions">
+          <button class="panel-button primary" @tap="load">重新加载</button>
+          <button v-if="filtered" class="panel-button" @tap="showAllOrders">查看全部订单</button>
+        </view>
+      </view>
+      <template v-else>
+        <view v-if="createdId && groups.some(group => group.id === createdId)" class="list-note created">
+          订单已创建，可在下方查看最新状态。
+        </view>
+        <OrderCard
+          v-for="group in groups"
+          :key="group.id"
+          :group="group"
+          :catalog="catalog"
+          :busy="actionBusy"
+          :payment-unavailable="!demo && paymentUnavailable"
+          @store="card => openStore(group.id, card)"
+          @action="(action, card) => onCardAction(action, group, card)"
+        />
+        <view v-if="!groups.length" class="state-panel" role="status">
+          <image class="state-icon" src="/static/storefront/icons/mine-ord-ship.svg" mode="aspectFit" aria-hidden="true" />
+          <text class="state-title">{{ emptyTitle }}</text>
+          <text class="state-description">{{ moreError || emptyNote }}</text>
+          <view class="state-actions">
+            <button v-if="hasMore" class="panel-button primary" :disabled="loadingMore" @tap="loadMore">{{ moreLabel }}</button>
+            <button v-if="filtered" class="panel-button" :class="{ primary: !hasMore }" @tap="showAllOrders">查看全部订单</button>
+            <button v-else-if="!hasMore" class="panel-button primary" @tap="goHome">逛逛当季鲜货</button>
+            <button v-if="!hasMore && !demo" class="panel-button" @tap="load">重新加载</button>
+          </view>
+        </view>
+        <view v-if="groups.length && hasMore" class="pagination">
+          <text v-if="moreError" class="state-description" role="alert">{{ moreError }}</text>
+          <button class="load-more" :disabled="loadingMore" @tap="loadMore">{{ moreLabel }}</button>
+        </view>
+      </template>
+    </view>
   </view>
 </template>
+
 <script setup lang="ts">
-import {computed, ref} from 'vue'
-import {onLoad,onShow} from '@dcloudio/uni-app'
-import {fetchOrders,cancelOrder,confirmDelivery,paymentCapabilities,prepareWechatPayment,isLoggedIn,type ConsumerOrder} from '@/services/consumer'
-import {yuan} from '@/services/api'
-type FilterKey = 'all' | 'pending_payment' | 'awaiting_fulfillment' | 'shipped' | 'after_sale'
-const filters: {key:FilterKey;label:string}[] = [
-  {key:'all',label:'全部'}, {key:'pending_payment',label:'待付款'},
-  {key:'awaiting_fulfillment',label:'待发货'}, {key:'shipped',label:'待收货'},
-  {key:'after_sale',label:'退款售后'},
-]
-const filter=ref<FilterKey>('all')
-const orders=ref<ConsumerOrder[]>([])
-const total=ref(0)
-const loadingMore=ref(false)
-const hasMore=computed(()=>orders.value.length<total.value)
-const visibleOrders=computed(()=>orders.value.filter(order=>{
-  if(filter.value==='all')return true
-  if(filter.value==='pending_payment')return order.status==='pending_payment'
-  if(filter.value==='after_sale')return order.stores.some(store=>!!store.after_sale)
-  return order.stores.some(store=>store.status===filter.value)
-}))
-const currentFilterLabel=computed(()=>filters.find(item=>item.key===filter.value)?.label || '相关订单')
-function chooseFilter(key:FilterKey){filter.value=key}
-const paymentEnabled=ref(false)
-const paying=ref(false)
-const loading=ref(true)
-const error=ref('')
-function formatTime(value:string){
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return '时间未知'
-  const pad = (n:number) => String(n).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
-}
-function statusText(value:string){return ({pending_payment:'待支付',cancelled:'已取消',expired:'已超时',paid:'已支付'} as Record<string,string>)[value]||value}
-function subStatus(value:string){return ({pending_payment:'待支付',awaiting_fulfillment:'待发货',shipped:'配送中',completed:'已完成',cancelled:'已取消',expired:'已超时'} as Record<string,string>)[value]||value}
-async function load(){
- if(!isLoggedIn()){loading.value=false;uni.navigateTo({url:'/pages/auth/login'});return}
- loading.value=true;error.value=''
- try{
-   const page=await fetchOrders(50)
-   orders.value=page.items
-   total.value=page.total
-   try{paymentEnabled.value=(await paymentCapabilities()).wechat_pay_enabled}
-   catch{paymentEnabled.value=false}
- } catch(e){error.value=e instanceof Error?e.message:'订单加载失败'}
- finally{loading.value=false}
-}
-async function loadMore(){
- if(loading.value||loadingMore.value||!hasMore.value)return
- loadingMore.value=true
- try{
-   const page=await fetchOrders(50,orders.value.length)
-   const known=new Set(orders.value.map(order=>order.id))
-   orders.value=[...orders.value,...page.items.filter(order=>!known.has(order.id))]
-   total.value=page.total
- }catch(e){uni.showToast({title:e instanceof Error?e.message:'加载失败',icon:'none'})}
- finally{loadingMore.value=false}
-}
-function cancel(id:string){
- uni.showModal({title:'取消订单',content:'确认取消？预占库存将释放。',success:async r=>{
-   if(!r.confirm)return
-   try{await cancelOrder(id);await load()}catch(e){uni.showToast({title:e instanceof Error?e.message:'取消失败',icon:'none'})}
- }})
-}
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
+import OrderCard from '@/components/OrderCard.vue'
+import { fetchProduct, type Product } from '@/services/api'
+import { addReorderedProducts } from '@/services/cart'
+import {
+  cancelOrder, confirmDelivery, ConsumerApiError, fetchOrderFeed, isLoggedIn, paymentCapabilities,
+  token, type ConsumerOrder, type OrderFeedPage,
+} from '@/services/consumer'
+import { paymentPageUrl } from '@/services/order-payment'
+import { orderLogisticsUrl } from '@/services/order-logistics'
+import { makeOrderGroups, orderFilters, type OrderAction, type OrderFilter, type OrderListCard, type OrderListGroup } from '@/services/order-list'
+import { demoOrderGroups, detailPreviewId, orderPreviewEnabled } from '@/services/order-list-demo'
+import { DEMO_REVIEW_OWNER, reviewedIds, reviewFormUrl } from '@/services/reviews'
+import { afterSaleApplyUrl, caseUrl } from '@/services/after-sale-ui'
 
-async function pay(id:string){
- if(paying.value)return
- paying.value=true
- try {
-  const params=await prepareWechatPayment(id)
-  // #ifdef MP-WEIXIN
-  await new Promise<void>((resolve,reject)=>{
-   uni.requestPayment({
-    provider:'wxpay',timeStamp:params.timeStamp,nonceStr:params.nonceStr,
-    package:params.package,signType:params.signType,paySign:params.paySign,
-    success(){resolve()},fail(err){reject(new Error(err.errMsg||'微信付款取消或失败'))}
-   })
-  })
-  // #endif
-  // #ifndef MP-WEIXIN
-  throw new Error('请使用正式微信小程序支付，浏览器不能支付')
-  // #endif
-  uni.showToast({title:'支付处理中，请刷新核对',icon:'none'})
-  await load()
- }catch(e){uni.showToast({title:e instanceof Error?e.message:'发起微信支付失败',icon:'none',duration:3000});await load()}
- finally{paying.value=false}
+const navTop = ref(0)
+const navHeight = ref(44)
+// #ifdef MP-WEIXIN
+function measureNav() {
+  const info = typeof uni.getWindowInfo === 'function' ? uni.getWindowInfo() : uni.getSystemInfoSync()
+  const capsule = uni.getMenuButtonBoundingClientRect()
+  navTop.value = info.statusBarHeight || 0
+  const valid = capsule.width > 0 && capsule.top >= navTop.value
+  navHeight.value = valid ? Math.max(44, capsule.height + 2 * (capsule.top - navTop.value)) : 44
 }
-function receipt(id:string){
- uni.showModal({title:'确认收货',content:'确认已收到这家店铺的商品？',success:async r=>{
-  if(!r.confirm)return
-  try{await confirmDelivery(id);await load()}
-  catch(e){uni.showToast({title:e instanceof Error?e.message:'确认失败',icon:'none'})}
- }})
-}
-function openDetail(id:string){uni.navigateTo({url:'/pages/orders/detail?id='+encodeURIComponent(id)})}
-function home(){uni.reLaunch({url:'/pages/index/index'})}
-onLoad(options=>{
- const requested=String(options?.filter || 'all')
- if(filters.some(tab=>tab.key===requested))filter.value=requested as FilterKey
+measureNav()
+onMounted(() => uni.onWindowResize?.(measureNav))
+onUnmounted(() => uni.offWindowResize?.(measureNav))
+// #endif
+
+const pageSize = 50
+const filter = ref<OrderFilter>('all')
+const searchInput = ref('')
+const keyword = ref('')
+const createdId = ref('')
+const orders = ref<ConsumerOrder[]>([])
+const completedReviews = ref<Set<string>>()
+const demo = ref(false)
+const needsLogin = ref(false)
+const paymentEnabled = ref(false)
+const paymentUnavailable = ref(false)
+const loading = ref(true)
+const loadingMore = ref(false)
+const actionBusy = ref(false)
+const error = ref('')
+const moreError = ref('')
+const counts = ref<Partial<OrderFeedPage['counts']>>({})
+const nextPage = ref<string>()
+const catalog = ref<Record<string, Product | undefined>>({})
+const requestedImages = new Set<string>()
+let generation = 0
+let previewRequested = false
+
+const hasMore = computed(() => !!nextPage.value)
+const filtered = computed(() => filter.value !== 'all' || !!keyword.value)
+const moreLabel = computed(() => loadingMore.value ? '正在加载…' : moreError.value ? '重试加载' : '加载更早的订单')
+const groups = computed(() => demo.value ? demoOrderGroups(filter.value, keyword.value, completedReviews.value)
+  : makeOrderGroups(orders.value, filter.value, paymentEnabled.value, completedReviews.value))
+const badges = computed<Partial<Record<OrderFilter, number | string>>>(() => {
+  if (keyword.value) return {}
+  return Object.fromEntries((['pending_payment', 'shipped'] as const).map(key => {
+    const count = demo.value ? demoOrderGroups(key).length : counts.value[key] ?? 0
+    return [key, count > 99 ? '99+' : count]
+  }))
 })
-onShow(load)
-</script>
-<style scoped>
-.filter-scroll{width:100%;white-space:nowrap;margin:0 0 18rpx}
-.filter-tabs{display:flex;align-items:center;gap:12rpx;width:max-content;padding:3rpx 0}
-.filter-tab{font-size:23rpx;font-weight:700;color:#63816b;background:#fff;border:1rpx solid #e4ece4;border-radius:33rpx;padding:16rpx 25rpx;white-space:nowrap}
-.filter-tab.active{color:white;background:#128049;border-color:#128049;box-shadow:0 6rpx 17rpx rgba(18,128,73,.15)}
-.load-more{text-align:center;color:#247b48;font-size:23rpx;padding:24rpx 8rpx;margin-top:5rpx}
-.tip{background:#fff6e8;color:#a0783d;font-size:22rpx;line-height:1.6;padding:19rpx;border-radius:17rpx;margin-bottom:20rpx}
-.order{padding:23rpx;margin-bottom:20rpx}.order-head{display:flex;justify-content:space-between;color:#94a597;font-size:22rpx;border-bottom:1rpx solid #edf1e9;padding-bottom:16rpx}.status{font-size:24rpx;color:#d28728;font-weight:700}
-.store{padding:15rpx 0;border-bottom:1rpx solid #edf1e9}.store-name{display:block;color:#1e6033;font-size:27rpx;font-weight:800;margin-bottom:14rpx}
-.line{display:flex;justify-content:space-between;color:#556a59;font-size:23rpx;padding:8rpx 0}
-.total-line{display:flex;justify-content:space-between;align-items:center;font-size:28rpx;color:#ef642d;font-weight:900;padding:17rpx 0}.cancel{font-size:23rpx;color:#a65c30;border:1rpx solid #e8c7b1;border-radius:25rpx;padding:12rpx 20rpx}
-.date{display:block;color:#9aaa9c;font-size:20rpx;line-height:1.5}
-.link,.back{color:#157b42;text-align:center;padding:23rpx;font-size:23rpx}
+const emptyTitle = computed(() => {
+  if (keyword.value) return hasMore.value ? '已加载订单中暂无匹配结果' : '没有找到相关订单'
+  if (filter.value === 'all') return '还没有订单'
+  const label = orderFilters.find(tab => tab.key === filter.value)?.label
+  return (hasMore.value ? '已加载订单中暂无' : '暂无') + label + '订单'
+})
+const emptyNote = computed(() => {
+  if (hasMore.value) return '还有更早的订单，可以继续查找。'
+  if (filtered.value) return '可以查看全部订单，或换个关键词重新搜索。'
+  return '下单后，可以在这里查看订单和配送进度。'
+})
 
-.actions{display:flex;gap:12rpx;flex-wrap:wrap;justify-content:flex-end}
-.pay,.confirm{font-size:23rpx;color:#fff;background:#147e43;border-radius:25rpx;padding:12rpx 20rpx}
-.confirm{display:inline-block;margin:10rpx 0}
-.detail-link{padding:16rpx 0;text-align:right;color:#157f49;font-size:23rpx}
-.tracking{display:block;color:#62866e;font-size:22rpx;padding:10rpx 0}
-</style>
+watch(groups, visible => {
+  if (demo.value) return
+  const ids = visible.slice(0, 10).flatMap(group => (group.compact
+    ? group.cards.flatMap(card => card.products).slice(0, 2)
+    : group.cards.flatMap(card => card.products.slice(0, 1))).map(item => item.productId))
+  for (const id of new Set(ids)) {
+    if (requestedImages.has(id)) continue
+    requestedImages.add(id)
+    void fetchProduct(id).then(product => { catalog.value[id] = product }).catch(() => {})
+  }
+})
+
+function goBack() {
+  const pages = getCurrentPages()
+  if (pages.length > 1) {
+    uni.navigateBack()
+  } else {
+    uni.reLaunch({ url: '/pages/mine/index' })
+  }
+}
+
+function openLogin() { uni.navigateTo({ url: '/pages/auth/login' }) }
+function goHome() { uni.reLaunch({ url: '/pages/index/index' }) }
+
+function requestPage(beforeOrderId?: string) {
+  return fetchOrderFeed({ filter: filter.value, q: keyword.value, limit: pageSize,
+    before_order_id: beforeOrderId, reviewed_item_ids: [...(completedReviews.value ?? [])] })
+}
+
+function updatePageMetadata(page: OrderFeedPage) {
+  counts.value = page.counts
+  nextPage.value = page.next_before_order_id ?? undefined
+}
+
+async function load() {
+  const request = ++generation
+  const account = token()
+  demo.value = orderPreviewEnabled && !createdId.value && (previewRequested || !account)
+  needsLogin.value = !account && !demo.value
+  error.value = ''
+  moreError.value = ''
+  loadingMore.value = false
+  nextPage.value = undefined
+  counts.value = {}
+  orders.value = []
+  completedReviews.value = demo.value ? reviewedIds(DEMO_REVIEW_OWNER) : undefined
+  paymentEnabled.value = false
+  paymentUnavailable.value = false
+  if (demo.value || needsLogin.value) {
+    loading.value = false
+    return
+  }
+
+  loading.value = true
+  try {
+    const [payment, page] = await Promise.all([paymentCapabilities().then(value => ({ fulfilled:true, value })).catch(() => ({ fulfilled:false, value:undefined })), requestPage()])
+    if (request !== generation || account !== token()) return
+    orders.value = page.items
+    updatePageMetadata(page)
+    paymentEnabled.value = payment.fulfilled && !!payment.value?.wechat_pay_enabled
+    paymentUnavailable.value = payment.fulfilled && !payment.value?.wechat_pay_enabled
+  } catch (reason) {
+    if (request === generation && account === token()) {
+      error.value = reason instanceof Error ? reason.message : '订单加载失败'
+    }
+  } finally {
+    if (request === generation) {
+      loading.value = false
+      needsLogin.value = !isLoggedIn()
+    }
+  }
+}
+
+async function loadMore() {
+  const cursor = nextPage.value
+  if (loading.value || loadingMore.value || !cursor) return
+  loadingMore.value = true
+  moreError.value = ''
+  const request = generation
+  const account = token()
+  try {
+    const page = await requestPage(cursor)
+    if (request !== generation || account !== token()) return
+    const known = new Set(orders.value.map(order => order.id))
+    orders.value = [...orders.value, ...page.items.filter(order => !known.has(order.id))]
+    updatePageMetadata(page)
+  } catch (reason) {
+    if (request !== generation) return
+    if (!isLoggedIn() || (reason instanceof ConsumerApiError && reason.status === 404)) await load()
+    else moreError.value = '更早的订单暂未加载，请重试。'
+  } finally {
+    if (request === generation) loadingMore.value = false
+  }
+}
+
+function selectFilter(next: OrderFilter) {
+  if (filter.value === next) return
+  filter.value = next
+  void load()
+}
+
+function submitSearch() {
+  const next = searchInput.value.trim()
+  if (next === keyword.value) return
+  keyword.value = next
+  void load()
+}
+
+function clearSearch() {
+  searchInput.value = ''
+  submitSearch()
+}
+
+function showAllOrders() {
+  const reload = filtered.value || !!error.value
+  filter.value = 'all'
+  searchInput.value = ''
+  keyword.value = ''
+  if (reload) void load()
+}
+
+function openDetail(orderId: string, focus?: 'after-sale', storeOrderId?: string) {
+  const segment = focus && storeOrderId ? '&focus=' + focus + '&store=' + encodeURIComponent(storeOrderId) : ''
+  uni.navigateTo({ url: '/pages/orders/detail?id=' + encodeURIComponent(orderId) + segment })
+}
+
+function openStore(orderId: string, card: OrderListCard) {
+  if (demo.value || !card.storeId) return performAction('detail', orderId, card)
+  uni.navigateTo({ url: '/pages/store/detail?id=' + encodeURIComponent(card.storeId) })
+}
+
+function onCardAction(action: OrderAction, group: OrderListGroup, store?: OrderListCard) {
+  if (actionBusy.value) return
+  if (store || action === 'detail' || action === 'pay' || action === 'cancel' || action === 'logistics')
+    return void performAction(action, group.id, store)
+  const targets = group.cards.filter(card => card.buttons.some(button => button.action === action)
+    || (action === 'after-sale' && card.saleId))
+  chooseActionStore(action, group.id, targets)
+}
+
+function chooseActionStore(action: OrderAction, orderId: string, targets: OrderListCard[]) {
+  if (targets.length < 2) return void performAction(action, orderId, targets[0])
+  const available = targets.length > 6 ? targets.slice(0, 5) : targets
+  const remaining = targets.slice(available.length)
+  uni.showActionSheet({
+    alertText: action === 'receipt' ? '选择已收到的包裹' : '选择店铺',
+    itemList: [...available.map(card => card.shop), ...(remaining.length ? ['更多店铺'] : [])],
+    success: ({ tapIndex }) => {
+      if (available[tapIndex]) void performAction(action, orderId, available[tapIndex])
+      else if (remaining.length) chooseActionStore(action, orderId, remaining)
+    },
+  })
+}
+
+function showError(reason: unknown, fallback: string) {
+  uni.showToast({ title: reason instanceof Error ? reason.message : fallback, icon: 'none', duration: 2600 })
+}
+
+function confirm(title: string, content: string) {
+  return new Promise<boolean>(resolve => uni.showModal({
+    title, content, confirmText: title,
+    success: result => resolve(result.confirm), fail: () => resolve(false),
+  }))
+}
+
+async function reorder(card: OrderListCard) {
+  const account = token()
+  const lines = await Promise.allSettled(card.products.map(async item => ({
+    product: await fetchProduct(item.productId), quantity: item.quantity,
+  })))
+  if (!account || account !== token()) return
+  const available = lines.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
+  const added = await addReorderedProducts(available)
+  if (!added) {
+    const failure = lines.find(result => result.status === 'rejected')
+    if (!available.length && failure?.status === 'rejected') showError(failure.reason, '商品暂不可购')
+    else uni.showToast({ title: '暂无可再加入购物车的商品', icon: 'none' })
+    return
+  }
+  const expected = card.products.reduce((total, item) => total + item.quantity, 0)
+  uni.showModal({
+    title: '已加入购物车',
+    content: added < expected ? '已按最新库存加入部分商品，请前往购物车核对。' : '请前往购物车核对最新价格和库存。',
+    confirmText: '去购物车', cancelText: '继续查看',
+    success: result => { if (result.confirm) uni.navigateTo({ url: '/pages/cart/index' }) },
+  })
+}
+
+async function performAction(action: OrderAction, orderId: string, card?: OrderListCard) {
+  if (action === 'review' && card && (demo.value || isLoggedIn())) {
+    return uni.navigateTo({ url: reviewFormUrl(orderId, card.id, demo.value) })
+  }
+  if (demo.value) {
+    if (orderId === detailPreviewId && action === 'logistics')
+      return uni.navigateTo({ url: orderLogisticsUrl(orderId, card?.id) })
+    if (orderId === detailPreviewId && (action === 'detail' || action === 'receipt'))
+      return openDetail(orderId)
+    if (action === 'after-sale' && card?.tone === 'refund') return uni.navigateTo({ url: caseUrl() })
+    uni.showModal({
+      title: card?.status || '演示订单',
+      content: action === 'logistics' || action === 'after-sale'
+        ? card?.banner?.body || '这是演示订单。登录后可查看实际进度。'
+        : '这是演示订单。登录后可操作实际订单。',
+      showCancel: false,
+    })
+    return
+  }
+  if (!isLoggedIn()) return openLogin()
+  if (action === 'detail') return openDetail(orderId)
+  if (action === 'logistics') return uni.navigateTo({ url: orderLogisticsUrl(orderId, card?.id) })
+  if (action === 'after-sale' && card?.saleId) return uni.navigateTo({ url: caseUrl(orderId, card.id, card.saleId) })
+  if (action === 'request-refund' && card) return uni.navigateTo({ url: afterSaleApplyUrl(orderId, card.id) })
+  if (action === 'after-sale' || action === 'request-refund') return openDetail(orderId, 'after-sale', card?.id)
+  if (actionBusy.value) return
+  const account = token()
+  actionBusy.value = true
+  try {
+    switch (action) {
+      case 'cancel':
+        if (!await confirm('取消订单', '确认取消这笔订单？预占库存将释放。')) return
+        if (account !== token()) return
+        await cancelOrder(orderId)
+        break
+      case 'receipt':
+        if (!card || !await confirm('确认收货', '请确认已收到这家店铺的商品。')) return
+        if (account !== token()) return
+        await confirmDelivery(card.id)
+        uni.showToast({ title: '已确认收货', icon: 'success' })
+        break
+      case 'pay':
+        if (paymentEnabled.value) uni.navigateTo({ url: paymentPageUrl(orderId) })
+        return
+      case 'reorder':
+        if (card) await reorder(card)
+        return
+    }
+    await load()
+  } catch (reason) {
+    showError(reason, '订单操作失败')
+    if (action !== 'reorder') await load()
+  } finally {
+    actionBusy.value = false
+  }
+}
+
+onLoad(options => {
+  previewRequested = options?.preview === '1'
+  if (typeof options?.created === 'string') createdId.value = options.created
+  const requested = orderFilters.find(tab => tab.key === options?.filter)
+  if (requested) filter.value = requested.key
+})
+onShow(() => { void load() })
+onPullDownRefresh(async () => {
+  try { await load() } finally { uni.stopPullDownRefresh() }
+})
+</script>
+
+<style scoped src="./index.css"></style>

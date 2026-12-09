@@ -7,13 +7,19 @@ from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
 from app.models.order import ConsumerOrder, MerchantOrder
+from app.services.consumer_inbox import order_message
+from app.services.coupons import finish_coupon
 from app.models.payment_notification import PaymentNotification
 from app.models.user import User
+from app.services.affiliate import accrue_order_commission
+from app.services.consumer_points import record_redemption
+from app.services.wechat_time import provider_time
 
 TRANSIENT_EXCEPTIONS = {
     "expiry_gateway_unavailable", "expiry_query_failed",
     "expiry_provider_mismatch", "expiry_close_unconfirmed", "expiry_close_failed",
     "expiry_remote_state_unresolved",
+    "payment_query_unavailable", "payment_query_failed", "payment_query_unresolved",
 }
 
 
@@ -33,6 +39,20 @@ def requires_manual_payment_review(order: ConsumerOrder) -> bool:
     return bool(order.payment_exception and order.payment_exception not in TRANSIENT_EXCEPTIONS)
 
 
+def flag_payment_exception(order: ConsumerOrder, code: str) -> None:
+    if not requires_manual_payment_review(order):
+        order.payment_exception = code
+
+
+def matches_order(order: ConsumerOrder, gateway, remote: dict) -> bool:
+    return (
+        isinstance(remote, dict) and remote.get("out_trade_no") == order.id.hex
+        and remote.get("mchid") == gateway.mchid and remote.get("appid") == gateway.appid
+        and (not order.wx_pay_mchid or order.wx_pay_mchid == gateway.mchid)
+        and (not order.wx_pay_appid or order.wx_pay_appid == gateway.appid)
+    )
+
+
 def amount_cents(amount: Decimal) -> int:
     cents = amount * Decimal("100")
     if cents != cents.to_integral_value() or cents < 1:
@@ -40,12 +60,16 @@ def amount_cents(amount: Decimal) -> int:
     return int(cents)
 
 
-def paid_payload_reason(db: Session, order: ConsumerOrder, data: dict, *, merchant_id: str, appid: str) -> str | None:
-    if data.get("trade_state") != "SUCCESS":
+def paid_payload_reason(db: Session, order: ConsumerOrder, data: dict, *, merchant_id: str, appid: str,
+                        already_refunded: bool = False) -> str | None:
+    if data.get("trade_state") != ("REFUND" if already_refunded else "SUCCESS"):
         return "trade_state_not_success"
     if data.get("out_trade_no") != order.id.hex:
         return "trade_number_mismatch"
     if data.get("appid") != appid or data.get("mchid") != merchant_id:
+        return "merchant_or_appid_mismatch"
+    if ((order.wx_pay_mchid and order.wx_pay_mchid != merchant_id)
+            or (order.wx_pay_appid and order.wx_pay_appid != appid)):
         return "merchant_or_appid_mismatch"
     transaction_id = data.get("transaction_id")
     if not isinstance(transaction_id, str) or not 6 <= len(transaction_id) <= 64:
@@ -81,7 +105,8 @@ def apply_verified_payment(
         if existing:
             return existing.outcome
 
-    reason = paid_payload_reason(db, order, data, merchant_id=merchant_id, appid=appid)
+    already_refunded = event_id is None and order.status == "paid" and data.get("trade_state") == "REFUND"
+    reason = paid_payload_reason(db, order, data, merchant_id=merchant_id, appid=appid, already_refunded=already_refunded)
     transaction_id = data.get("transaction_id") if isinstance(data.get("transaction_id"), str) else None
     if reason is None:
         if order.status == "paid":
@@ -99,10 +124,20 @@ def apply_verified_payment(
             ).order_by(MerchantOrder.id).with_for_update()).all()
             for child in children:
                 child.status = "awaiting_fulfillment"
+            accrue_order_commission(db, order.id)
+            record_redemption(db, order)
+            finish_coupon(db, order, paid=True)
+            order_message(db, order, "paid", "订单支付成功", "已确认收款，商家将开始处理订单。")
             outcome = "applied"
     else:
         outcome = "exception"
 
+    if outcome in ("applied", "duplicate"):
+        order.wx_pay_mchid, order.wx_pay_appid = merchant_id, appid
+        if order.payment_exception in TRANSIENT_EXCEPTIONS:
+            order.payment_exception = None
+        if order.wx_paid_at is None:
+            order.wx_paid_at = provider_time(data.get("success_time"))
     if outcome == "exception":
         order.payment_exception = reason or "payment_anomaly"
     if event_id:

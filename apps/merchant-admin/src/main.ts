@@ -1,4 +1,6 @@
 import './assets/main.css'
+import './assets/console.css'
+import './assets/merchant-workspace.css'
 
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'

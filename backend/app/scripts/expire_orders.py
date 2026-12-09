@@ -1,4 +1,4 @@
-"""Scan overdue checkout orders with atomic stock release and safe WeChat Pay reconciliation.
+"""Check pending WeChat payments and release overdue checkout inventory safely.
 
 Usage (from backend/, after configuring backend/.env):
     python -m app.scripts.expire_orders                 # read-only counts
@@ -26,9 +26,11 @@ from app.models.order import ConsumerOrder
 from app.models.order_expiry_event import OrderExpiryEvent
 from app.services.checkout import close_unpaid_order
 from app.services.payment_flow import (
-    TRANSIENT_EXCEPTIONS, apply_verified_payment, requires_manual_payment_review, unattempted_payment,
+    TRANSIENT_EXCEPTIONS, apply_verified_payment, flag_payment_exception, matches_order,
+    requires_manual_payment_review, unattempted_payment,
 )
-from app.services.wechatpay import GatewayError, WechatPay
+from app.services.payment_status import scan_pending_payments
+from app.services.wechatpay import GatewayError, WechatPay, configured
 
 log = logging.getLogger("xianlinji.order_expiry")
 MAX_BATCH = 200
@@ -47,12 +49,6 @@ def pending_counts() -> dict[str, int]:
     return {"not_initiated": fresh, "payment_initiated": initiated}
 
 
-def flag(order: ConsumerOrder, code: str) -> None:
-    # Preserve previously discovered amount/openid/transaction mismatch signals.
-    if not order.payment_exception or order.payment_exception in TRANSIENT_EXCEPTIONS:
-        order.payment_exception = code
-
-
 def record(db: Session, order: ConsumerOrder, *, state: str, outcome: str, code: str | None = None) -> None:
     db.add(OrderExpiryEvent(
         consumer_order_id=order.id,
@@ -60,15 +56,6 @@ def record(db: Session, order: ConsumerOrder, *, state: str, outcome: str, code:
         outcome=outcome[:40],
         exception_code=code,
     ))
-
-
-def matches_order(order: ConsumerOrder, gateway: WechatPay, remote: dict) -> bool:
-    return (
-        isinstance(remote, dict)
-        and remote.get("out_trade_no") == order.id.hex
-        and remote.get("mchid") == gateway.mchid
-        and remote.get("appid") == gateway.appid
-    )
 
 
 def resolve_initiated(db: Session, order: ConsumerOrder, gateway_factory: Callable[[], WechatPay]) -> str:
@@ -80,7 +67,7 @@ def resolve_initiated(db: Session, order: ConsumerOrder, gateway_factory: Callab
     try:
         gateway = gateway_factory()
     except (HTTPException, GatewayError, OSError) as exc:
-        flag(order, "expiry_gateway_unavailable")
+        flag_payment_exception(order, "expiry_gateway_unavailable")
         record(db, order, state="UNAVAILABLE", outcome="held", code="expiry_gateway_unavailable")
         log.warning("order=%s: payment gateway not configured/available (%s)", order.id, type(exc).__name__)
         return "held"
@@ -89,12 +76,12 @@ def resolve_initiated(db: Session, order: ConsumerOrder, gateway_factory: Callab
         try:
             remote = gateway.query(order.id.hex)
         except (GatewayError, HTTPException) as exc:
-            flag(order, "expiry_query_failed")
+            flag_payment_exception(order, "expiry_query_failed")
             record(db, order, state="UNKNOWN", outcome="held", code="expiry_query_failed")
             log.warning("order=%s: verified query failed (%s)", order.id, type(exc).__name__)
             return None
         if not matches_order(order, gateway, remote):
-            flag(order, "expiry_provider_mismatch")
+            flag_payment_exception(order, "expiry_provider_mismatch")
             record(db, order, state="MISMATCH", outcome="held", code="expiry_provider_mismatch")
             log.error("order=%s: verified query returned mismatched identifiers", order.id)
             return None
@@ -136,7 +123,7 @@ def resolve_initiated(db: Session, order: ConsumerOrder, gateway_factory: Callab
         try:
             gateway.close(order.id.hex)
         except (GatewayError, HTTPException) as exc:
-            flag(order, "expiry_close_failed")
+            flag_payment_exception(order, "expiry_close_failed")
             record(db, order, state="NOTPAY", outcome="held", code="expiry_close_failed")
             log.warning("order=%s: close attempt failed/ambiguous (%s)", order.id, type(exc).__name__)
             return "held"
@@ -167,12 +154,12 @@ def resolve_initiated(db: Session, order: ConsumerOrder, gateway_factory: Callab
                 return "paid"
             record(db, order, state=new_state, outcome="held", code=order.payment_exception or "payment_validation_failed")
             return "held"
-        flag(order, "expiry_close_unconfirmed")
+        flag_payment_exception(order, "expiry_close_unconfirmed")
         record(db, order, state=new_state or "UNKNOWN", outcome="held", code="expiry_close_unconfirmed")
         return "held"
 
     # USERPAYING / REFUND / PAYERROR / unrecognized states are never safe.
-    flag(order, "expiry_remote_state_unresolved")
+    flag_payment_exception(order, "expiry_remote_state_unresolved")
     record(db, order, state=state or "UNKNOWN", outcome="held", code="expiry_remote_state_unresolved")
     return "held"
 
@@ -253,7 +240,14 @@ def main() -> None:
         print(f"待释放超时订单: {counts['not_initiated']}；已发起支付需核查: {counts['payment_initiated']}；未修改数据库。")
         return
     while True:
+        from app.services.fulfillment_followup import followup_scan
+
         stats = run_once(args.batch_size)
+        tracking_updated, auto_received = followup_scan(args.batch_size)
+        if tracking_updated or auto_received:
+            log.info("履约跟进：刷新承运商轨迹 %s 个，自动确认收货 %s 个", tracking_updated, auto_received)
+        if configured():
+            log.info("主动查单结果 %s", scan_pending_payments(args.batch_size))
         print(
             f"本次已释放 {stats['expired']} 个超时订单，"
             f"确认付款 {stats['paid']}，保留待核查 {stats['held']}，异常 {stats['error']}。",

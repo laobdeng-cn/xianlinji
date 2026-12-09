@@ -1,6 +1,11 @@
 """Fresh produce marketplace API."""
 
-from fastapi import FastAPI, HTTPException
+import logging
+import re
+import time
+import uuid
+
+from fastapi import FastAPI, HTTPException, Request
 from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -8,6 +13,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.api.v1.router import api_router
 from app.core.cache import redis_client
 from app.db.session import engine
+from app.services.checkout_errors import CheckoutError, checkout_error_response
+
+logger = logging.getLogger("uvicorn.error")
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+SLOW_REQUEST_MS = 500.0
 
 
 app = FastAPI(
@@ -16,7 +26,30 @@ app = FastAPI(
     version="0.1.0",
 )
 
+
+@app.middleware("http")
+async def request_tracing_middleware(request: Request, call_next):
+    incoming = (request.headers.get("x-request-id") or "").strip()
+    request_id = incoming if _REQUEST_ID_RE.fullmatch(incoming) else uuid.uuid4().hex
+    request.state.request_id = request_id
+    started = time.perf_counter()
+    response = await call_next(request)
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    response.headers["X-Request-Id"] = request_id
+    if elapsed_ms >= SLOW_REQUEST_MS:
+        logger.warning(
+            "slow_http_request method=%s path=%s status=%s duration_ms=%.1f request_id=%s",
+            request.method,
+            request.url.path,
+            response.status_code,
+            elapsed_ms,
+            request_id,
+        )
+    return response
+
+
 app.include_router(api_router)
+app.add_exception_handler(CheckoutError, checkout_error_response)
 
 
 @app.get("/", tags=["系统"])

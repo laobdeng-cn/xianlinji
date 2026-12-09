@@ -1,0 +1,475 @@
+.application-page {
+  --ui-header-background: #f5f5f7;
+  --ui-header-gutter: 12px;
+  --application-inset: max(14px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+  min-height: 100vh;
+  background: #f5f5f7;
+  color: #1a1a1a;
+}
+
+.application-nav {
+  position: sticky;
+  z-index: 24;
+  top: 0;
+}
+
+.application-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 8px var(--application-inset) calc(24px + var(--ui-safe-bottom, 0px));
+}
+
+.application-page button {
+  box-sizing: border-box;
+  margin: 0;
+  line-height: 1.35;
+}
+
+.application-page button::after {
+  border: 0;
+}
+
+.application-panel {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 16px;
+  border: 0;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.025);
+}
+
+.application-hero {
+  background: #ffffff;
+}
+
+.application-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 4px 8px;
+  margin-bottom: 10px;
+  color: #1a1a1a;
+  font-size: 16px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.application-muted {
+  display: block;
+  color: #8c8c8c;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.application-hero .application-muted + .application-muted {
+  margin-top: 3px;
+}
+
+.application-aside {
+  margin-left: auto;
+  color: #8c8c8c;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.application-badge,
+.required-mark {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fff2f3;
+  color: #dc2430;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.application-hero .application-badge {
+  margin-left: auto;
+}
+
+.scope-options {
+  display: flex;
+  gap: 10px;
+}
+
+.scope-option {
+  flex: 1;
+  min-width: 0;
+  min-height: 50px;
+  padding: 8px 10px;
+  border: 1px solid #e6e7ec;
+  border-radius: 12px;
+  background: #f5f6f8;
+  color: #333333;
+  text-align: center;
+}
+
+.scope-option.selected {
+  border-color: #dc2430;
+  background: #fff2f3;
+  color: #dc2430;
+}
+
+.option-title {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.scope-option .application-muted {
+  margin-top: 2px;
+  font-size: 11px;
+}
+
+.refund-product {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 0;
+}
+
+.refund-product + .refund-product {
+  border-top: 1px solid #f1f1f4;
+}
+
+.select-item {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1.5px solid #c6c6ce;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.select-item.selected {
+  border-color: #dc2430;
+  background: #dc2430;
+}
+
+.select-item[disabled] {
+  background: #f0f1f4;
+  border-color: #dcdde2;
+  color: #9a9aa2;
+}
+
+.refund-thumb {
+  flex: none;
+  width: 68px;
+  height: 62px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #f5f5f7;
+}
+
+.refund-product-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.refund-product-name {
+  display: block;
+  color: #1a1a1a;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.refund-item-price {
+  display: block;
+  margin-top: 3px;
+  color: #dc2430;
+  font-size: 13.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.refund-product-copy .application-muted {
+  margin-top: 2px;
+  font-size: 11.5px;
+}
+
+.quantity-control {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border: 1px solid #e5e6eb;
+  border-radius: 999px;
+  background: #ffffff;
+}
+
+.quantity-control button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #f5f5f7;
+  color: #1a1a1a;
+  font-size: 15px;
+}
+
+.quantity-control button[disabled] {
+  background: #f5f5f7;
+  color: #c2c2ca;
+}
+
+.quantity-control text {
+  min-width: 20px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.product-extra {
+  flex: none;
+  color: #8c8c8c;
+  font-size: 12px;
+}
+
+.unrefundable .refund-item-price {
+  color: #9a9aa2;
+}
+
+.reason-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 92px;
+  min-height: 92px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: #f5f6f8;
+  color: #1a1a1a;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.reason-footer {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-height: 18px;
+  margin-top: 6px;
+}
+
+.reason-error {
+  color: #dc2430;
+  font-size: 12px;
+}
+
+.amount-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  color: #666666;
+  font-size: 14px;
+}
+
+.amount-line.total {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid #f1f1f4;
+  color: #1a1a1a;
+  font-weight: 700;
+}
+
+.refund-amount {
+  color: #dc2430;
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.application-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fff4f5;
+  color: #dc2430;
+  font-size: 13px;
+}
+
+.application-link {
+  flex: none;
+  min-height: 32px;
+  padding: 2px 6px;
+  border: 0;
+  background: transparent;
+  color: #dc2430;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.application-primary,
+.application-outline {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 6px 18px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.application-primary {
+  background: linear-gradient(90deg, #e83844 0%, #d92431 100%);
+  box-shadow: 0 5px 14px rgba(217, 36, 49, 0.22);
+  color: #ffffff;
+}
+
+.application-primary[disabled] {
+  background: #e5e6eb;
+  color: #9a9aa2;
+  box-shadow: none;
+}
+
+.application-outline {
+  border-color: #d5d6da;
+  background: #ffffff;
+  color: #333333;
+  font-weight: 600;
+}
+
+.application-dock {
+  position: fixed;
+  z-index: 20;
+  inset: auto 0 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px var(--application-inset) calc(12px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid #efeff2;
+  background: #ffffff;
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.03);
+}
+
+.dock-total {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  color: #666666;
+  font-size: 12px;
+}
+
+.application-dock .application-primary {
+  min-width: min(48%, 220px);
+}
+
+.state-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 32px 16px;
+  text-align: center;
+}
+
+.state-title {
+  color: #1a1a1a;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.state-panel button {
+  width: min(100%, 220px);
+}
+
+.result-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border: 6px solid #fff0f1;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #e83844 0%, #d92431 100%);
+  color: #ffffff;
+  font-size: 30px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.result-hero {
+  gap: 8px;
+  background: #ffffff;
+}
+
+.result-hero .state-title {
+  font-size: 22px;
+}
+
+.result-status {
+  margin-left: auto;
+  color: #dc2430;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.result-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.result-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+  color: #333333;
+  font-size: 14px;
+}
+
+.result-line + .result-line {
+  border-top: 1px solid #f1f1f4;
+}
+
+.result-line text:first-child {
+  flex: none;
+  color: #8c8c8c;
+}
+
+.result-line text:last-child {
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 340px) {
+  .refund-product {
+    gap: 6px;
+  }
+
+  .refund-thumb {
+    width: 56px;
+    height: 52px;
+  }
+}

@@ -4,7 +4,7 @@ import uuid
 from decimal import Decimal
 from typing import Generic, TypeVar
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class CategoryOut(BaseModel):
@@ -49,6 +49,7 @@ class ProductOut(BaseModel):
     stock_quantity: int
     origin_place: str | None
     image_url: str | None
+    image_urls: list[str] = Field(default_factory=list)
 
 
 T = TypeVar("T")

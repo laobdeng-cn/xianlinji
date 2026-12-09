@@ -1,11 +1,12 @@
 """Validated consumer identity, address, and checkout contracts."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from app.schemas.delivery import DeliveryWindowOut
 
 
 class WechatCodeIn(BaseModel):
@@ -26,6 +27,43 @@ class ConsumerTokenOut(BaseModel):
 class ConsumerProfileOut(BaseModel):
     id: uuid.UUID
     nickname: str
+    gender: str | None = None
+    birthday: date | None = None
+    region: str | None = None
+    bio: str | None = None
+    avatar_url: str | None = None
+
+
+ConsumerPolicyKind = Literal["terms", "privacy"]
+
+
+class PolicyDocumentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    kind: ConsumerPolicyKind
+    version: str
+    title: str
+    body: str
+    effective_at: datetime
+
+
+class PolicyConsentIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    versions: dict[ConsumerPolicyKind, Annotated[str, Field(min_length=1, max_length=64)]] = Field(
+        min_length=1, max_length=2,
+    )
+
+
+class PolicyConsentRecordOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    kind: ConsumerPolicyKind
+    version: str
+    accepted_at: datetime
+
+
+class PolicyConsentStatusOut(BaseModel):
+    documents: list[PolicyDocumentOut]
+    records: list[PolicyConsentRecordOut]
+    required: bool
 
 
 class AddressIn(BaseModel):
@@ -50,12 +88,13 @@ class OrderLineIn(BaseModel):
     quantity: int = Field(ge=1, le=99)
 
 
-class CreateOrderIn(BaseModel):
+class CheckoutQuoteIn(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
-    client_request_id: uuid.UUID
     address_id: uuid.UUID
+    points_to_use: int = Field(default=0, ge=0, le=100000, strict=True)
+    coupon_id: uuid.UUID | None = None
     items: list[OrderLineIn] = Field(min_length=1, max_length=30)
-    buyer_note: str | None = Field(default=None, max_length=200)
+    delivery_slots: dict[uuid.UUID, uuid.UUID] = Field(default_factory=dict, max_length=30)
 
     @field_validator("items")
     @classmethod
@@ -66,14 +105,38 @@ class CreateOrderIn(BaseModel):
         return value
 
 
+class CreateOrderIn(CheckoutQuoteIn):
+    client_request_id: uuid.UUID
+    buyer_note: str | None = Field(default=None, max_length=200)
+    quote_token: str | None = Field(default=None, min_length=1, max_length=1024)
+    from_cart: bool = False
+    promotion_tokens: dict[uuid.UUID, Annotated[str, Field(max_length=1024)]] = Field(default_factory=dict, max_length=30)
+    live_tokens: dict[uuid.UUID, Annotated[str, Field(max_length=1024)]] = Field(default_factory=dict, max_length=30)
+
+
+class PackedBatchOut(BaseModel):
+    id: uuid.UUID
+    code: str
+    origin: str
+    growing: str
+    harvested_on: date | None
+    quantity: int
+
+
 class OrderItemOut(BaseModel):
     id: uuid.UUID
+    points_discount: int = 0
+    coupon_discount: int = 0
+    trace_batches: list[PackedBatchOut] = Field(default_factory=list)
     product_id: uuid.UUID
     name: str
     unit: str
     unit_price: Decimal
     quantity: int
     line_total: Decimal
+    refundable_quantity: int
+    review_submitted: bool = False
+    shipped_quantity: int | None = None
 
 
 class LogisticsEventOut(BaseModel):
@@ -110,12 +173,44 @@ class RefundOut(BaseModel):
     funds_settled: bool
 
 
+class AfterSaleItemOut(BaseModel):
+    order_item_id: uuid.UUID
+    name: str
+    unit: str
+    quantity: int
+    amount: str
+
+
+class AfterSaleOptionsOut(BaseModel):
+    in_progress: bool
+    whole_order_available: bool
+    items_available: bool
+    fulfillment_skipped: bool
+
+
+class AfterSaleReturnAddressOut(BaseModel):
+    recipient: str
+    phone: str
+    detail: str
+
+
+class AfterSaleWaybillOut(BaseModel):
+    carrier: str
+    number: str
+
+
 class AfterSaleOut(BaseModel):
     id: uuid.UUID
+    points_return: int = 0
     merchant_order_id: uuid.UUID
     status: str
+    kind: Literal["refund_only", "return_refund"] = "refund_only"
+    return_address: AfterSaleReturnAddressOut | None = None
+    return_waybill: AfterSaleWaybillOut | None = None
     reason: str
     requested_amount: Decimal
+    scope: Literal["items", "whole_order"]
+    items: list[AfterSaleItemOut]
     created_at: datetime
     review_note: str | None
     reviewed_at: datetime | None
@@ -131,12 +226,22 @@ class StoreOrderOut(BaseModel):
     store_name: str
     status: str
     subtotal_amount: Decimal
+    points_discount: int = 0
+    coupon_discount: int = 0
+    delivery_fee: Decimal = Decimal("0.00")
+    delivery_slot: DeliveryWindowOut | None = None
     shipping_carrier: str | None = None
     shipping_tracking: str | None = None
     shipped_at: datetime | None = None
     completed_at: datetime | None = None
+    shipment_reminded_at: datetime | None = None
+    receipt_due_at: datetime | None = None
+    receipt_extended_at: datetime | None = None
     logistics: list[LogisticsEventOut] = []
     after_sale: AfterSaleOut | None = None
+    after_sales: list[AfterSaleOut]
+    after_sale_options: AfterSaleOptionsOut
+    after_sale_count: int
     items: list[OrderItemOut]
 
 
@@ -144,10 +249,45 @@ class OrderOut(BaseModel):
     id: uuid.UUID
     status: str
     total_amount: Decimal
+    points_applied: int = 0
+    coupon_discount: int = 0
     created_at: datetime
     expires_at: datetime
+    paid_at: datetime | None = None
+    payment_method: Literal["wechat"] | None = None
+    payment_pending_confirmation: bool = False
+    payment_requires_review: bool = False
+    refund_amount: Decimal | None = None
     recipient_name: str
     recipient_phone: str
     address_text: str
     buyer_note: str | None
     stores: list[StoreOrderOut]
+
+
+class PaymentStatusRefreshOut(BaseModel):
+    order: OrderOut
+    retry_after_seconds: int
+
+
+OrderFeedFilter = Literal["all", "pending_payment", "awaiting_fulfillment", "shipped", "completed", "review", "after_sale"]
+
+
+class OrderFeedIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    filter: OrderFeedFilter = "all"
+    q: str = Field(default="", max_length=150)
+    limit: int = Field(default=20, ge=1, le=50)
+    before_order_id: uuid.UUID | None = None
+    reviewed_item_ids: set[uuid.UUID] = Field(default_factory=set)
+
+
+class OrderFeedOut(BaseModel):
+    items: list[OrderOut]
+    counts: dict[OrderFeedFilter, int]
+    next_before_order_id: uuid.UUID | None
+
+
+class OrderCountsOut(BaseModel):
+    pending_payment: int
+    shipped: int

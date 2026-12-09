@@ -7,6 +7,7 @@ import ProductVisual from '../components/ProductVisual.vue'
 const products = ref<MerchantProduct[]>([])
 const loading = ref(true)
 const error = ref('')
+const adjustmentError = ref('')
 const notice = ref('')
 const keyword = ref('')
 const selectedId = ref('')
@@ -16,38 +17,55 @@ const reason = ref('')
 const saving = ref(false)
 const movements = ref<Movement[]>([])
 const loadingMovements = ref(false)
+const movementsError = ref('')
 const pendingRequestId = ref('')
+let movementRequest = 0
 
-const filtered = computed(() => products.value.filter((product) => product.name.includes(keyword.value.trim())))
+const filtered = computed(() => {
+  const query = keyword.value.trim().toLowerCase()
+  return products.value.filter(product => product.name.toLowerCase().includes(query) || product.sku.toLowerCase().includes(query))
+})
 const selected = computed(() => products.value.find((product) => product.id === selectedId.value) ?? null)
 
-watch([selectedId, direction, quantity, reason], () => { pendingRequestId.value = ''; error.value = '' })
-watch(selectedId, async (id) => {
+watch([selectedId, direction, quantity, reason], () => { pendingRequestId.value = ''; adjustmentError.value = '' })
+watch(selectedId, (id) => {
   movements.value = []
-  if (!id) return
-  loadingMovements.value = true
-  try { movements.value = (await merchantApi.movements(id)).items }
-  catch (reason) { error.value = reason instanceof Error ? reason.message : '库存流水加载失败。' }
-  finally { loadingMovements.value = false }
+  void loadMovements(id)
 })
+
+async function loadMovements(id = selectedId.value) {
+  const request = ++movementRequest
+  movementsError.value = ''
+  loadingMovements.value = Boolean(id)
+  if (!id) return
+  try {
+    const result = await merchantApi.movements(id)
+    if (request === movementRequest) movements.value = result.items
+  } catch (reason) {
+    if (request === movementRequest) movementsError.value = reason instanceof Error ? reason.message : '库存流水加载失败。'
+  } finally {
+    if (request === movementRequest) loadingMovements.value = false
+  }
+}
 
 async function load() {
   loading.value = true
   error.value = ''
   try {
     products.value = (await merchantApi.products()).items
-    if (!products.value.some((item) => item.id === selectedId.value)) selectedId.value = products.value[0]?.id || ''
+    if (products.value.some(item => item.id === selectedId.value)) void loadMovements()
+    else selectedId.value = products.value[0]?.id || ''
   } catch (reason) { error.value = reason instanceof Error ? reason.message : '无法加载库存数据。' }
   finally { loading.value = false }
 }
 
 async function saveMovement() {
-  if (!selected.value) return
-  if (!Number.isInteger(quantity.value) || quantity.value <= 0) { error.value = '请输入大于 0 的整数数量。'; return }
-  if (reason.value.trim().length < 3) { error.value = '请填写至少 3 个字符的调整原因。'; return }
-  if (direction.value === 'out' && quantity.value > selected.value.stock_quantity) { error.value = '出库数量不能超过当前库存。'; return }
+  if (!selected.value || saving.value || loading.value) return
+  if (!Number.isInteger(quantity.value) || quantity.value <= 0) { adjustmentError.value = '请输入大于 0 的整数数量。'; return }
+  if (reason.value.trim().length < 3) { adjustmentError.value = '请填写至少 3 个字符的调整原因。'; return }
+  if (direction.value === 'out' && quantity.value > selected.value.stock_quantity) { adjustmentError.value = '出库数量不能超过当前库存。'; return }
   saving.value = true
-  error.value = ''
+  adjustmentError.value = ''
   notice.value = ''
   const itemId = selected.value.id
   if (!pendingRequestId.value) pendingRequestId.value = crypto.randomUUID()
@@ -55,12 +73,12 @@ async function saveMovement() {
     const movement = await merchantApi.adjustStock(itemId, { request_id: pendingRequestId.value, delta: direction.value === 'in' ? quantity.value : -quantity.value, reason: reason.value.trim() })
     const item = products.value.find((product) => product.id === itemId)
     if (item) item.stock_quantity = movement.quantity_after
-    movements.value = (await merchantApi.movements(itemId)).items
-    notice.value = `库存已更新为 ${movement.quantity_after} 件，流水已记录。`
+    notice.value = `库存已更新为 ${movement.quantity_after} 件。`
     pendingRequestId.value = ''
     reason.value = ''
     quantity.value = 1
-  } catch (cause) { error.value = cause instanceof Error ? cause.message : '库存调整失败，可重试。' }
+    void loadMovements(itemId)
+  } catch (cause) { adjustmentError.value = cause instanceof Error ? cause.message : '库存调整失败，可重试。' }
   finally { saving.value = false }
 }
 
@@ -68,13 +86,111 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-flow"><div class="page-heading"><div><span class="eyebrow">INVENTORY · 库存中心</span><h1>库存管理</h1><p>查看商品余量，记录每一笔入库与出库。</p></div><button class="outline-button" type="button" @click="load"><AppIcon name="refresh" :size="17" />刷新库存</button></div>
-    <div class="page-explainer"><AppIcon name="info" :size="19" /><span>库存调整使用独立的管理接口，记录操作原因和前后数量；重复请求不会再次扣减。实际售卖订单扣库将在订单系统上线后接入。</span></div>
-    <div v-if="error" class="alert-error"><AppIcon name="info" :size="18" /><span>{{ error }}</span></div>
-    <div v-if="notice" class="success-notice"><AppIcon name="check" :size="18" />{{ notice }}</div>
-    <div class="inventory-layout"><section class="panel"><div class="panel-header"><div><span class="section-kicker">PRODUCT STOCK</span><h3>商品库存 <small>{{ products.length }} 件商品</small></h3></div></div><label class="filter-search inventory-filter"><AppIcon name="search" :size="18" /><input v-model="keyword" type="search" placeholder="搜索商品名称" /></label><div v-if="loading" class="state-placeholder">正在加载库存...</div><div v-else-if="filtered.length === 0" class="state-placeholder">暂无符合条件的商品。</div><div v-for="item in filtered" v-else :key="item.id" class="inventory-product" :class="{ 'inventory-product--active': item.id === selectedId }" role="button" tabindex="0" @click="selectedId = item.id" @keydown.enter="selectedId = item.id"><ProductVisual :name="item.name" :image-url="item.image_url" /><div class="inventory-product-name"><strong>{{ item.name }}</strong><small>SKU {{ item.sku }}</small></div><div class="inventory-product-quantity" :class="{ 'stock-low': item.stock_quantity <= 10 }"><strong>{{ item.stock_quantity }}</strong><small>件</small></div></div></section>
-      <div class="inventory-main"><section class="panel inventory-adjust-panel"><div class="panel-header"><div><span class="section-kicker">STOCK ADJUSTMENT</span><h3>库存调整</h3></div></div><div v-if="selected" class="inventory-adjust-body"><div class="stock-summary"><div><span>正在调整</span><strong>{{ selected.name }}</strong><small>{{ selected.unit }} · {{ selected.sku }}</small></div><div class="stock-summary-current"><span>当前库存</span><strong>{{ selected.stock_quantity }} <small>件</small></strong></div></div><div class="inventory-direction"><button type="button" :class="{ selected: direction === 'in' }" @click="direction = 'in'">＋ 入库</button><button type="button" :class="{ selected: direction === 'out' }" @click="direction = 'out'">－ 出库</button></div><form @submit.prevent="saveMovement"><div class="form-grid"><label class="form-field"><span>变动数量 *</span><input v-model.number="quantity" type="number" min="1" step="1" required /></label><label class="form-field"><span>调整原因 *</span><input v-model="reason" maxlength="160" required placeholder="例如：今日采收入库" /></label></div><button class="primary-button inventory-submit" type="submit" :disabled="saving">{{ saving ? '提交中...' : '确认库存调整' }}<AppIcon name="arrow" :size="17" /></button></form></div><div v-else class="state-placeholder">请选择左侧商品。</div></section>
-      <section class="panel"><div class="panel-header"><div><span class="section-kicker">STOCK HISTORY</span><h3>库存流水</h3></div></div><div v-if="loadingMovements" class="state-placeholder">正在加载流水...</div><div v-else-if="!movements.length" class="state-placeholder">暂无库存调整记录。</div><div v-else class="movement-list"><div v-for="movement in movements" :key="movement.id" class="movement-row"><span class="movement-sign" :class="movement.delta > 0 ? 'movement-sign--in' : 'movement-sign--out'">{{ movement.delta > 0 ? '+' : '−' }}</span><div><strong>{{ movement.reason }}</strong><small>{{ new Date(movement.created_at).toLocaleString('zh-CN') }} · {{ movement.quantity_before }} → {{ movement.quantity_after }} 件</small></div><b :class="movement.delta > 0 ? 'stock-normal' : 'stock-low'">{{ movement.delta > 0 ? '+' : '' }}{{ movement.delta }}</b></div></div></section></div>
-    </div><p class="page-footnote">每笔库存变更均写入数据库的 inventory_movements 审计表；请勿在生产环境直接修改商品库存字段。</p>
+  <div class="page-flow inventory-page">
+    <header class="page-heading">
+      <div><h1>库存管理</h1><p>查看商品余量，登记入库与出库。</p></div>
+      <button class="outline-button" type="button" :disabled="loading || saving" @click="load"><AppIcon name="refresh" :size="16" />刷新库存</button>
+    </header>
+    <div v-if="error" class="alert-error" role="alert"><AppIcon name="info" :size="18" /><span>{{ error }}</span></div>
+    <div v-if="notice" class="success-notice" role="status"><AppIcon name="check" :size="18" />{{ notice }}</div>
+    <div class="inventory-layout">
+      <section class="panel stock-catalog" aria-labelledby="stock-catalog-title">
+        <header class="panel-header"><h3 id="stock-catalog-title">商品库存 <small v-if="!loading">{{ filtered.length }} 件商品</small></h3></header>
+        <label class="filter-search inventory-filter"><AppIcon name="search" :size="17" /><input v-model="keyword" type="search" aria-label="搜索库存商品" placeholder="搜索商品名称或 SKU" /></label>
+        <div v-if="loading" class="state-placeholder">正在加载库存…</div>
+        <div v-else-if="!filtered.length" class="state-placeholder">暂无符合条件的商品。</div>
+        <div v-else class="stock-catalog-list">
+          <div class="stock-list-head"><span>商品信息</span><span>当前库存</span><span>库存状态</span></div>
+          <button v-for="item in filtered" :key="item.id" class="inventory-product" type="button"
+            :aria-pressed="item.id === selectedId" :disabled="saving" @click="selectedId = item.id">
+            <ProductVisual :name="item.name" :image-url="item.image_url" />
+            <span class="inventory-product-name"><strong>{{ item.name }}</strong><small>SKU {{ item.sku }}</small></span>
+            <span class="inventory-product-quantity" :class="{ 'stock-low': item.stock_quantity <= 10 }">
+              <strong>{{ item.stock_quantity }}</strong><small>件</small>
+            </span>
+            <span class="stock-chip" :class="{ low: item.stock_quantity <= 10 }">{{ item.stock_quantity === 0 ? '缺货' : item.stock_quantity <= 10 ? '偏低' : '充足' }}</span>
+          </button>
+        </div>
+      </section>
+
+      <div class="inventory-main">
+        <section class="panel inventory-adjust-panel" aria-labelledby="stock-adjust-title">
+          <header class="panel-header"><h3 id="stock-adjust-title">库存调整</h3></header>
+          <div v-if="selected" class="inventory-adjust-body">
+            <div class="stock-summary">
+              <div><strong>{{ selected.name }}</strong><small>{{ selected.unit }} · {{ selected.sku }}</small></div>
+              <div class="stock-summary-current"><span>当前库存</span><strong>{{ selected.stock_quantity }} <small>件</small></strong></div>
+            </div>
+            <div class="inventory-direction" role="group" aria-label="库存调整类型">
+              <button type="button" :class="{ selected: direction === 'in' }" :aria-pressed="direction === 'in'" :disabled="saving" @click="direction = 'in'">＋ 入库</button>
+              <button type="button" :class="{ selected: direction === 'out' }" :aria-pressed="direction === 'out'" :disabled="saving" @click="direction = 'out'">－ 出库</button>
+            </div>
+            <form @submit.prevent="saveMovement">
+              <div class="form-grid">
+                <label class="form-field"><span>变动数量 *</span><input v-model.number="quantity" type="number" min="1" step="1" required :disabled="saving" /></label>
+                <label class="form-field"><span>调整原因 *</span><input v-model="reason" maxlength="160" required placeholder="例如：今日采收入库" :disabled="saving" /></label>
+              </div>
+              <p v-if="adjustmentError" class="alert-error" role="alert">{{ adjustmentError }}</p>
+              <button class="primary-button inventory-submit" type="submit" :disabled="saving || loading">{{ saving ? '提交中…' : '确认库存调整' }}</button>
+            </form>
+          </div>
+          <div v-else class="state-placeholder">请选择需要调整的商品。</div>
+        </section>
+        <section class="panel" aria-labelledby="stock-history-title">
+          <header class="panel-header"><h3 id="stock-history-title">库存流水</h3><small v-if="selected" class="stock-history-product">{{ selected.name }}</small></header>
+          <div v-if="loadingMovements" class="state-placeholder" role="status">正在加载流水…</div>
+          <div v-else-if="movementsError" class="workspace-list-state" role="alert">
+            <strong>流水加载失败</strong><p>{{ movementsError }}</p>
+            <button class="outline-button" type="button" @click="loadMovements()">重新加载</button>
+          </div>
+          <div v-else-if="!movements.length" class="state-placeholder">{{ selected ? '该商品暂无库存调整记录。' : '请选择商品查看库存流水。' }}</div>
+          <div v-else class="table-scroller">
+            <table class="data-table stock-ledger"><thead><tr><th>时间</th><th>类型</th><th>变动</th><th>原因</th></tr></thead>
+              <tbody>
+                <tr v-for="movement in movements" :key="movement.id">
+                  <td>{{ new Date(movement.created_at).toLocaleString('zh-CN') }}</td>
+                  <td><span class="stock-chip" :class="{ low: movement.delta < 0 }">{{ movement.delta > 0 ? '入库' : '出库' }}</span></td>
+                  <td><strong>{{ movement.delta > 0 ? '+' : '' }}{{ movement.delta }}</strong><small>{{ movement.quantity_before }} → {{ movement.quantity_after }} 件</small></td>
+                  <td>{{ movement.reason }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
   </div>
 </template>
+
+<style scoped>
+.stock-list-head { display:grid; grid-template-columns:minmax(0,1fr) 76px 56px; gap:8px; padding:10px 10px; font-size:12px; font-weight:650; color:#666666; background:#f8f8fa; border-radius:8px; }
+.stock-list-head :not(:first-child) { text-align:center; }
+.stock-catalog-list .inventory-product { grid-template-columns:auto minmax(0,1fr) 76px 56px; }
+.stock-chip { justify-self:center; padding:3px 8px; border-radius:999px; color:#15803d; background:#ebf9f1; font-size:11px; font-weight:700; white-space:nowrap; }
+.stock-chip.low { color:#b45309; background:#fff6e5; }
+.stock-ledger { min-width:330px; }
+.stock-ledger td small { display:block; color:var(--muted); }
+
+.stock-catalog-list { padding: 0 12px 12px; }
+.stock-catalog-list .inventory-product {
+  width: 100%;
+  margin: 0 0 5px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink);
+  text-align: left;
+}
+.stock-catalog-list .inventory-product:hover { background: #f8f8fa; }
+.stock-catalog-list .inventory-product[aria-pressed="true"] { border-color: #d8dae3; background: var(--merchant-accent-soft); }
+.inventory-product-name strong, .inventory-product-quantity strong { color: var(--ink); }
+.inventory-product-name small, .inventory-product-quantity small { color: var(--muted); }
+.inventory-product-quantity.stock-low strong { color: #904919; }
+.inventory-adjust-body .stock-summary { background: #f8f8fa; border: 1px solid #ececf1; border-radius: 12px; }
+.stock-summary div :is(strong, small, span) { color: var(--ink); }
+.inventory-direction button { background: #fff; border-color: var(--border); color: var(--ink); border-radius: 6px; }
+.inventory-direction button.selected { background: var(--merchant-accent-soft); border-color: #d8dae3; color: var(--merchant-accent); }
+.stock-history-product { color: var(--muted); text-align: right; overflow-wrap: anywhere; }
+.inventory-adjust-body .alert-error { margin: 10px 0 0; }
+</style>

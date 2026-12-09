@@ -1,0 +1,15 @@
+FROM python:3.13-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /srv/xianlinji
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY alembic.ini .
+COPY alembic alembic
+COPY app app
+RUN useradd --create-home --uid 10001 app \
+    && install -d -o app -g app -m 0700 /srv/xianlinji/.private/product-images \
+        /srv/xianlinji/.private/live-replays /srv/xianlinji/.private/qualification-evidence
+ARG RELEASE_ID=local
+ENV XIANLINJI_PREPROD_RELEASE=${RELEASE_ID}
+USER app
+CMD ["uvicorn", "app.scripts.wechat_shop_preprod:app", "--host", "0.0.0.0", "--port", "8000"]

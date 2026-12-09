@@ -71,6 +71,14 @@ def review_image(product_id: uuid.UUID, db: DbSession, admin: PlatformAuth):
     return product_images.image_response(product.image_storage_key)
 
 
+@router.get("/{product_id}/gallery/{photo_id}")
+def review_gallery_image(product_id: uuid.UUID, photo_id: str, db: DbSession, admin: PlatformAuth):
+    product = _product(db, product_id)
+    if photo_id not in product.image_ids:
+        raise HTTPException(status_code=404, detail="商品图片不存在")
+    return product_images.image_response(photo_id + ".webp")
+
+
 @router.get("/{product_id}/events", response_model=list[ProductReviewEventOut])
 def product_history(product_id: uuid.UUID, db: DbSession, admin: PlatformAuth):
     _product(db, product_id)

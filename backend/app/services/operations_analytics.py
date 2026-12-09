@@ -13,7 +13,7 @@ from app.models.product import Product
 from app.models.refund import RefundRecord
 from app.models.store import Store
 from app.services.catalog import product_catalog, public_product_conditions
-from app.services.order_followup import shipment_blocked_by_after_sale
+from app.services.after_sales import shipment_blocked_by_after_sale
 
 EXAMPLE_LIMIT = 5
 MATURE_ORDER_HOURS = 48

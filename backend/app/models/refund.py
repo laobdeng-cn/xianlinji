@@ -21,6 +21,8 @@ class RefundRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="ck_refund_state",
         ),
         Index("ix_refund_records_state_created", "state", "created_at"),
+        Index("ix_refund_records_consumer_order", "consumer_order_id"),
+        Index("ix_refund_records_wechat_accepted", "wx_accepted_at"),
     )
     after_sale_request_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("after_sale_requests.id", ondelete="RESTRICT"), nullable=False,
@@ -37,6 +39,7 @@ class RefundRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     exception_code: Mapped[str | None] = mapped_column(String(120))
     requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    wx_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class RefundEvent(UUIDPrimaryKeyMixin, TimestampMixin, Base):

@@ -1,0 +1,165 @@
+"""Aggregate shipment records for the existing one-payment checkout model."""
+
+from collections import Counter
+from datetime import datetime, timezone
+from uuid import UUID
+
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.models.order import ConsumerOrder, MerchantOrder, OrderItem
+from app.models.user import User
+from app.models.wechat_shipping import WechatShippingReport
+from app.services.after_sales import shipped_or_remaining
+from app.services.wechat_open_shipping import WechatShippingError
+
+LOCAL_CARRIER = "商家配送"
+DISPATCHED = ("shipped", "completed")
+MAX_PACKAGES = 15
+
+
+def utc_now():
+    return datetime.now(timezone.utc)
+
+
+def ensure_reportable_checkout(total: int, local: int) -> None:
+    if not get_settings().wechat_shipping_enabled:
+        return
+    if total > MAX_PACKAGES:
+        raise HTTPException(422, f"本次结算最多支持 {MAX_PACKAGES} 家快递店铺，请分开下单")
+    if local and total > 1:
+        raise HTTPException(422, "预约本地配送的店铺需要单独结算，请调整勾选商品")
+
+
+def ensure_reportable_payment(db: Session, order_id: UUID) -> None:
+    if not get_settings().wechat_shipping_enabled:
+        return
+    count = func.count()
+    total, local = db.execute(select(count, count.filter(MerchantOrder.delivery_slot_id.is_not(None)))
+                              .where(MerchantOrder.consumer_order_id == order_id)).one()
+    ensure_reportable_checkout(total, local)
+
+
+def enqueue_shipping_report(db: Session, parent: ConsumerOrder) -> None:
+    """Called in the shipment transaction with the parent row already locked."""
+    if not get_settings().wechat_shipping_enabled:
+        return
+    db.flush()
+    if db.get(WechatShippingReport, parent.id) is None and dispatched_children(db, parent.id):
+        db.add(WechatShippingReport(order_id=parent.id))
+
+
+def dispatched_children(db: Session, order_id: UUID) -> list[MerchantOrder]:
+    children = db.scalars(select(MerchantOrder).where(MerchantOrder.consumer_order_id == order_id)
+                         .order_by(MerchantOrder.id)).all()
+    dispatched = []
+    for child in children:
+        if child.status in DISPATCHED:
+            dispatched.append(child)
+        else:
+            lines = db.scalars(select(OrderItem).where(OrderItem.merchant_order_id == child.id)).all()
+            if not lines or any(shipped_or_remaining(db, child, lines).values()):
+                return []
+    return dispatched
+
+
+def sync_view(db: Session, parent: ConsumerOrder | None) -> dict:
+    report = db.get(WechatShippingReport, parent.id) if parent and parent.status == "paid" else None
+    if report is not None:
+        return {"status": report.status, "synced_at": report.synced_at}
+    enabled = get_settings().wechat_shipping_enabled
+    return {"status": "waiting" if enabled and parent and parent.status == "paid" else "disabled",
+            "synced_at": None}
+
+
+def masked_receiver(phone: str) -> str | None:
+    suffix = "".join(char for char in phone if char in "0123456789")
+    return "****" + suffix[-4:] if len(suffix) >= 4 else None
+
+
+def report_payload(db: Session, order_id: UUID) -> dict:
+    order = db.get(ConsumerOrder, order_id)
+    user = db.get(User, order.user_id) if order else None
+    openid = user.wechat_openid if user else None
+    if (not order or order.status != "paid" or not order.wx_transaction_id or not order.paid_at
+            or not order.payment_initiated_at or not openid or openid.startswith("dev:")):
+        raise WechatShippingError("payment_identity_missing")
+    children = dispatched_children(db, order_id)
+    if not children:
+        raise WechatShippingError("fulfillment_incomplete")
+    local_count = sum(row.delivery_slot_id is not None and row.shipping_carrier == LOCAL_CARRIER for row in children)
+    if len(children) > MAX_PACKAGES or (local_count and len(children) > 1):
+        raise WechatShippingError("fulfillment_layout_unsupported")
+
+    items = db.execute(select(OrderItem.merchant_order_id, OrderItem.product_name_snapshot,
+                              func.coalesce(OrderItem.shipped_quantity, OrderItem.quantity))
+                       .where(OrderItem.merchant_order_id.in_([row.id for row in children]))
+                       .order_by(OrderItem.id))
+    descriptions: dict[UUID, list[str]] = {row.id: [] for row in children}
+    for child_id, name, quantity in items:
+        if quantity > 0:
+            descriptions[child_id].append(f"{name}×{quantity}")
+
+    packages = []
+    seen_waybills: set[tuple[str, str]] = set()
+    for child in children:
+        description = "、".join(descriptions[child.id])[:120]
+        if not description:
+            raise WechatShippingError("missing_package_items")
+        package: dict = {"item_desc": description}
+        if not local_count:
+            company, tracking = child.shipping_provider_code, child.shipping_tracking
+            if not company or not tracking:
+                raise WechatShippingError("courier_code_missing")
+            if (company, tracking) in seen_waybills:
+                raise WechatShippingError("duplicate_waybill")
+            seen_waybills.add((company, tracking))
+            package.update(express_company=company, tracking_no=tracking)
+            if company == "SF":
+                masked = masked_receiver(order.recipient_phone)
+                if not masked:
+                    raise WechatShippingError("receiver_contact_missing")
+                package["contact"] = {"receiver_contact": masked}
+        packages.append(package)
+
+    payload = {
+        "order_key": {"order_number_type": 2, "transaction_id": order.wx_transaction_id},
+        "logistics_type": 2 if local_count else 1, "delivery_mode": 1 if len(packages) == 1 else 2,
+        "shipping_list": packages, "payer": {"openid": openid},
+    }
+    if len(packages) > 1:
+        payload["is_all_delivered"] = True
+    return payload
+
+
+def remote_shipping_status(order_id: UUID, payload: dict, remote: dict) -> str:
+    if (remote.get("transaction_id") != payload["order_key"]["transaction_id"]
+            or remote.get("merchant_trade_no") != order_id.hex
+            or remote.get("openid") != payload["payer"]["openid"]):
+        raise WechatShippingError("remote_order_mismatch")
+    state = remote.get("order_state")
+    if type(state) is not int:
+        raise WechatShippingError("invalid_order_response", transient=True)
+    shipping = remote.get("shipping")
+    if isinstance(shipping, dict) and shipping.get("finish_shipping") is True and state in (2, 3, 4, 6):
+        if (shipping.get("logistics_type") != payload["logistics_type"]
+                or shipping.get("delivery_mode") != payload["delivery_mode"]):
+            raise WechatShippingError("remote_shipping_differs")
+        if payload["logistics_type"] == 1:
+            actual = shipping.get("shipping_list")
+            if not isinstance(actual, list) or any(
+                not isinstance(box, dict) or not isinstance(box.get("express_company"), str)
+                or not isinstance(box.get("tracking_no"), str) for box in actual
+            ):
+                raise WechatShippingError("remote_shipping_differs")
+            actual_waybills = Counter((box["express_company"], box["tracking_no"]) for box in actual)
+            expected_waybills = Counter((box["express_company"], box["tracking_no"]) for box in payload["shipping_list"])
+            if actual_waybills != expected_waybills:
+                raise WechatShippingError("remote_shipping_differs")
+        return "synced"
+    if state == 1 and (shipping is None or isinstance(shipping, dict) and not (
+            shipping.get("shipping_list") or shipping.get("finish_shipping"))):
+        return "unshipped"
+    raise WechatShippingError("remote_shipping_differs")

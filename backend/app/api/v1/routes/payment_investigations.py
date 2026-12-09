@@ -13,11 +13,13 @@ from sqlalchemy.orm import Session
 from app.core.security import get_current_platform_admin
 from app.db.session import get_db
 from app.models.order import ConsumerOrder
+from app.models.order_expiry_event import OrderExpiryEvent
 from app.models.payment_investigation import PaymentInvestigation
 from app.models.payment_notification import PaymentNotification
 from app.models.user import User
 from app.services.checkout import close_unpaid_order
-from app.services.payment_flow import TRANSIENT_EXCEPTIONS, apply_verified_payment, requires_manual_payment_review
+from app.services.payment_flow import TRANSIENT_EXCEPTIONS, apply_verified_payment, matches_order, requires_manual_payment_review
+from app.services.payment_status import QUERY_OUTCOMES
 from app.services.wechatpay import GatewayError, WechatPay
 
 router = APIRouter(prefix="/platform/payment-anomalies", tags=["平台支付异常对账"])
@@ -31,6 +33,7 @@ def result_item(order: ConsumerOrder) -> dict:
         "status": order.status, "total_amount": order.total_amount,
         "created_at": order.created_at,
         "payment_initiated": order.payment_initiated_at is not None,
+        "wechat_paid_at": order.wx_paid_at,
         "exception_code": order.payment_exception,
         # No delivery address, email, raw callback, API secrets, or openid.
     }
@@ -59,7 +62,7 @@ def anomalies(db: Db, admin: Admin, limit: int = Query(default=30, ge=1, le=100)
             {"id": e.id, "event_id": e.event_id, "reason": e.reason, "created_at": e.created_at}
             for e in unlinked
         ],
-        "note": "仅显示已验签异常；完整财务账单对账尚未接入。"
+        "note": "这里展示已验签的支付异常。每日账单明细可在平台交易账单对账中查看。"
     }
 
 
@@ -74,6 +77,9 @@ def anomaly_detail(order_id: uuid.UUID, db: Db, admin: Admin):
     notifications = db.scalars(select(PaymentNotification).where(
         PaymentNotification.consumer_order_id == order_id,
     ).order_by(PaymentNotification.created_at, PaymentNotification.id)).all()
+    checks = db.scalars(select(OrderExpiryEvent).where(
+        OrderExpiryEvent.consumer_order_id == order_id, OrderExpiryEvent.outcome.in_(QUERY_OUTCOMES),
+    ).order_by(OrderExpiryEvent.created_at.desc(), OrderExpiryEvent.id.desc()).limit(20)).all()
     return {
         **result_item(order),
         "investigations": [{
@@ -84,6 +90,10 @@ def anomaly_detail(order_id: uuid.UUID, db: Db, admin: Admin):
             "id": e.id, "event_id": e.event_id, "outcome": e.outcome,
             "reason": e.reason, "created_at": e.created_at,
         } for e in notifications],
+        "payment_checks": [{
+            "remote_state": row.remote_state, "result": row.outcome,
+            "reason": row.exception_code, "created_at": row.created_at,
+        } for row in checks],
     }
 
 
@@ -103,12 +113,12 @@ def signed_recheck(order_id: uuid.UUID, db: Db, admin: Admin):
     except GatewayError as exc:
         db.rollback()
         raise HTTPException(502, "微信支付查询失败，订单和库存保持不变") from exc
-    if remote.get("out_trade_no") != order.id.hex or remote.get("mchid") != gateway.mchid or remote.get("appid") != gateway.appid:
+    if not matches_order(order, gateway, remote):
         db.rollback()
         raise HTTPException(502, "微信支付返回的订单号或商户号不匹配，拒绝更新")
     state = str(remote.get("trade_state", ""))[:32]
     outcome = "needs_manual_review"
-    if state == "SUCCESS":
+    if state == "SUCCESS" or (state == "REFUND" and order.status == "paid"):
         outcome = apply_verified_payment(db, order, remote, merchant_id=gateway.mchid, appid=gateway.appid)
     elif state == "CLOSED" and order.status == "pending_payment" and order.payment_initiated_at:
         if not requires_manual_payment_review(order):

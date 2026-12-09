@@ -1,0 +1,42 @@
+logLevel: info
+logDestinations: [stdout]
+
+authMethod: http
+authHTTPAddress: http://api:8000/api/v1/internal/live/media-auth
+authHTTPExclude:
+  - action: api
+  - action: metrics
+  - action: pprof
+
+rtsp: no
+rtmp: yes
+rtmpAddress: :1935
+
+hls: yes
+hlsAddress: :8888
+hlsAlwaysRemux: yes
+hlsVariant: lowLatency
+hlsSegmentCount: 7
+hlsSegmentDuration: 1s
+hlsPartDuration: 250ms
+hlsAllowOrigins: ['*']
+
+webrtc: yes
+webrtcAddress: :8889
+webrtcAllowOrigins: ['*']
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: :8189
+
+srt: no
+
+paths:
+  all_others:
+    source: publisher
+    runOnAvailable: >
+      sh -c 'curl -sS --max-time 3 -X POST http://api:8000/api/v1/internal/live/media-event
+      -H "Content-Type: application/json"
+      -d "{\"path\":\"$MTX_PATH\",\"event\":\"ready\"}" >/dev/null || true'
+    runOnUnavailable: >
+      sh -c 'curl -sS --max-time 3 -X POST http://api:8000/api/v1/internal/live/media-event
+      -H "Content-Type: application/json"
+      -d "{\"path\":\"$MTX_PATH\",\"event\":\"not_ready\"}" >/dev/null || true'

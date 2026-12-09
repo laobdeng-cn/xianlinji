@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+from uuid import UUID
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -22,8 +23,27 @@ class Settings(BaseSettings):
     wechat_appsecret: SecretStr | None = None
     # Explicit opt-in for developer-only credentials on loopback; never production.
     consumer_dev_auth_enabled: bool = False
+    consumer_sms_gateway_url: str | None = None
+    consumer_sms_gateway_token: SecretStr | None = None
+    consumer_onboarding_enabled: bool = False
+    consumer_membership_open_enabled: bool = False
+    consumer_membership_days: int = Field(default=365, ge=1, le=3660)
+    consumer_points_enabled: bool = False
+    consumer_points_expiry_days: int = Field(default=365, ge=1, le=3660)
+    consumer_points_order_cap: int = Field(default=1000, ge=1, le=100000)
     # Real WeChat Pay is fail-closed until every credential and a public HTTPS callback is configured.
     wechat_pay_enabled: bool = False
+    wechat_shipping_enabled: bool = False
+    carrier_tracking_url: str | None = None
+    carrier_tracking_token: SecretStr | None = None
+    shipping_auto_receipt_days: int = Field(default=0, ge=0, le=60)
+    wechat_shop_credentials: SecretStr | None = None
+    wechat_shop_pilot_test_consumer_ids: list[UUID] = Field(default_factory=list)
+    affiliate_manual_payout_enabled: bool = False
+    affiliate_sandbox_payout_enabled: bool = False
+    affiliate_sandbox_channel_secret: SecretStr | None = None
+    affiliate_sandbox_channel_url: str | None = None
+    affiliate_wechat_payout_verify_enabled: bool = False
     wechat_pay_mchid: str | None = None
     wechat_pay_merchant_serial: str | None = None
     wechat_pay_private_key_path: str | None = None
@@ -36,6 +56,11 @@ class Settings(BaseSettings):
     # Merchant login is disabled until a strong key is set in backend/.env.
     jwt_secret: SecretStr | None = None
     jwt_access_minutes: int = Field(default=480, ge=15, le=1440)
+    # Dual-mode live streaming: local MediaMTX defaults; swap to cloud CDN URLs for production.
+    live_rtmp_publish_base: str = "rtmp://127.0.0.1:1935/live"
+    live_hls_public_base: str = "/live-hls/live"
+    live_whip_public_base: str = "/live-rtc/live"
+    live_media_webhook_secret: SecretStr | None = None
 
     model_config = SettingsConfigDict(
         env_file=BACKEND_DIR / ".env",

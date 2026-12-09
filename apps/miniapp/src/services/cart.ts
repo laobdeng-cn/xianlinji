@@ -1,104 +1,274 @@
-/**
- * Phase 5 cart: browser / WeChat local storage only.
- * Prices and inventory are refreshed from public API when the cart opens.
- * Creating orders / collecting payment is intentionally NOT implemented.
- */
-import { fetchProduct, type Product } from './api'
+/** Guest cart and account cart. Catalog and checkout remain authoritative for price and stock. */
+import { CatalogApiError, fetchProduct, fetchStore, type Product, type Store } from './api'
+import { fetchMe, newRequestId, request, token } from './consumer'
+
+export type ProductStock = 'available' | 'sold-out' | 'insufficient'
+export type CartAvailability = ProductStock | 'unlisted' | 'unchecked'
 
 export interface CartItem {
   productId: string
   storeId: string
+  categoryId?: string
   name: string
   unit: string
   price: string
+  listPrice?: string | null
+  origin?: string | null
   imageUrl: string | null
   stock: number
   quantity: number
-  available: boolean
+  availability: CartAvailability
+  selected?: boolean
 }
 const KEY = 'xianlinji:consumer-cart:v1'
-const MAX_QTY = 99
+const MERGE_KEY = 'xianlinji:consumer-cart-merge:v1'
+export const MAX_PURCHASE_QUANTITY = 99
 
-export function getCart(): CartItem[] {
+type CartMutation = 'merge' | 'add' | 'quantity' | 'select' | 'remove'
+type CartCommand = { product_id: string; quantity?: number; selected?: boolean }
+type CartReply = { items: { product_id: string; label: string; quantity: number; selected: boolean; product?: Product }[]; added: number }
+type GuestBatch = { id: string; owner: string; lines: CartCommand[] }
+let snapshot: { session: string; items: CartItem[] } | undefined
+let pending: Promise<unknown> = Promise.resolve()
+
+export const availabilityLabel: Record<Exclude<CartAvailability, 'available'>, string> = {
+  'sold-out': '已售罄',
+  unlisted: '已下架',
+  insufficient: '库存不足',
+  unchecked: '待核对库存',
+}
+
+export function productStock(stock: number, quantity: number): ProductStock {
+  if (stock <= 0) return 'sold-out'
+  return quantity > Math.min(stock, MAX_PURCHASE_QUANTITY) ? 'insufficient' : 'available'
+}
+
+export function purchaseLine(product: Product, quantity: number): CartItem {
+  return {
+    productId: product.id, storeId: product.store_id, categoryId: product.category_id, name: product.name,
+    unit: product.unit, price: product.price, listPrice: product.list_price,
+    origin: product.origin_place, imageUrl: product.image_urls?.[0] || product.image_url,
+    stock: product.stock_quantity, quantity, availability: productStock(product.stock_quantity, quantity),
+  }
+}
+
+function guestCart(): CartItem[] {
   try {
     const items: unknown = uni.getStorageSync(KEY)
     if (!Array.isArray(items)) return []
-    return items.filter((line): line is CartItem =>
+    return items.filter((line): line is CartItem & { available?: boolean } =>
       !!line && typeof line === 'object' &&
       typeof line.productId === 'string' &&
       typeof line.quantity === 'number' &&
       Number.isInteger(line.quantity) && line.quantity > 0 &&
       typeof line.price === 'string' && typeof line.name === 'string'
-    )
+    ).map(({ available, ...line }) => {
+      if (line.availability === 'unlisted' || line.availability === 'unchecked') return line
+      if (!Number.isFinite(line.stock) || (!line.availability && available === false)) {
+        return { ...line, availability:'unchecked' }
+      }
+      return { ...line, availability:productStock(line.stock, line.quantity) }
+    })
   } catch {
     return []
   }
 }
-function save(items: CartItem[]) {
+export function getCart(): CartItem[] {
+  const access = token()
+  return access ? (snapshot?.session === access ? snapshot.items : []) : guestCart()
+}
+function saveGuest(items: CartItem[]) {
   uni.setStorageSync(KEY, items)
   return items
 }
-export function addToCart(product: Product, count = 1) {
+
+function cartReply(access: string, value: CartReply) {
+  if (token() !== access) throw new Error('账号已切换，请重新加载购物车')
+  const items = value.items.map((row): CartItem => row.product
+    ? { ...purchaseLine(row.product, row.quantity), selected: row.selected }
+    : { productId: row.product_id, storeId: '', name: row.label, unit: '', price: '0.00', imageUrl: null,
+        stock: 0, quantity: row.quantity, selected: row.selected, availability: 'unlisted' })
+  snapshot = { session: access, items }
+  return { items, added: value.added }
+}
+
+function sendChange(operation: CartMutation, lines: CartCommand[], requestId = newRequestId()) {
+  return request<CartReply>('POST', '/api/v1/consumer/cart/changes', { operation, request_id: requestId, lines })
+}
+
+async function mergeGuest(access: string) {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+  let stored = uni.getStorageSync(MERGE_KEY) as GuestBatch | undefined
+  if (!stored?.lines?.length && !guestCart().length) return
+  const owner = (await fetchMe()).id
+  while (token() === access) {
+    const ids = new Set<string>()
+    const guests = guestCart().filter(line => {
+      if (!uuid.test(line.productId) || ids.has(line.productId)) return false
+      ids.add(line.productId)
+      return true
+    })
+    if (stored?.lines?.length && stored.id) {
+      if (stored.owner !== owner) break
+      await sendChange('merge', stored.lines, stored.id)
+      const merged = new Map(stored.lines.map(line => [line.product_id, line]))
+      saveGuest(guestCart().filter(line => {
+        const sent = merged.get(line.productId)
+        return !sent || sent.quantity !== Math.min(MAX_PURCHASE_QUANTITY, line.quantity) || sent.selected !== (line.selected !== false)
+      }))
+      uni.removeStorageSync(MERGE_KEY)
+      stored = undefined
+    } else if (guests.length) {
+      stored = { id: newRequestId(), owner, lines: guests.slice(0, 100).map(line => ({ product_id: line.productId,
+        quantity: Math.min(MAX_PURCHASE_QUANTITY, line.quantity), selected: line.selected !== false })) }
+      uni.setStorageSync(MERGE_KEY, stored)
+    } else break
+  }
+}
+
+function accountCart(access: string, operation?: CartMutation, lines: CartCommand[] = []) {
+  const task = pending.then(async () => {
+    if (token() !== access) throw new Error('账号已切换，请重新加载购物车')
+    await mergeGuest(access)
+    if (token() !== access) throw new Error('账号已切换，请重新加载购物车')
+    let result: CartReply | undefined
+    let added = 0
+    if (operation) {
+      for (let offset = 0; offset < lines.length; offset += 100) {
+        if (token() !== access) throw new Error('账号已切换，请重新加载购物车')
+        result = await sendChange(operation, lines.slice(offset, offset + 100))
+        added += result.added
+      }
+    }
+    if (result) return cartReply(access, { ...result, added })
+    result = await request<CartReply>('GET', '/api/v1/consumer/cart')
+    return cartReply(access, result)
+  })
+  pending = task.catch(() => {})
+  return task
+}
+
+export async function syncCart() {
+  const access = token()
+  return access ? (await accountCart(access)).items : guestCart()
+}
+
+export async function addToCart(product: Product, count = 1) {
   if (product.stock_quantity < 1) return false
+  const session = token()
+  if (session) return (await accountCart(session, 'add', [{ product_id: product.id,
+    quantity: Math.max(1, Math.min(MAX_PURCHASE_QUANTITY, Math.floor(count))) }])).added > 0
   const cart = getCart()
   const entry = cart.find(item => item.productId === product.id)
   const add = Math.max(1, Math.floor(count))
-  const max = Math.min(MAX_QTY, product.stock_quantity)
+  const max = Math.min(MAX_PURCHASE_QUANTITY, product.stock_quantity)
   if (entry) {
-    entry.quantity = Math.min(max, entry.quantity + add)
-    entry.price = product.price
-    entry.stock = product.stock_quantity
-    entry.imageUrl = product.image_url
-    entry.available = true
+    if (entry.quantity > max) {
+      Object.assign(entry, purchaseLine(product, entry.quantity))
+      saveGuest(cart)
+      return false
+    }
+    Object.assign(entry, purchaseLine(product, Math.min(max, entry.quantity + add)))
   } else {
-    cart.push({
-      productId: product.id,
-      storeId: product.store_id,
-      name: product.name,
-      unit: product.unit,
-      price: product.price,
-      imageUrl: product.image_url,
-      stock: product.stock_quantity,
-      quantity: Math.min(max, add),
-      available: true
-    })
+    cart.push(purchaseLine(product, Math.min(max, add)))
   }
-  save(cart)
+  saveGuest(cart)
   return true
 }
-export function setCartQuantity(id: string, quantity: number) {
+
+export async function addReorderedProducts(lines: { product: Product; quantity: number }[]) {
+  const access = token()
+  if (access) return (await accountCart(access, 'add', lines.map(line => ({ product_id: line.product.id, quantity: line.quantity })))).added
+  const cart = getCart()
+  let added = 0
+  for (const { product, quantity } of lines) {
+    const index = cart.findIndex(item => item.productId === product.id)
+    const previous = cart[index]
+    const current = previous?.quantity || 0
+    const next = Math.min(current + quantity, MAX_PURCHASE_QUANTITY, product.stock_quantity)
+    if (next <= current) continue
+    const line = { ...purchaseLine(product, next), selected: previous?.selected }
+    if (previous) cart[index] = line
+    else cart.push(line)
+    added += next - current
+  }
+  if (added) saveGuest(cart)
+  return added
+}
+export async function setCartQuantity(id: string, quantity: number) {
+  if (!Number.isFinite(quantity)) return getCart()
+  if (quantity <= 0) return removeFromCart(id)
+  const access = token()
+  if (access) return (await accountCart(access, 'quantity', [{ product_id: id,
+    quantity: Math.max(1, Math.min(MAX_PURCHASE_QUANTITY, Math.floor(quantity))) }])).items
   const cart = getCart()
   const item = cart.find(row => row.productId === id)
   if (!item) return cart
-  if (quantity <= 0) return save(cart.filter(row => row.productId !== id))
-  item.quantity = Math.max(1, Math.min(MAX_QTY, item.stock, Math.floor(quantity)))
-  return save(cart)
+  if (item.availability !== 'available' && item.availability !== 'insufficient') return cart
+  item.quantity = Math.max(1, Math.min(MAX_PURCHASE_QUANTITY, item.stock, Math.floor(quantity)))
+  item.availability = productStock(item.stock, item.quantity)
+  return saveGuest(cart)
 }
-export function removeFromCart(id: string) {
-  return save(getCart().filter(row => row.productId !== id))
+export async function removeFromCart(id: string) {
+  const access = token()
+  return access ? (await accountCart(access, 'remove', [{ product_id: id }])).items
+    : saveGuest(getCart().filter(row => row.productId !== id))
+}
+
+export async function setCartSelection(productIds: string[], selected: boolean) {
+  const ids = new Set(productIds)
+  const access = token()
+  return access ? (await accountCart(access, 'select', [...ids].map(product_id => ({ product_id, selected })))).items
+    : saveGuest(getCart().map(item => item.availability === 'available' && ids.has(item.productId) ? { ...item, selected } : item))
 }
 export function cartCount() {
   return getCart().reduce((sum, item) => sum + item.quantity, 0)
 }
+export function groupCartItems(items: CartItem[]) {
+  const grouped = new Map<string, CartItem[]>()
+  for (const item of items) {
+    const key = item.storeId || ''
+    const group = grouped.get(key)
+    if (group) group.push(item)
+    else grouped.set(key, [item])
+  }
+  return [...grouped].map(([storeId, items]) => ({ storeId, items }))
+}
+
+export async function loadCartStores(items: CartItem[]): Promise<Record<string, Store>> {
+  const ids = [...new Set(items.map(item => item.storeId).filter(Boolean))]
+  const stores = await Promise.allSettled(ids.map(id => fetchStore(id)))
+  return Object.fromEntries(stores.flatMap(result => result.status === 'fulfilled' ? [[result.value.id, result.value]] : []))
+}
+
+export async function loadCartStoreNames(items: CartItem[]) {
+  const stores = await loadCartStores(items)
+  return Object.fromEntries(Object.values(stores).map(store => [store.id, store.name]))
+}
+
 export function cartTotal(cart: CartItem[]) {
-  const cents = cart.filter(item => item.available).reduce((sum, item) =>
+  const cents = cart.filter(item => item.availability === 'available').reduce((sum, item) =>
     sum + Math.round(Number(item.price) * 100) * item.quantity, 0)
   return (cents / 100).toFixed(2)
 }
-export async function refreshCart() {
-  const current = getCart()
-  const next = await Promise.all(current.map(async (item) => {
+export async function refreshCart(productIds?: string[]) {
+  if (token()) return syncCart()
+  const requested = productIds ? new Set(productIds) : undefined
+  const lines = getCart().filter(item => !requested || requested.has(item.productId))
+  const checked = await Promise.all(lines.map(async (item) => {
     try {
-      const p = await fetchProduct(item.productId)
-      return {
-        ...item, storeId: p.store_id, name: p.name, price: p.price,
-        imageUrl: p.image_url, unit: p.unit, stock: p.stock_quantity,
-        available: p.stock_quantity > 0,
-        quantity: Math.min(item.quantity, Math.max(1, p.stock_quantity))
-      }
-    } catch {
-      return { ...item, available: false }
+      return [item.productId, await fetchProduct(item.productId)] as const
+    } catch (reason) {
+      if (reason instanceof CatalogApiError && reason.status === 404) return [item.productId, null] as const
+      throw reason
     }
   }))
-  return save(next)
+  const refreshed = new Map(checked)
+  if (token()) return syncCart()
+  return saveGuest(getCart().map(item => {
+    const latest = refreshed.get(item.productId)
+    if (latest === undefined) return item
+    if (latest === null) return { ...item, stock:0, availability:'unlisted' }
+    return { ...purchaseLine(latest, item.quantity), selected: item.selected }
+  }))
 }

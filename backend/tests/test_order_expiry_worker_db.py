@@ -4,21 +4,24 @@ import uuid
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from threading import Barrier, Event
 from unittest.mock import patch
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
-from app.api.v1.routes import payment_investigations
+from app.api.v1.routes import payment_investigations, payments
 from app.core.security import create_platform_access_token
 from app.db.session import SessionLocal
 from app.models.inventory_movement import InventoryMovement
 from app.models.order import ConsumerOrder, MerchantOrder
 from app.models.order_expiry_event import OrderExpiryEvent
+from app.models.payment_notification import PaymentNotification
 from app.models.product import Product
 from app.models.user import User
 from app.scripts.expire_orders import run_once
 from app.services.payment_flow import apply_verified_payment
+from app.services.payment_status import scan_pending_payments
 from app.services.wechatpay import GatewayError
 from test_phase6b_db import PaymentFulfillmentDatabaseTests
 
@@ -80,6 +83,116 @@ class OrderExpiryWorkerDatabaseTests(unittest.TestCase):
             "mchid": "CI_MCH", "appid": "CI_APP", "trade_state": state,
         } for state in states]
         return FakeGateway(responses)
+
+    def refresh(self, order, headers=None):
+        return self.client.post(f"/api/v1/consumer/orders/{order['id']}/payment-status/refresh",
+                                headers=self.headers if headers is None else headers)
+
+    def test_refresh_is_owner_only_and_deduplicates_provider_calls(self):
+        order = self.order()
+        gateway = self.flow(order["id"], "USERPAYING")
+        with patch.object(payments, "WechatPay", return_value=gateway):
+            self.assertEqual(self.refresh(order, self.other_headers).status_code, 404)
+            self.assertEqual(self.refresh(order, {}).status_code, 401)
+            self.assertEqual(self.refresh(order).json()["retry_after_seconds"], 0)
+            self.assertEqual(gateway.queried, 0)
+            self.make_overdue(order["id"], initiated=True)
+            start = Barrier(2)
+
+            def concurrent_refresh(_):
+                start.wait(timeout=5)
+                return self.refresh(order)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                responses = list(pool.map(concurrent_refresh, range(2)))
+        for response in responses:
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertTrue(response.json()["order"]["payment_pending_confirmation"])
+            self.assertFalse(response.json()["order"]["payment_requires_review"])
+            self.assertGreater(response.json()["retry_after_seconds"], 0)
+        self.assertEqual(gateway.queried, 1)
+        self.assertEqual(len(self.attempts(order["id"])), 1)
+        self.assertEqual(self.stock(self.products[0]), 3)
+
+    def test_automatic_preexpiry_lookup_applies_delayed_payment(self):
+        order = self.order()
+        gateway = FakeGateway([self.paid_provider_data(order["id"])])
+        with SessionLocal() as db:
+            row = db.get(ConsumerOrder, uuid.UUID(order["id"]))
+            row.payment_initiated_at = datetime.now(timezone.utc) - timedelta(minutes=2)
+            db.commit()
+        self.assertEqual(scan_pending_payments(1, gateway_factory=lambda: gateway), {"paid": 1})
+        self.assertEqual(scan_pending_payments(1, gateway_factory=lambda: gateway), {})
+        self.assertEqual(gateway.queried, 1)
+        saved = self.refresh(order).json()
+        self.assertEqual(saved["order"]["status"], "paid")
+        self.assertEqual(saved["order"]["stores"][0]["status"], "awaiting_fulfillment")
+        self.assertEqual(saved["retry_after_seconds"], 0)
+
+    def test_refresh_preserves_unknown_and_amount_mismatch(self):
+        order = self.order()
+        self.make_overdue(order["id"], initiated=True)
+        invalid = self.paid_provider_data(order["id"], amount=2400)
+        gateway = FakeGateway([GatewayError("network timeout"), invalid])
+        with patch.object(payments, "WechatPay", return_value=gateway):
+            unresolved = self.refresh(order)
+            self.assertEqual(unresolved.status_code, 200, unresolved.text)
+            self.assertTrue(unresolved.json()["order"]["payment_pending_confirmation"])
+            self.assertFalse(unresolved.json()["order"]["payment_requires_review"])
+            with SessionLocal() as db:
+                event, = db.scalars(select(OrderExpiryEvent).where(
+                    OrderExpiryEvent.consumer_order_id == uuid.UUID(order["id"]),
+                )).all()
+                self.assertEqual(event.exception_code, "payment_query_failed")
+                event.created_at -= timedelta(minutes=2)
+                db.commit()
+            mismatch = self.refresh(order)
+            self.assertEqual(mismatch.status_code, 200, mismatch.text)
+            self.assertEqual(mismatch.json()["order"]["status"], "pending_payment")
+            self.assertTrue(mismatch.json()["order"]["payment_requires_review"])
+        gateway = self.flow(order["id"], "CLOSED")
+        result = run_once(target_order_id=uuid.UUID(order["id"]), gateway_factory=lambda: gateway)
+        self.assertEqual(result["held"], 1)
+        self.assertEqual(self.current(order["id"]).payment_exception, "amount_mismatch")
+        self.assertEqual(self.stock(self.products[0]), 3)
+
+    def test_refresh_racing_expiry_and_repeated_callback_only_applies_once(self):
+        order = self.order()
+        self.make_overdue(order["id"], initiated=True)
+        signed = self.paid_provider_data(order["id"])
+        gateway = FakeGateway([signed])
+        querying, allow_result = Event(), Event()
+        query = gateway.query
+
+        def pause(trade):
+            querying.set()
+            if not allow_result.wait(6):
+                raise AssertionError("timed out waiting for concurrent expiry")
+            return query(trade)
+
+        gateway.query = pause
+        gateway.decode_callback = lambda *_: ("late-callback-" + order["id"], signed)
+        with patch.object(payments, "WechatPay", return_value=gateway), ThreadPoolExecutor(max_workers=2) as pool:
+            refresh = pool.submit(self.refresh, order)
+            try:
+                self.assertTrue(querying.wait(5))
+                expiry_gateway = self.flow(order["id"], "CLOSED")
+                expiry = run_once(target_order_id=uuid.UUID(order["id"]), gateway_factory=lambda: expiry_gateway)
+                self.assertEqual(expiry["expired"], 0)
+                self.assertEqual(expiry_gateway.queried, 0)
+                callback = pool.submit(self.client.post, "/api/v1/payments/wechat/notify")
+            finally:
+                allow_result.set()
+            self.assertEqual(refresh.result(timeout=6).json()["order"]["status"], "paid")
+            self.assertEqual(callback.result(timeout=6).status_code, 204)
+            self.assertEqual(self.client.post("/api/v1/payments/wechat/notify").status_code, 204)
+        self.assertEqual(self.stock(self.products[0]), 3)
+        self.assertEqual([row.outcome for row in self.attempts(order["id"])], ["payment_query_paid"])
+        with SessionLocal() as db:
+            rows = db.scalars(select(PaymentNotification).where(
+                PaymentNotification.consumer_order_id == uuid.UUID(order["id"]),
+            )).all()
+            self.assertEqual([row.outcome for row in rows], ["duplicate"])
 
     def test_uninitiated_expired_and_stock_released_once(self):
         order = self.order()

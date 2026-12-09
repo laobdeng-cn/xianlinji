@@ -1,0 +1,16 @@
+.review-page { --ui-header-background:#f9fcfa; min-height:100vh; color:#202820; background:linear-gradient(#edf6ed,#f5f6f5 255px); }
+.review-body { position:relative; display:flex; flex-direction:column; gap:clamp(9px,2.6vw,15px); margin-top:-2px; padding-inline:var(--ui-gutter); }
+.review-panel { min-width:0; padding:var(--ui-card-pad); border-radius:14px; background:#fff; box-shadow:0 4px 13px #28522e09; }
+.review-heading { display:flex; align-items:baseline; justify-content:space-between; gap:5px 8px; flex-wrap:wrap; margin-bottom:5px; }
+.review-heading text:first-child { color:#202920; font-size:clamp(15px,4.15vw,18px); font-weight:820; }
+.review-muted { color:#5c6a61; font-size:clamp(11px,3.15vw,13px); line-height:1.45; }
+.review-primary, .review-outline, .review-secondary { display:flex; align-items:center; justify-content:center; gap:6px; min-width:0; min-height:44px; margin:0; padding:6px 10px; border:1px solid transparent; border-radius:28px; font-size:clamp(13px,3.7vw,16px); font-weight:780; line-height:1.2; }
+.review-primary { background:linear-gradient(105deg,#27811f,#196a13); color:#fff; }
+.review-primary[disabled], .review-outline[disabled] { background:#e9eee7; color:#526051; border-color:transparent; }
+.review-outline { border-color:#759d70; color:#236f25; background:#fff; }
+.review-secondary { background:#edf6e8; color:#246e25; }
+.review-footer { position:fixed; z-index:20; inset:auto 0 0; display:flex; align-items:center; gap:8px; padding:8px var(--ui-gutter) calc(8px + var(--ui-safe-bottom)); border-top:1px solid #edf2ed; background:#fcfdfc; }
+.review-footer .review-primary,.review-footer .review-secondary,.review-footer .review-outline { flex:1; }
+.review-pill { display:inline-flex; align-items:center; justify-content:center; padding:3px 8px; border-radius:18px; background:#eaf6e4; color:#286a28; font-size:clamp(11px,3vw,13px); line-height:1.35; font-weight:740; }
+.review-empty { text-align:center; }
+.review-empty .review-secondary { width:max-content; margin:10px auto 0; }

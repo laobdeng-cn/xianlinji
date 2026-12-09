@@ -8,12 +8,15 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
 from app.core.consumer_auth import get_current_consumer
 from app.db.session import get_db
 from app.models.order import ConsumerOrder
 from app.models.user import User
+from app.schemas.consumer import PaymentStatusRefreshOut
+from app.services.checkout import snapshot
 from app.services.payment_flow import apply_verified_payment, amount_cents, is_unattempted_payment, log_unknown_notification
+from app.services.payment_status import check_pending_payment, retry_after
+from app.services.shipping_reports import ensure_reportable_payment
 from app.services.wechatpay import GatewayError, WechatPay, configured
 
 
@@ -42,6 +45,7 @@ def initiate_wechat_payment(order_id: uuid.UUID, db: Db, user: Auth):
         raise HTTPException(409, "订单已发起过支付或状态已变化，请先进行查单/对账")
     if order.expires_at <= datetime.now(timezone.utc) + timedelta(seconds=90):
         raise HTTPException(409, "订单即将到期，请重新下单")
+    ensure_reportable_payment(db, order.id)
     try:
         cents = amount_cents(order.total_amount)
     except ValueError as exc:
@@ -49,11 +53,30 @@ def initiate_wechat_payment(order_id: uuid.UUID, db: Db, user: Auth):
     # Commit the reservation marker BEFORE network I/O. If request times out,
     # the order is held for remote reconciliation and cannot release stock.
     order.payment_initiated_at = datetime.now(timezone.utc)
+    order.wx_pay_mchid, order.wx_pay_appid = gateway.mchid, gateway.appid
     db.commit()
     try:
         return gateway.prepay(order.id.hex, cents, user.wechat_openid, order.expires_at)
     except GatewayError as exc:
         raise HTTPException(502, "微信预支付结果不确定；库存已保留，需先查单后再处理") from exc
+
+
+@router.post("/consumer/orders/{order_id}/payment-status/refresh", response_model=PaymentStatusRefreshOut)
+def refresh_payment_status(order_id: uuid.UUID, db: Db, user: Auth):
+    order = db.scalar(select(ConsumerOrder).where(
+        ConsumerOrder.id == order_id, ConsumerOrder.user_id == user.id,
+    ).with_for_update())
+    if order is None:
+        raise HTTPException(404, "订单不存在")
+    cooldown = 0
+    if order.status == "pending_payment" and order.payment_initiated_at is not None:
+        cooldown = retry_after(db, order)
+        if not cooldown:
+            check_pending_payment(db, order, WechatPay)
+            db.commit()
+            if order.status == "pending_payment":
+                cooldown = retry_after(db, order)
+    return {"order": snapshot(db, order, history_limit=1), "retry_after_seconds": cooldown}
 
 
 @router.post("/payments/wechat/notify", status_code=204)

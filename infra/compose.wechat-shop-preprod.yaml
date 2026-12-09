@@ -1,0 +1,168 @@
+name: xianlinji-wechat-shop-preprod
+
+x-app: &app
+  image: xianlinji-wechat-shop-preprod-api:${PILOT_RELEASE:-local}
+  build:
+    context: ../backend
+    dockerfile: Dockerfile.preprod
+    args:
+      RELEASE_ID: ${PILOT_RELEASE:-local}
+  networks: [internal]
+  environment:
+    XIANLINJI_PREPROD_SIMULATED: "1"
+    XIANLINJI_PILOT_HOLD_ORDERS: "${PILOT_HOLD_ORDERS:-0}"
+    POSTGRES_USER: pilot
+    POSTGRES_PASSWORD: only-local-wechat-shop-pilot-postgres
+    POSTGRES_DB: ${PILOT_DB:-pilot}
+    POSTGRES_HOST: postgres
+    POSTGRES_PORT: "5432"
+    REDIS_URL: redis://redis:6379/${PILOT_CACHE:-0}
+    JWT_SECRET: only-local-wechat-shop-pilot-jwt-example-key-0123456789
+    WECHAT_SHOP_CREDENTIALS: '{"10000000-0000-4000-8000-000000000001":{"appid":"wx0123456789abcdef","appsecret":"local-preview-shop-synthetic-credential"}}'
+    WECHAT_APPID: ""
+    WECHAT_APPSECRET: ""
+    WECHAT_PAY_ENABLED: "false"
+    WECHAT_SHIPPING_ENABLED: "false"
+    CONSUMER_DEV_AUTH_ENABLED: "false"
+    AFFILIATE_MANUAL_PAYOUT_ENABLED: "false"
+    AFFILIATE_SANDBOX_PAYOUT_ENABLED: "false"
+    LIVE_RTMP_PUBLISH_BASE: "rtmp://127.0.0.1:${PILOT_RTMP_PORT:-1935}/live"
+    LIVE_HLS_PUBLIC_BASE: "/live-hls/live"
+    LIVE_WHIP_PUBLIC_BASE: "/live-rtc/live"
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    networks: [internal]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pilot
+      POSTGRES_PASSWORD: only-local-wechat-shop-pilot-postgres
+      POSTGRES_DB: pilot
+    volumes: [postgres_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pilot -d pilot"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    networks: [internal]
+    restart: unless-stopped
+    volumes: [redis_data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    <<: *app
+    depends_on:
+      postgres: { condition: service_healthy }
+    command: ["alembic", "upgrade", "head"]
+
+  seed:
+    <<: *app
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    command: ["python", "-m", "app.scripts.wechat_shop_preprod", "seed"]
+
+  api:
+    <<: *app
+    volumes:
+      - catalog_media:/srv/xianlinji/.private/product-images
+      - live_replay_media:/srv/xianlinji/.private/live-replays
+      - qualification_evidence:/srv/xianlinji/.private/qualification-evidence
+    restart: unless-stopped
+    depends_on:
+      seed: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8000/health/dependencies', timeout=3).close()"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  sync:
+    <<: *app
+    restart: unless-stopped
+    depends_on:
+      seed: { condition: service_completed_successfully }
+    command: ["python", "-m", "app.scripts.wechat_shop_preprod", "sync", "--poll", "${PILOT_SYNC_POLL:-5}", "--max-batches", "1"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.scripts.wechat_shop_preprod", "worker-health"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  alerts:
+    <<: *app
+    restart: unless-stopped
+    depends_on:
+      seed: { condition: service_completed_successfully }
+    command: ["python", "-m", "app.scripts.monitor_wechat_shop", "--watch", "--poll", "5"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.scripts.wechat_shop_preprod", "alert-health"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  maintenance:
+    <<: *app
+    restart: unless-stopped
+    depends_on:
+      seed: { condition: service_completed_successfully }
+    command: ["python", "-m", "app.scripts.consumer_maintenance", "--watch", "--interval", "60"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.scripts.consumer_maintenance", "--health"]
+      interval: 15s
+      timeout: 5s
+      retries: 15
+      start_period: 15s
+
+  mediamtx:
+    image: xianlinji-mediamtx:v1.22.1
+    build:
+      context: .
+      dockerfile: Dockerfile.mediamtx
+    restart: unless-stopped
+    networks: [internal, edge]
+    depends_on:
+      api: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${PILOT_RTMP_PORT:-1935}:1935"
+      - "127.0.0.1:${PILOT_WEBRTC_PORT:-8189}:8189/udp"
+      - "127.0.0.1:${PILOT_WEBRTC_PORT:-8189}:8189/tcp"
+
+  web:
+    image: xianlinji-wechat-shop-preprod-web:${PILOT_RELEASE:-local}
+    build:
+      context: ../apps/merchant-admin
+      dockerfile: Dockerfile.preprod
+      args:
+        RELEASE_ID: ${PILOT_RELEASE:-local}
+    restart: unless-stopped
+    networks: [internal, edge]
+    depends_on:
+      api: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${PILOT_PORT:-18080}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/health/dependencies"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+networks:
+  internal: { internal: true }
+  edge: {}
+
+volumes:
+  postgres_data: {}
+  redis_data: {}
+  catalog_media: {}
+  live_replay_media: {}
+  qualification_evidence: {}

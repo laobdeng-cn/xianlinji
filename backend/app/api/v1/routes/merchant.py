@@ -5,7 +5,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from pydantic import ValidationError
 from redis.exceptions import RedisError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -25,7 +26,7 @@ from app.models.user import User
 from app.schemas.catalog import Page
 from app.schemas.merchant import (
     InventoryMovementOut, LoginIn, MerchantProductOut, MerchantProfileOut, ProductReviewEventOut,
-    ProductCreateIn, ProductUpdateIn, StockAdjustIn, TokenOut,
+    ProductCreateIn, ProductGalleryIn, ProductUpdateIn, StockAdjustIn, TokenOut,
 )
 
 
@@ -221,10 +222,10 @@ def upload_product_image(product_id: uuid.UUID, db: DbSession, auth: MerchantAut
         db.commit()
     except Exception:
         db.rollback()
-        (product_images.IMAGE_DIR / key).unlink(missing_ok=True)
+        product_images.discard_image(key)
         raise
     if previous:
-        (product_images.IMAGE_DIR / previous).unlink(missing_ok=True)
+        product_images.discard_image(previous)
     db.refresh(product)
     return product
 
@@ -235,6 +236,60 @@ def my_product_image(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
     if not product.image_storage_key:
         raise HTTPException(status_code=404, detail="商品没有已上传的图片")
     return product_images.image_response(product.image_storage_key)
+
+
+@router.get("/products/{product_id}/gallery/{photo_id}")
+def my_gallery_image(product_id: uuid.UUID, photo_id: str, db: DbSession, auth: MerchantAuth):
+    product = _my_product(db, auth.merchant.id, product_id)
+    if photo_id not in product.image_ids:
+        raise HTTPException(status_code=404, detail="商品图片不存在")
+    return product_images.image_response(photo_id + ".webp")
+
+
+@router.put("/products/{product_id}/gallery", response_model=MerchantProductOut)
+def save_product_gallery(
+    product_id: uuid.UUID, db: DbSession, auth: MerchantAuth, layout: str = Form(..., max_length=2048),
+    files: list[UploadFile] | None = File(None),
+):
+    product = _my_product(db, auth.merchant.id, product_id, lock=True)
+    if product.review_status == "pending":
+        raise HTTPException(status_code=409, detail="商品审核期间不能修改相册")
+    try:
+        payload = ProductGalleryIn.model_validate_json(layout)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail="相册至少保留 1 张、最多 6 张图片") from exc
+    current = product.image_ids
+    if payload.expected != current:
+        raise HTTPException(status_code=409, detail="相册已被修改，请刷新后重新编辑")
+    retained = [photo_id for photo_id in payload.order if photo_id != "new"]
+    uploads = files or []
+    if (len(set(retained)) != len(retained) or not set(retained).issubset(current)
+            or payload.order.count("new") != len(uploads)):
+        raise HTTPException(status_code=422, detail="相册顺序与图片不匹配")
+    if payload.order == current:
+        return product
+
+    new_keys = []
+    try:
+        for upload in uploads:
+            new_keys.append(product_images.save_product_image(upload))
+        keys = iter(new_keys)
+        final = [next(keys) if photo_id == "new" else photo_id + ".webp" for photo_id in payload.order]
+        if product.review_status == "approved":
+            _invalidate_approval(db, product, auth.user.id, "商家修改了已审核商品相册")
+        product.image_storage_key = final[0]
+        product.gallery_storage_keys = final[1:]
+        product.image_url = f"/api/v1/products/{product.id}/image"
+        db.commit()
+    except Exception:
+        db.rollback()
+        for key in new_keys:
+            product_images.discard_image(key)
+        raise
+    for photo_id in set(current) - set(retained):
+        product_images.discard_image(photo_id + ".webp")
+    db.refresh(product)
+    return product
 
 
 @router.post("/products/{product_id}/submit-review", response_model=MerchantProductOut)

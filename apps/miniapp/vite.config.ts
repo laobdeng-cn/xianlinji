@@ -8,7 +8,16 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:8000',
+        target: process.env.XIANLINJI_H5_API_TARGET || 'http://127.0.0.1:8000',
+        changeOrigin: true,
+        ws: true
+      },
+      '/live-hls': {
+        target: process.env.XIANLINJI_H5_API_TARGET || 'http://127.0.0.1:8000',
+        changeOrigin: true
+      },
+      '/live-rtc': {
+        target: process.env.XIANLINJI_H5_API_TARGET || 'http://127.0.0.1:8000',
         changeOrigin: true
       }
     }

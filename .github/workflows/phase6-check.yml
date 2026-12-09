@@ -1,4 +1,4 @@
-name: Phase 6 backend contracts and miniapp build
+name: CI Backend, Miniapp & Admin Consoles
 
 on:
   push:
@@ -25,8 +25,19 @@ jobs:
       - run: python -m compileall -q app alembic
       - run: python -m unittest discover -s tests -p 'test_phase6_schemas.py' -v
       - run: python -m unittest discover -s tests -p 'test_product_preview.py' -v
+      - run: python -m unittest discover -s tests -p 'test_wechat_trade_bills.py' -v
+      - run: python -m unittest discover -s tests -p 'test_wechat_fund_bills.py' -v
       - run: python -m unittest discover -s tests -p 'test_phase6b_payment_crypto.py' -v
-      - run: python -m pytest -q tests/test_merchant_api.py tests/test_product_review_api.py tests/test_qualification_api.py
+      - run: >-
+          python -m pytest -q
+          tests/test_merchant_api.py
+          tests/test_product_review_api.py
+          tests/test_qualification_api.py
+          tests/test_wechat_open_shipping.py
+          tests/test_consumer_access.py
+          tests/test_storefront_test_login.py
+          tests/test_wechat_shop_real_preflight.py
+
   miniapp:
     runs-on: ubuntu-latest
     defaults:
@@ -40,8 +51,29 @@ jobs:
           cache: npm
           cache-dependency-path: apps/miniapp/package-lock.json
       - run: npm ci
+      - run: npm test
       - run: npm run type-check
       - run: npm run build:mp-weixin
+      - name: Enforce WeChat miniapp main-package size budget (< 2MB)
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          root = "dist/build/mp-weixin"
+          pages_cfg = json.load(open("src/pages.json", encoding="utf-8"))
+          subpkgs = tuple(pkg["root"].rstrip("/") + "/" for pkg in pages_cfg.get("subPackages", []))
+          main_bytes = 0
+          for dirpath, _, filenames in os.walk(root):
+              for fn in filenames:
+                  full = os.path.join(dirpath, fn)
+                  rel = os.path.relpath(full, root).replace("\\", "/")
+                  if any(rel.startswith(sp) for sp in subpkgs):
+                      continue
+                  main_bytes += os.path.getsize(full)
+          print(f"mp-weixin main package size (excluding {len(subpkgs)} subPackages): {main_bytes:,} B ({main_bytes / (1024 * 1024):.2f} MB)")
+          if main_bytes >= 2_000_000:
+              print("ERROR: Main package exceeds WeChat 2,000,000 B limit!", file=sys.stderr)
+              sys.exit(1)
+          PY
 
   orders-integration:
     runs-on: ubuntu-latest
@@ -86,8 +118,10 @@ jobs:
         with:
           python-version: '3.13'
           cache: pip
-          cache-dependency-path: backend/requirements.txt
-      - run: python -m pip install -r requirements.txt
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt
       - run: python -m alembic upgrade head
       - run: python -m unittest discover -s tests -p 'test_phase6_db.py' -v
       - run: python -m unittest discover -s tests -p 'test_phase6b_db.py' -v
@@ -99,6 +133,22 @@ jobs:
           XIANLINJI_E2E_TESTS: '1'
       - run: python -m unittest discover -s tests -p 'test_phase7_analytics_db.py' -v
       - run: python -m unittest discover -s tests -p 'test_phase7_1_insights_db.py' -v
+      - run: python -m unittest discover -s tests -p 'test_local_delivery_db.py' -v
+      - run: python -m unittest discover -s tests -p 'test_wechat_shipping_db.py' -v
+      - run: python -m unittest discover -s tests -p 'test_affiliate_db.py' -v
+      - run: python -m unittest discover -s tests -p 'test_live_db.py' -v
+      - run: python -m unittest discover -s tests -p 'test_live_room_db.py' -v
+      - run: python -m unittest discover -s tests -p 'test_withdrawals_db.py' -v
+      - run: python -m unittest discover -s tests -p 'test_wechat_trade_bills_db.py' -v
+      - run: python -m unittest discover -s tests -p 'test_wechat_trade_bill_reviews_db.py' -v
+      - run: python -m unittest discover -s tests -p 'test_wechat_fund_bills_db.py' -v
+      - run: python -m unittest discover -s tests -p 'test_item_refunds_db.py' -v
+      - run: >-
+          python -m pytest -q
+          tests/test_business_closure_db.py
+          tests/test_phase2_governance_db.py
+          tests/test_consumer_onboarding_db.py
+          tests/test_consumer_phone_db.py
 
   merchant-admin:
     runs-on: ubuntu-latest

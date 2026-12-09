@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none">
+  <defs>
+    <linearGradient id="secShieldGrad" x1="8" y1="6" x2="40" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EE3844"/>
+      <stop offset="100%" stop-color="#C81927"/>
+    </linearGradient>
+  </defs>
+  <path d="M24 5.5L9.5 11.2v11.6c0 9.8 6.1 17.6 14.5 20.2 8.4-2.6 14.5-10.4 14.5-20.2V11.2L24 5.5z" fill="url(#secShieldGrad)"/>
+  <path d="M17.5 24.4l4.5 4.5 9-9.4" stroke="#FFFFFF" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

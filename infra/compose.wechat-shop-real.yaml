@@ -1,0 +1,158 @@
+name: xianlinji-wechat-shop-real
+
+x-app: &app
+  image: xianlinji-wechat-shop-real-api:${REAL_RELEASE:-local}
+  build:
+    context: ../backend
+    dockerfile: Dockerfile.preprod
+    args:
+      RELEASE_ID: ${REAL_RELEASE:-local}
+  env_file: "${XIANLINJI_REAL_ENV_FILE:?Set the dedicated real-trial env file}"
+  environment:
+    XIANLINJI_PREPROD_SIMULATED: "0"
+    CONSUMER_DEV_AUTH_ENABLED: "false"
+    AFFILIATE_MANUAL_PAYOUT_ENABLED: "false"
+    AFFILIATE_SANDBOX_PAYOUT_ENABLED: "false"
+    WECHAT_SHIPPING_ENABLED: ${WECHAT_SHIPPING_ENABLED:-false}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set the dedicated PostgreSQL password}
+    POSTGRES_USER: shoptrial
+    POSTGRES_DB: shoptrial
+    POSTGRES_HOST: postgres
+    POSTGRES_PORT: "5432"
+    REDIS_URL: redis://redis:6379/0
+  networks: [data]
+
+x-payment-keys: &payment-keys
+  - type: bind
+    source: ${REAL_KEYS_DIR:-../backend/.private/wechat-shop-real-keys}
+    target: /run/wechat-pay
+    read_only: true
+    bind:
+      create_host_path: false
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    networks: [data]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: shoptrial
+      POSTGRES_DB: shoptrial
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set the dedicated PostgreSQL password}
+    volumes: [postgres_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U shoptrial -d shoptrial"]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+
+  redis:
+    image: redis:8-alpine
+    networks: [data]
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redis_data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+
+  migrate:
+    <<: *app
+    depends_on:
+      postgres: { condition: service_healthy }
+    command: ["sh", "-ec", "python -m app.scripts.check_wechat_shop_real --runtime-guard && alembic upgrade head"]
+
+  api:
+    <<: *app
+    networks: [data, egress]
+    volumes:
+      - type: bind
+        source: ${REAL_KEYS_DIR:-../backend/.private/wechat-shop-real-keys}
+        target: /run/wechat-pay
+        read_only: true
+        bind:
+          create_host_path: false
+      - catalog_media:/srv/xianlinji/.private/product-images
+      - live_replay_media:/srv/xianlinji/.private/live-replays
+      - qualification_evidence:/srv/xianlinji/.private/qualification-evidence
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    restart: unless-stopped
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health/dependencies', timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  sync:
+    <<: *app
+    networks: [data, egress]
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+    command: ["python", "-m", "app.scripts.sync_wechat_shop", "--watch"]
+
+  alerts:
+    <<: *app
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+    command: ["python", "-m", "app.scripts.monitor_wechat_shop", "--watch"]
+
+  expiry:
+    <<: *app
+    networks: [data, egress]
+    volumes: *payment-keys
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+    command: ["python", "-m", "app.scripts.expire_orders", "--apply", "--watch"]
+
+  maintenance:
+    <<: *app
+    networks: [data, egress]
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+    command: ["python", "-m", "app.scripts.consumer_maintenance", "--watch", "--interval", "60"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.scripts.consumer_maintenance", "--health"]
+      interval: 15s
+      timeout: 5s
+      retries: 15
+      start_period: 15s
+
+  web:
+    image: xianlinji-wechat-shop-real-web:${REAL_RELEASE:-local}
+    build:
+      context: ../apps/merchant-admin
+      dockerfile: Dockerfile.preprod
+      args:
+        RELEASE_ID: ${REAL_RELEASE:-local}
+    networks: [data, edge]
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${REAL_PORT:-18081}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/health/dependencies"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+networks:
+  data: { internal: true }
+  egress: {}
+  edge: {}
+
+volumes:
+  postgres_data: {}
+  redis_data: {}
+  catalog_media: {}
+  live_replay_media: {}
+  qualification_evidence: {}

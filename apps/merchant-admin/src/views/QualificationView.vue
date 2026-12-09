@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppIcon from '../components/AppIcon.vue'
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { merchantApi, merchantSession } from '../api/merchant'
@@ -83,13 +84,18 @@ onMounted(load)
 
 <template>
   <div class="page-flow qualification-page">
-    <div class="page-heading"><div><span class="eyebrow">BUSINESS VERIFICATION · 商家资质</span><h1>商家资质认证</h1><p>提交真实经营主体资料，由独立平台审核员人工审核。</p></div><span class="data-badge">{{ statusNames[state?.qualification_status ?? 'unverified'] }}</span></div>
-    <div class="qualification-callout"><strong>公开展示与商品上架须先通过审核</strong><p>审核前可维护商品草稿和库存，但店铺与商品不会显示在公开销售列表。身份材料仅供认证审核，不能通过公开链接访问。</p></div>
+    <div class="page-heading"><div><h1>商家资质认证</h1><p>提交真实经营主体资料，由独立平台审核员人工审核。</p></div></div>
+    <div class="qualification-banner" :class="{ verified: state?.qualification_status === 'approved' }">
+      <span class="qualification-emblem"><AppIcon :name="state?.qualification_status === 'approved' ? 'check' : 'shield'" :size="25" /></span>
+      <div><strong>{{ statusNames[state?.qualification_status ?? 'unverified'] }}</strong>
+        <p>{{ state?.qualification_status === 'approved' ? '已通过经营资质审核，可提交商品上架申请。' : '通过经营资质审核后可在小程序公开店铺和商品。' }}</p>
+      </div>
+    </div>
     <div v-if="error" class="alert-error" role="alert">{{ error }} <button type="button" @click="load">重试</button></div>
     <div v-if="notice" class="success-notice">{{ notice }}</div>
     <div v-if="loading" class="panel state-placeholder">正在加载商家认证信息...</div>
     <template v-else>
-      <section v-if="canStart" class="panel qualification-panel"><div class="panel-header"><div><span class="section-kicker">NEW APPLICATION</span><h3>{{ current ? '重新申请认证' : '建立资质申请' }}</h3></div></div>
+      <section v-if="canStart" class="panel qualification-panel"><div class="panel-header"><div><h3>{{ current ? '重新申请认证' : '建立资质申请' }}</h3></div></div>
         <form class="qualification-form" @submit.prevent="create"><div class="form-grid">
           <label class="form-field"><span>经营主体类型 *</span><select v-model="form.entity_type" required><option value="farmer">个人农户 / 农场</option><option value="sole_proprietor">个体工商户</option><option value="company">企业</option></select></label>
           <label class="form-field"><span>主体名称 / 真实姓名 *</span><input v-model="form.legal_name" minlength="2" maxlength="150" required placeholder="填写登记主体名称" /></label>
@@ -99,17 +105,33 @@ onMounted(load)
           <label class="form-field form-field--wide"><span>经营或生产地址 *</span><input v-model="form.business_address" minlength="5" maxlength="255" required placeholder="填写具体经营地点" /></label>
         </div><div class="modal-actions"><button class="primary-button" :disabled="busy" type="submit">{{ busy ? '正在保存...' : '创建申请并上传材料' }}</button></div></form>
       </section>
-      <section v-else-if="current" class="panel qualification-panel"><div class="panel-header"><div><span class="section-kicker">APPLICATION STATUS</span><h3>本次认证：{{ statusNames[current.status] }}</h3></div><span class="category-chip">{{ current.legal_name }}</span></div>
+      <section v-else-if="current" class="panel qualification-panel"><div class="panel-header"><div><h3>本次认证：{{ statusNames[current.status] }}</h3></div><span class="category-chip">{{ current.legal_name }}</span></div>
         <div class="qualification-content"><div class="qual-summary"><span>主体类型：{{ current.entity_type === 'farmer' ? '个人农户 / 农场' : current.entity_type === 'company' ? '企业' : '个体工商户' }}</span><span>负责人：{{ current.contact_name }}</span><span>提交时间：{{ current.submitted_at ? new Date(current.submitted_at).toLocaleString('zh-CN') : '未提交' }}</span></div>
           <div v-if="current.review_note" class="qualification-callout" :class="{ 'qualification-callout--warn': current.status === 'rejected' }"><strong>平台审核意见</strong><p>{{ current.review_note }}</p></div>
           <h3>资质证明材料</h3><p class="qualification-helper">PDF / PNG / JPG，单份最大 8MB。需要负责人身份证明及对应主体的经营证明。</p>
+          <div class="qualification-materials">
           <div v-for="type in requiredDocuments" :key="type" class="qualification-file-row">
+            <AppIcon name="shield" :size="28" />
             <div><strong>{{ labels[type] }}</strong><small>{{ current.documents.find((doc) => doc.document_type === type)?.original_filename || '尚未上传' }}</small></div>
             <div class="qualification-actions"><button v-if="current.documents.some((doc) => doc.document_type === type)" type="button" class="outline-button" @click="download(current, current.documents.find((doc) => doc.document_type === type)!.id)">下载查看</button><button v-if="current.status === 'draft' && current.documents.some((doc) => doc.document_type === type)" type="button" class="outline-button" :disabled="busy" @click="removeDocument(current, current.documents.find((doc) => doc.document_type === type)!.id)">移除</button><label v-if="current.status === 'draft' && !current.documents.some((doc) => doc.document_type === type)" class="upload-button"><input type="file" accept=".pdf,.jpg,.jpeg,.png" :disabled="busy" @change="upload(type, $event)" />选择文件</label></div>
+          </div>
           </div><div v-if="current.status === 'draft'" class="modal-actions"><button type="button" class="primary-button" :disabled="busy || !current.documents.some((doc) => doc.document_type === 'identity_proof') || !current.documents.some((doc) => doc.document_type === requiredProof)" @click="submit">确认提交审核 →</button></div>
         </div>
       </section>
-      <section v-if="state?.applications.length" class="panel qualification-panel"><div class="panel-header"><div><span class="section-kicker">AUDIT TRAIL</span><h3>申请与审核记录</h3></div></div><div class="qualification-content"><div v-for="application in state.applications" :key="application.id" class="qualification-history"><strong>{{ application.legal_name }}</strong><span>{{ statusNames[application.status] }}</span><small>{{ application.submitted_at ? new Date(application.submitted_at).toLocaleString('zh-CN') : '草稿' }}</small><p v-if="application.review_note">审核意见：{{ application.review_note }}</p></div></div></section>
+      <section v-if="state?.applications.length" class="panel qualification-panel"><div class="panel-header"><div><h3>申请与审核记录</h3></div></div><div class="qualification-content"><div v-for="application in state.applications" :key="application.id" class="qualification-history"><strong>{{ application.legal_name }}</strong><span>{{ statusNames[application.status] }}</span><small>{{ application.submitted_at ? new Date(application.submitted_at).toLocaleString('zh-CN') : '草稿' }}</small><p v-if="application.review_note">审核意见：{{ application.review_note }}</p></div></div></section>
     </template><p class="page-footnote"><RouterLink to="/store" class="text-link">返回店铺信息</RouterLink> · 提交的证明材料包含敏感信息，请勿在商品图片或公开店铺资料中发布。</p>
   </div>
 </template>
+
+
+<style scoped>
+.qualification-banner { display:flex; align-items:center; gap:14px; min-height:72px; padding:14px 18px; border:1px solid #fde4b2; border-radius:14px; background:#fff9eb; color:#92540d; }
+.qualification-banner.verified { background:#ebf9f1; border-color:#ccefd8; color:#15803d; }
+.qualification-banner p { margin:4px 0 0; font-size:13px; color:inherit; opacity:0.88; }
+.qualification-banner strong { font-size:16px; }
+.qualification-emblem { flex:none; display:grid; place-items:center; width:42px; height:42px; border-radius:50%; background:#f59e0b; color:#ffffff; }
+.qualification-banner.verified .qualification-emblem { background:#16a34a; }
+.qualification-materials { display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:10px; }
+.qualification-materials .qualification-file-row { display:grid; align-content:start; align-items:start; gap:8px; min-width:0; padding:12px; margin:0; background:#fafafa; border:1px solid #ececf1; border-radius:10px; color:#1a1a1a; }
+.qualification-materials .qualification-file-row svg { color:#dc2430; }
+</style>

@@ -28,6 +28,18 @@ class TokenOut(BaseModel):
 
 class MerchantStoreOut(StoreOut):
     status: Literal["draft", "active", "inactive"]
+    uploaded_logo: bool = False
+    uploaded_cover: bool = False
+
+
+class StoreProfileIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    description: str | None = Field(default=None, max_length=5000)
+    province: str | None = Field(default=None, max_length=80)
+    city: str | None = Field(default=None, max_length=80)
+    district: str | None = Field(default=None, max_length=80)
+    address_line: str | None = Field(default=None, max_length=255)
 
 
 class MerchantProfileOut(BaseModel):
@@ -60,6 +72,14 @@ class MerchantProductOut(BaseModel):
     review_submitted_at: datetime | None
     reviewed_at: datetime | None
     has_image: bool = False
+    image_ids: list[str] = Field(default_factory=list)
+
+
+class ProductGalleryIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected: list[str] = Field(max_length=6)
+    order: list[str] = Field(min_length=1, max_length=6)
 
 
 class ProductCreateIn(BaseModel):

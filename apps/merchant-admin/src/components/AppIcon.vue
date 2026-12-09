@@ -3,6 +3,8 @@ import { computed } from 'vue'
 const props = withDefaults(defineProps<{ name: string; size?: number }>(), { size: 20 })
 const paths: Record<string, string[]> = {
   plus: ['M12 5v14', 'M5 12h14'],
+  close: ['m6 6 12 12', 'M18 6 6 18'],
+  image: ['M3 4h18v16H3z', 'M8 10h.01', 'm3 17 5-4 4 3 4-5 5 6'],
   grid: ['M3 3h8v8H3z', 'M13 3h8v8h-8z', 'M3 13h8v8H3z', 'M13 13h8v8h-8z'],
   bag: ['M4 8h16l-1.4 13H5.4z', 'M9 9V6a3 3 0 0 1 6 0v3'],
   package: ['m12 2 9 5-9 5-9-5 9-5z', 'M3 7v10l9 5 9-5V7', 'M12 12v10'],
@@ -22,7 +24,17 @@ const paths: Record<string, string[]> = {
   check: ['m20 6-11 11-5-5'],
   menu: ['M4 6h16', 'M4 12h16', 'M4 18h16'],
   sparkle: ['m12 3 1.6 5.4L19 10l-5.4 1.6L12 17l-1.6-5.4L5 10l5.4-1.6z', 'M19 17v4', 'M17 19h4'],
+  video: ['M4 7h10v10H4z', 'm14 10 6-3v10l-6-3'],
+  shield: ['M12 22s7-3.5 7-9V5l-7-3-7 3v8c0 5.5 7 9 7 9Z', 'm9 12 2 2 4-4'],
+  logout: ['M10 4H4v16h6', 'M9 12h11', 'm16 8 4 4-4 4'],
   clock: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20', 'M12 6v6l4 2'],
+  home: ['M3 10.5 12 3l9 7.5', 'M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5', 'M9 21v-6h6v6'],
+  basket: ['M5 10h14l-1.5 9.5a1.5 1.5 0 0 1-1.48 1.25H7.98A1.5 1.5 0 0 1 6.5 19.5L5 10Z', 'M8.5 10 11 4.5', 'M15.5 10 13 4.5', 'M9.5 14.5h5'],
+  headset: ['M4 13a8 8 0 0 1 16 0', 'M4 13v4a2 2 0 0 0 2 2h1v-6H6a2 2 0 0 0-2 2Z', 'M20 13v4a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2Z', 'M18 19a3 3 0 0 1-3 3h-2'],
+  warning: ['M12 3.5 21 19a1.5 1.5 0 0 1-1.3 2.25H4.3A1.5 1.5 0 0 1 3 19L12 3.5Z', 'M12 9.5v4.5', 'M12 17h.01'],
+  bolt: ['M13 2 4.5 13H12l-1 9 8.5-11H12l1-9Z'],
+  download: ['M12 4v11', 'm7.5 10.5 4.5 4.5 4.5-4.5', 'M4 19h16'],
+  award: ['M12 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12Z', 'M8.5 14.2 7 22l5-2.5L17 22l-1.5-7.8'],
 }
 const segments = computed(() => paths[props.name] ?? paths.grid ?? [])
 </script>

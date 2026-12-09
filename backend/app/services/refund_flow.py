@@ -9,8 +9,15 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.models.after_sales import AfterSaleRequest
 from app.models.order import ConsumerOrder
 from app.models.refund import RefundEvent, RefundRecord
+from app.services.affiliate import reverse_refunded_commission
+from app.services.affiliate_settlement import lock_child_promoters
+from app.services.consumer_points import reconcile_refund_points
+from app.services.consumer_inbox import sale_message
+from app.services.shipping_reports import enqueue_shipping_report
+from app.services.wechat_time import provider_time
 
 PROVIDER_STATES = {"PROCESSING": "processing", "SUCCESS": "succeeded",
                    "CLOSED": "closed", "ABNORMAL": "abnormal"}
@@ -28,6 +35,7 @@ def refund_snapshot(db: Session, row: RefundRecord | None) -> dict | None:
         "amount": f"{row.refund_cents / 100:.2f}",
         "status": row.state, "exception_code": row.exception_code,
         "requested_at": row.requested_at,
+        "wechat_accepted_at": row.wx_accepted_at,
         "verified_at": row.verified_at,
         "events": [{"id": e.id, "source": e.source, "action": e.action,
                     "created_at": e.created_at} for e in events],
@@ -63,7 +71,9 @@ def apply_refund_evidence(db: Session, record: RefundRecord, order: ConsumerOrde
             or not isinstance(amount, dict)
             or type(amount.get("refund")) is not int or amount["refund"] != record.refund_cents
             or type(amount.get("total")) is not int or amount["total"] != record.total_cents
-            or amount.get("currency") != "CNY"
+            # The JSAPI refund callback has no currency field. The matched original
+            # payment and submitted refund have already been validated as CNY.
+            or amount.get("currency", "CNY" if source == "callback" else None) != "CNY"
             or (mchid is not None and data.get("mchid") != mchid)):
         record.exception_code = "refund_provider_payload_mismatch"
         add_refund_event(db, record, source, "verification_required", actor, event_id,
@@ -83,6 +93,8 @@ def apply_refund_evidence(db: Session, record: RefundRecord, order: ConsumerOrde
         record.exception_code = "refund_terminal_state_conflict"
         add_refund_event(db, record, source, "verification_required", actor, event_id)
         return False
+    if source == "query" and record.wx_accepted_at is None:
+        record.wx_accepted_at = provider_time(data.get("create_time"))
     if (source == "query" and record.state == target
             and record.wx_refund_id == wx_refund_id
             and record.exception_code is None):
@@ -92,7 +104,16 @@ def apply_refund_evidence(db: Session, record: RefundRecord, order: ConsumerOrde
     record.wx_refund_id = wx_refund_id
     record.state = target
     if target == "succeeded":
-        record.verified_at = record.verified_at or datetime.now(timezone.utc)
+        if record.verified_at is None:
+            record.verified_at = datetime.now(timezone.utc)
+            claim = db.get(AfterSaleRequest, record.after_sale_request_id)
+            if claim is not None:
+                lock_child_promoters(db, claim.merchant_order_id)
+                reverse_refunded_commission(db, order.id, record.after_sale_request_id, record.refund_cents)
+                db.flush()
+                reconcile_refund_points(db, order, claim)
+                sale_message(db, order, claim, "settled", "退款已完成", f"支付渠道已确认退款 ¥{claim.requested_amount}。")
+                enqueue_shipping_report(db, order)
     record.exception_code = None
     add_refund_event(db, record, source, target, actor, event_id)
     return True

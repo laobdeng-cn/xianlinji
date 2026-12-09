@@ -18,10 +18,12 @@ from app.models.after_sales import AfterSaleRequest
 from app.models.order import ConsumerOrder, MerchantOrder
 from app.models.refund import RefundEvent, RefundRecord
 from app.models.user import User
-from app.services.order_followup import after_sale_snapshot
+from app.services.after_sales import MAX_REFUNDS_PER_PAYMENT
+from app.services.order_followup import after_sale_items, after_sale_snapshot
 from app.services.payment_flow import amount_cents
 from app.services.refund_flow import add_refund_event, apply_refund_evidence, refund_snapshot
 from app.services.wechatpay import GatewayError, WechatPay
+from app.services.wechat_time import provider_time
 
 platform_router = APIRouter(prefix="/platform/refunds", tags=["平台退款处理"])
 callback_router = APIRouter(prefix="/payments/wechat", tags=["微信退款结果通知"])
@@ -104,6 +106,7 @@ def refund_queue(db: Db, admin: Admin, limit: int = Query(default=50, ge=1, le=1
             "merchant_order_id": ticket.merchant_order_id,
             "store_name": child.store_name_snapshot,
             "requested_amount": str(ticket.requested_amount),
+            "items": after_sale_items(db, ticket.id),
             "reviewed_at": ticket.reviewed_at,
             "refund": refund_snapshot(db, db.scalar(select(RefundRecord).where(
                 RefundRecord.after_sale_request_id == ticket.id,
@@ -115,9 +118,10 @@ def refund_queue(db: Db, admin: Admin, limit: int = Query(default=50, ge=1, le=1
 
 @platform_router.get("/{request_id}")
 def refund_detail(request_id: uuid.UUID, db: Db, admin: Admin):
-    _ids_for_case(db, request_id)
+    _, child_id = _ids_for_case(db, request_id)
     ticket = db.get(AfterSaleRequest, request_id)
-    return after_sale_snapshot(db, ticket)
+    child = db.get(MerchantOrder, child_id)
+    return {**after_sale_snapshot(db, ticket), "store_name": child.store_name_snapshot}
 
 
 @platform_router.post("/{request_id}/submit")
@@ -155,14 +159,25 @@ def submit_refund(request_id: uuid.UUID, db: Db, admin: Admin):
         total = amount_cents(parent.total_amount)
     except ValueError as exc:
         raise HTTPException(409, "退款金额无效") from exc
-    if cents > total:
-        raise HTTPException(409, "退款金额超过原交易金额")
+    now = datetime.now(timezone.utc)
+    # The parent lock serializes submissions across all stores sharing the payment.
+    count, reserved, latest = db.execute(select(
+        func.count(RefundRecord.id),
+        func.sum(RefundRecord.refund_cents).filter(RefundRecord.state != "closed"),
+        func.max(RefundRecord.requested_at),
+    ).where(RefundRecord.consumer_order_id == parent.id)).one()
+    if count >= MAX_REFUNDS_PER_PAYMENT:
+        raise HTTPException(409, "原支付订单已达到退款笔数上限")
+    if cents + (reserved or 0) > total:
+        raise HTTPException(409, "累计已退和待确认的金额将超过原交易金额")
+    if latest and latest > now - timedelta(minutes=1):
+        raise HTTPException(409, "同一笔支付的两次退款需间隔 1 分钟，请稍后再发起")
     record = RefundRecord(
         after_sale_request_id=ticket.id, consumer_order_id=parent.id,
         out_refund_no="XLJ" + ticket.id.hex,
         original_transaction_id=parent.wx_transaction_id,
         refund_cents=cents, total_cents=total,
-        state="submitting", requested_at=datetime.now(timezone.utc),
+        state="submitting", requested_at=now,
     )
     db.add(record)
     db.flush()
@@ -193,11 +208,14 @@ def submit_refund(request_id: uuid.UUID, db: Db, admin: Admin):
                 locked.state = "verification_required"
                 locked.exception_code = "submission_response_mismatch"
                 add_refund_event(db, locked, "platform", "verification_required", admin.id)
-        elif locked.state in ("submitting", "verification_required"):
-            locked.state = "processing"
-            locked.wx_refund_id = result["refund_id"]
-            locked.exception_code = None
-            add_refund_event(db, locked, "platform", "processing", admin.id, note="accepted_not_settled")
+        elif locked.wx_refund_id is None or locked.wx_refund_id == result["refund_id"]:
+            if locked.wx_accepted_at is None:
+                locked.wx_accepted_at = provider_time(result.get("create_time"))
+            if locked.state in ("submitting", "verification_required"):
+                locked.state = "processing"
+                locked.wx_refund_id = result["refund_id"]
+                locked.exception_code = None
+                add_refund_event(db, locked, "platform", "processing", admin.id, note="accepted_not_settled")
     return {"refund": refund_snapshot(db, record),
             "note": "申请受理不代表退款成功，请等待微信回调或通过官方查单确认"}
 

@@ -79,7 +79,7 @@ def store_performance(db: Session, lo, hi, store_id: uuid.UUID | None, limit: in
     paid_sub = (select(
         MerchantOrder.store_id.label("sid"),
         func.count(MerchantOrder.id).label("paid_count"),
-        func.sum(MerchantOrder.subtotal_amount).label("gmv"),
+        func.sum(MerchantOrder.subtotal_amount + MerchantOrder.delivery_fee).label("gmv"),
     ).join(ConsumerOrder, ConsumerOrder.id == MerchantOrder.consumer_order_id)
       .where(*paid_in_window(lo, hi))
       .group_by(MerchantOrder.store_id).subquery())
@@ -200,7 +200,7 @@ def build_insights(db: Session, start: date | None, end: date | None,
           .where(MerchantOrder.store_id == store_id,
                  MerchantOrder.created_at >= lo, MerchantOrder.created_at < hi)).one()
         paid_count, gross = _count_and_sum(db, select(
-            func.count(MerchantOrder.id), func.sum(MerchantOrder.subtotal_amount),
+            func.count(MerchantOrder.id), func.sum(MerchantOrder.subtotal_amount + MerchantOrder.delivery_fee),
         ).join(ConsumerOrder, ConsumerOrder.id == MerchantOrder.consumer_order_id)
           .where(MerchantOrder.store_id == store_id, *paid_in_window(lo, hi)))
 
@@ -221,7 +221,7 @@ def build_insights(db: Session, start: date | None, end: date | None,
                       .where(*paid_in_window(lo, hi)).group_by(paid_time))
     else:
         trend_stmt = (select(paid_time, func.count(MerchantOrder.id),
-                             func.sum(MerchantOrder.subtotal_amount))
+                             func.sum(MerchantOrder.subtotal_amount + MerchantOrder.delivery_fee))
                       .join(ConsumerOrder, ConsumerOrder.id == MerchantOrder.consumer_order_id)
                       .where(MerchantOrder.store_id == store_id, *paid_in_window(lo, hi))
                       .group_by(paid_time))

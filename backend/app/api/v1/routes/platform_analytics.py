@@ -112,11 +112,11 @@ def aggregate(db: Session, start: date | None, end: date | None, threshold: int)
 
     store_rows = db.execute(select(
         Store.id, Store.name,
-        func.count(MerchantOrder.id), func.sum(MerchantOrder.subtotal_amount),
+        func.count(MerchantOrder.id), func.sum(MerchantOrder.subtotal_amount + MerchantOrder.delivery_fee),
     ).join(MerchantOrder, MerchantOrder.store_id == Store.id)
       .join(ConsumerOrder, ConsumerOrder.id == MerchantOrder.consumer_order_id)
       .where(*paid).group_by(Store.id, Store.name)
-      .order_by(func.sum(MerchantOrder.subtotal_amount).desc(), Store.id).limit(8)).all()
+      .order_by(func.sum(MerchantOrder.subtotal_amount + MerchantOrder.delivery_fee).desc(), Store.id).limit(8)).all()
     top_stores = [{"id": str(store_id), "name": name, "paid_orders": count,
                    "gmv": money(amount)} for store_id, name, count, amount in store_rows]
 
@@ -155,7 +155,7 @@ def aggregate(db: Session, start: date | None, end: date | None, threshold: int)
         "window": {
             "start": first.isoformat(), "end": last.isoformat(),
             "timezone": "Asia/Shanghai", "generated_at": datetime.now(timezone.utc).isoformat(),
-            "note": "成交额按可信支付时间，退款额按可信退款确认时间；二者可能属于不同原交易周期。此处为运营资金流指标，不是微信结算账单或利润。",
+            "note": "成交额按可信支付时间，退款额按可信退款确认时间；二者可能属于不同原交易周期。总成交额和店铺成交额含配送费，商品销售额按商品行金额统计。资金结算以微信账单为准。",
         },
         "summary": {
             "created_orders": sum(lifecycle.values()), "paid_orders": paid_count,

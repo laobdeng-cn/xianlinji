@@ -1,6 +1,7 @@
 """Isolated product moderation and photo tests with no developer database writes."""
 
 import io
+import json
 import os
 import uuid
 
@@ -189,3 +190,79 @@ def test_platform_admin_cannot_review_own_product(context):
     self_reviewer = login(client, "grower@demo.invalid", "grower-pass-1234", platform=True)
     assert client.post(f"/api/v1/platform/products/{product_id}/review", headers=self_reviewer,
                        json={"decision": "approved"}).status_code == 403
+
+
+def test_gallery_order_is_audited_and_upload_is_atomic(context):
+    client, ids, _ = context
+    merchant = login(client, "grower@demo.invalid", "grower-pass-1234")
+    reviewer = login(client, "moderator@demo.invalid", "moderator-pass-1234", platform=True)
+    outsider = login(client, "neighbor@demo.invalid", "neighbor-pass-1234")
+    product = create(client, ids, merchant)
+    base = f"/api/v1/merchant/products/{product}"
+    public = f"/api/v1/products/{product}"
+    platform = f"/api/v1/platform/products/{product}"
+
+    def gallery(expected, order, photos=()):
+        return client.put(base + "/gallery", headers=merchant,
+                          data={"layout": json.dumps({"expected": expected, "order": order})},
+                          files=[("files", ("produce.png", photo, "image/png")) for photo in photos])
+
+    legacy = upload(client, product, merchant).json()["image_ids"]
+    initial_files = set(product_images.IMAGE_DIR.iterdir())
+    invalid = gallery(legacy, [*legacy, "new", "new"], [photo_bytes(), b"invalid"])
+    assert invalid.status_code == 422
+    assert set(product_images.IMAGE_DIR.iterdir()) == initial_files
+    assert client.get(base, headers=merchant).json()["image_ids"] == legacy
+
+    result = gallery(legacy, ["new", *legacy, "new"], [photo_bytes(), photo_bytes()])
+    assert result.status_code == 200, result.text
+    order = result.json()["image_ids"]
+    assert len(order) == 3 and order[1] == legacy[0]
+    assert client.get(base + "/gallery/" + order[0], headers=outsider).status_code == 404
+    assert gallery(legacy, legacy).status_code == 409
+    assert client.get(public + "/gallery/" + order[0]).status_code == 404
+    assert client.post(base + "/submit-review", headers=merchant).status_code == 200
+    assert gallery(order, order[::-1]).status_code == 409
+    assert all(client.get(platform + "/gallery/" + photo, headers=reviewer).status_code == 200 for photo in order)
+    assert client.post(platform + "/review", headers=reviewer, json={"decision": "approved"}).status_code == 200
+    assert client.get(public).status_code == 404
+    assert client.post(base + "/publish", headers=merchant).status_code == 200
+
+    published = client.get(public).json()
+    assert published["image_urls"] == [public + "/gallery/" + photo for photo in order]
+    assert all(client.get(url).headers["content-type"] == "image/jpeg" for url in published["image_urls"])
+    assert client.get(public + "/image").content == client.get(published["image_urls"][0]).content
+    assert gallery(order, order).json()["status"] == "on_sale"
+    revised = gallery(order, [order[2], order[0]])
+    assert revised.status_code == 200 and revised.json()["review_status"] == "unsubmitted"
+    assert client.get(published["image_urls"][0]).status_code == 404
+    assert not (product_images.IMAGE_DIR / (legacy[0] + ".webp")).exists()
+
+
+def test_store_profile_images_are_owner_scoped_and_public_when_active(context):
+    client, ids, engine = context
+    merchant = login(client, "grower@demo.invalid", "grower-pass-1234")
+    outsider = login(client, "neighbor@demo.invalid", "neighbor-pass-1234")
+    base = f"/api/v1/merchant/stores/{ids['store']}"
+    public = f"/api/v1/stores/{ids['store']}"
+    fields = {"description": "  农场故事  ", "city": " 重庆市 ", "district": " 渝北区 "}
+    assert client.patch(base + "/profile", headers=outsider, json=fields).status_code == 404
+    assert client.patch(base + "/profile", headers=merchant, json={"status": "inactive"}).status_code == 422
+    result = client.patch(base + "/profile", headers=merchant, json=fields)
+    assert result.status_code == 200 and result.json()["description"] == "农场故事"
+
+    file = {"file": ("farm.png", photo_bytes(), "image/png")}
+    assert client.put(base + "/images/cover", headers=outsider, files=file).status_code == 404
+    first = client.put(base + "/images/cover", headers=merchant, files=file).json()["cover_url"]
+    second = client.put(base + "/images/cover", headers=merchant, files=file).json()["cover_url"]
+    logo = client.put(base + "/images/logo", headers=merchant, files=file).json()["logo_url"]
+    assert first != second and client.get(first).status_code == 404
+    assert client.get(second).headers["content-type"] == "image/jpeg"
+    assert client.get(logo).headers["content-type"] == "image/jpeg"
+    assert client.get(public).json()["district"] == "渝北区"
+    with Session(engine) as db:
+        db.get(Store, ids["store"]).status = "inactive"
+        db.commit()
+    assert client.get(second).status_code == 404
+    assert client.get(base + "/images/cover", headers=merchant).status_code == 200
+    assert client.get(base + "/images/cover", headers=outsider).status_code == 404

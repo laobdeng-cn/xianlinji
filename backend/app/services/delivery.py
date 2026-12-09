@@ -1,0 +1,172 @@
+"""Delivery rules, slot capacity and signed checkout pricing."""
+
+import hashlib
+import json
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from uuid import UUID
+
+import jwt
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core.security import TOKEN_ISSUER, jwt_key
+from app.models.consumer_address import ConsumerAddress
+from app.models.delivery import DeliveryRule, DeliverySlot
+from app.models.order import MerchantOrder
+from app.models.product import Product
+from app.models.store import Store
+from app.schemas.delivery import DeliverySlotOut, DeliveryWindowOut, QuoteLineOut, StoreQuoteOut
+from app.services.checkout_errors import CheckoutError
+
+ORDER_HOLD = timedelta(minutes=15)
+QUOTE_TTL = timedelta(minutes=5)
+QUOTE_AUDIENCE = "xianlinji-checkout-quote"
+ZERO = Decimal("0.00")
+
+
+@dataclass
+class CartStore:
+    store: Store
+    lines: list[tuple[Product, int]]
+    subtotal: Decimal = ZERO
+
+
+def slot_bookings(store_id: UUID):
+    return (
+        select(MerchantOrder.delivery_slot_id.label("id"), func.count().label("booked"))
+        .where(MerchantOrder.store_id == store_id, MerchantOrder.delivery_slot_id.is_not(None),
+               MerchantOrder.status.not_in(("cancelled", "expired")))
+        .group_by(MerchantOrder.delivery_slot_id).subquery()
+    )
+
+
+def store_slots(db: Session, store_id: UUID, *, after: datetime, offerable: bool = False) -> list[DeliverySlotOut]:
+    # Group only bookings for the requested store. Booking status changes
+    # in the same transaction as stock release and never needs a second counter.
+    bookings = slot_bookings(store_id)
+    booked = func.coalesce(bookings.c.booked, 0)
+    statement = (select(DeliverySlot, booked)
+                 .outerjoin(bookings, DeliverySlot.id == bookings.c.id)
+                 .where(DeliverySlot.store_id == store_id, DeliverySlot.ends_at > after)
+                 .order_by(DeliverySlot.starts_at, DeliverySlot.id))
+    if offerable:
+        statement = statement.where(DeliverySlot.enabled.is_(True),
+                                    DeliverySlot.starts_at >= after, booked < DeliverySlot.capacity)
+    return [DeliverySlotOut(id=row.id, starts_at=row.starts_at, ends_at=row.ends_at,
+                            capacity=row.capacity, enabled=row.enabled, booked=count)
+            for row, count in db.execute(statement.limit(100 if not offerable else 30))]
+
+
+def lock_delivery_stores(db: Session, store_ids: Iterable[UUID]) -> None:
+    # Configuration writes and checkout serialize on the store row, even when no rule exists yet.
+    db.scalars(select(Store.id).where(Store.id.in_(store_ids)).order_by(Store.id).with_for_update()).all()
+
+
+def evaluate_delivery(
+    db: Session, cart: dict[UUID, CartStore], address: ConsumerAddress,
+    selections: dict[UUID, UUID], *, now: datetime, include_delivery_issues: bool = False,
+) -> list[StoreQuoteOut]:
+    store_ids = sorted(cart)
+    unmatched = selections.keys() - cart.keys()
+    if unmatched:
+        raise CheckoutError(409, "delivery_changed", "配送时段与当前商品不匹配，请重新报价", store_id=min(unmatched))
+
+    rules = {rule.store_id: rule for rule in db.scalars(
+        select(DeliveryRule).where(DeliveryRule.store_id.in_(store_ids))
+    )}
+    quotes = []
+    for store_id in store_ids:
+        group = cart[store_id]
+        rule = rules.get(store_id)
+        selected = selections.get(store_id)
+        issue = None
+        if rule is None:
+            if selected is not None and not include_delivery_issues:
+                raise CheckoutError(409, "delivery_changed", "配送配置已变更，请重新报价", store_id=store_id)
+            mode, fee, windows = "legacy", ZERO, []
+            selected = None
+        else:
+            mode, fee, windows = "local", rule.fee, []
+            if not rule.enabled:
+                if not include_delivery_issues:
+                    raise CheckoutError(409, "delivery_paused", f"【{group.store.name}】已暂停接收本地配送订单", store_id=store_id)
+                issue = "delivery_paused"
+            elif (address.province != rule.province or address.city != rule.city
+                    or address.district not in rule.districts):
+                if not include_delivery_issues:
+                    raise CheckoutError(422, "address_out_of_range", f"收货地址超出【{group.store.name}】的配送范围", store_id=store_id)
+                issue = "address_out_of_range"
+            else:
+                available = store_slots(db, store_id, after=now + ORDER_HOLD, offerable=True)
+                windows = [DeliveryWindowOut.model_validate(slot, from_attributes=True) for slot in available]
+                if selected is not None and not any(window.id == selected for window in windows):
+                    issue = "slot_unavailable" if windows else "no_slots"
+                    if not include_delivery_issues:
+                        message = (f"【{group.store.name}】的所选时段已满或不可用，请重新选择" if windows
+                                   else f"【{group.store.name}】暂无可预约的配送时段")
+                        raise CheckoutError(409, issue, message, store_id=store_id)
+                elif include_delivery_issues and not windows:
+                    issue = "no_slots"
+            if issue:
+                selected = None
+        lines = [QuoteLineOut(product_id=product.id, name=product.name, unit_price=product.price)
+                 for product, _ in group.lines] if include_delivery_issues else []
+        quotes.append(StoreQuoteOut(store_id=store_id, store_name=group.store.name,
+                                    mode=mode, subtotal_amount=group.subtotal, delivery_fee=fee,
+                                    slots=windows, selected_slot_id=selected, delivery_issue=issue, lines=lines))
+    return quotes
+
+
+def quote_amounts(quotes: list[StoreQuoteOut]) -> tuple[Decimal, Decimal, Decimal]:
+    goods = sum((quote.subtotal_amount for quote in quotes), ZERO)
+    delivery = sum((quote.delivery_fee for quote in quotes), ZERO)
+    if goods <= ZERO:
+        raise CheckoutError(422, "invalid_amount", "订单商品金额须至少为 0.01 元")
+    total = goods + delivery
+    if total > Decimal("9999999999.99"):
+        raise CheckoutError(422, "invalid_amount", "订单金额超出上限")
+    return goods, delivery, total
+
+
+def quote_digest(address: ConsumerAddress, cart: dict[UUID, CartStore], quotes: list[StoreQuoteOut], points: int = 0,
+                 coupon_id: UUID | None = None, coupon_discount: int = 0) -> str:
+    destination = [str(address.id), address.recipient_name, address.recipient_phone,
+                   address.province, address.city, address.district, address.detail]
+    stores = []
+    for quote in quotes:
+        slot = next((window for window in quote.slots if window.id == quote.selected_slot_id), None)
+        stores.append([str(quote.store_id), quote.store_name, quote.mode, format(quote.delivery_fee, ".2f"),
+                       [str(slot.id), slot.starts_at.timestamp(), slot.ends_at.timestamp()] if slot else None,
+                       [(str(product.id), quantity, format(product.price, ".2f"))
+                        for product, quantity in cart[quote.store_id].lines]])
+    parts = [destination, stores]
+    if points:
+        parts.append(points)
+    if coupon_id:
+        parts.append([str(coupon_id), coupon_discount])
+    data = json.dumps(parts, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def sign_quote(user_id: UUID, digest: str, expires_at: datetime) -> str:
+    return jwt.encode({"sub": str(user_id), "iss": TOKEN_ISSUER, "aud": QUOTE_AUDIENCE,
+                       "exp": expires_at, "quote": digest}, jwt_key(), algorithm="HS256")
+
+
+def verify_quote(token: str, user_id: UUID, digest: str) -> None:
+    try:
+        claims = jwt.decode(token, jwt_key(), algorithms=["HS256"], issuer=TOKEN_ISSUER, audience=QUOTE_AUDIENCE,
+                            options={"require": ["sub", "iss", "aud", "exp", "quote"]})
+    except jwt.ExpiredSignatureError as exc:
+        raise CheckoutError(409, "quote_expired", "报价已过期，请重新报价") from exc
+    except jwt.InvalidTokenError as exc:
+        raise CheckoutError(409, "quote_invalid", "报价无效，请重新报价") from exc
+    if claims["sub"] != str(user_id) or claims["quote"] != digest:
+        raise CheckoutError(409, "quote_changed", "商品价格、地址或配送规则已变更，请重新报价")
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
