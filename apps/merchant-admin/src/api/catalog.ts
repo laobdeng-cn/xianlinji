@@ -17,6 +17,11 @@ export interface Product {
   unit: string; price: string; list_price: string | null; stock_quantity: number
   origin_place: string | null; image_url: string | null
   specs?: ProductSpec[]
+  is_presale?: boolean
+  solar_term?: string | null
+  presale_ship_date?: string | null
+  presale_limit?: number | null
+  presale_sold_count?: number
 }
 
 export interface Page<T> { items: T[]; total: number; limit: number; offset: number }

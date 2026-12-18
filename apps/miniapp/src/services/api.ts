@@ -93,6 +93,11 @@ export interface Product {
   image_url: string | null
   image_urls?: string[]
   specs?: ProductSpec[]
+  is_presale?: boolean
+  solar_term?: string | null
+  presale_ship_date?: string | null
+  presale_limit?: number | null
+  presale_sold_count?: number
 }
 export interface Page<T> {
   items: T[]

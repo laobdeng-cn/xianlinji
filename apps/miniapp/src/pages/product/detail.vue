@@ -107,6 +107,25 @@
             <text v-if="fullSubtitle" class="product-sub">{{ fullSubtitle }}</text>
           </view>
 
+          <!-- P0-3：应季节气预售条 -->
+          <view v-if="product.is_presale" class="presale-strip">
+            <view class="presale-strip-top">
+              <view class="presale-strip-tags">
+                <text class="presale-term-pill">{{ product.solar_term || '节气' }}限定预售</text>
+                <text class="presale-date">{{ product.presale_ship_date ? '预计 ' + product.presale_ship_date + ' 清晨现摘直发' : '按单现摘 · 应季直发' }}</text>
+              </view>
+              <button class="presale-remind-btn" :class="{ 'is-reminded': presaleReminded }" :disabled="presaleReminding" @tap="toggleProductRemind">
+                {{ presaleReminded ? '已设提醒' : '采摘提醒' }}
+              </button>
+            </view>
+            <view class="presale-bar-row">
+              <view class="presale-bar-track">
+                <view class="presale-bar-fill" :style="{ width: presaleProgressPct + '%' }" />
+              </view>
+              <text class="presale-bar-text">已预订 {{ product.presale_sold_count || 0 }} / {{ presaleLimitNum }} 份</text>
+            </view>
+          </view>
+
           <button v-if="productCoupons.length" class="coupon-strip" aria-label="领取可用优惠券" @tap="openCouponSheet">
             <text class="coupon-strip-label">领券</text>
             <view class="coupon-strip-tags">
@@ -182,6 +201,15 @@
               <view class="chevron-gray" aria-hidden="true" />
             </button>
           </view>
+
+          <!-- P0-2：私域送礼快捷条（免问地址送好友） -->
+          <button v-if="stockState === 'available'" class="gift-entry-bar" @tap="openGiftSheet">
+            <view class="gift-entry-left">
+              <text class="gift-entry-badge">送礼</text>
+              <text class="gift-entry-copy">免问地址送好友 · 领礼即享会员</text>
+            </view>
+            <text class="gift-entry-cta">送给好友 ›</text>
+          </button>
         </view>
 
         <!-- 商品已下架说明卡 -->
@@ -435,6 +463,36 @@
       :phone="store?.concierge_phone"
       @close="conciergeOpen = false"
     />
+
+    <!-- P0-2：送给好友定制抽屉 -->
+    <view v-if="giftSheetOpen && product" class="coupon-sheet-mask" @tap="giftSheetOpen = false">
+      <view class="gift-sheet" @tap.stop>
+        <view class="coupon-sheet-head">
+          <text class="coupon-sheet-title">自戎贡耕 · 送给好友</text>
+          <button class="coupon-sheet-close" aria-label="关闭赠礼弹窗" @tap="giftSheetOpen = false">×</button>
+        </view>
+        <view class="gift-sheet-summary">
+          <text class="gift-sheet-name">{{ product.name }}{{ selectedSpec ? ' · ' + selectedSpec.label : '' }}</text>
+          <text class="gift-sheet-price">¥{{ yuan(Number(activePrice) * quantity) }}（共 {{ quantity }} {{ unitLabel }}）</text>
+        </view>
+        <text class="gift-sheet-hint">无需询问收货地址，生成礼盒卡片发给微信好友即可 0 元填址领取，未领满 7 天可随时撤回。</text>
+        <view class="blessing-presets">
+          <button
+            v-for="preset in blessingPresets"
+            :key="preset"
+            class="blessing-chip"
+            :class="{ active: giftBlessing === preset }"
+            @tap="giftBlessing = preset"
+          >
+            {{ preset }}
+          </button>
+        </view>
+        <input v-model="giftBlessing" class="gift-blessing-input" maxlength="120" placeholder="写一句给好友的心意祝福语…" />
+        <button class="gift-submit-btn" :disabled="giftCreating" @tap="submitGiftOrder">
+          {{ giftCreating ? '正在生成礼盒卡片…' : '生成好友礼盒卡片' }}
+        </button>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -446,6 +504,7 @@ import ConciergeSheet from '@/components/ConciergeSheet.vue'
 import ReviewStars from '@/components/ReviewStars.vue'
 import { CatalogApiError, fetchProduct, fetchStore, fetchStoreShippingPolicy, imageUrl, requestCatalog, yuan, type Product, type Store, type StoreShippingPolicy } from '@/services/api'
 import { isLoggedIn, type ProductBatchTrace } from '@/services/consumer'
+import { createGiftOrder, fetchPresaleCalendar, togglePresaleReminder } from '@/services/gifts-presale'
 import { claimCampaign, fetchCampaigns, fetchCouponWallet, type CouponCampaign } from '@/services/platform-coupons'
 import { recordProductVisit, updateVisitedStore } from '@/services/browsing-history'
 import { useLibraryToggle } from '@/services/consumer-library'
@@ -516,6 +575,16 @@ const product = ref<Product | null>(null)
 const selectedSpecId = ref('')
 const shippingPolicy = ref<StoreShippingPolicy | null>(null)
 const conciergeOpen = ref(false)
+const giftSheetOpen = ref(false)
+const giftCreating = ref(false)
+const blessingPresets = [
+  '山野好味，与君同享',
+  '川南现摘鲜货，尝尝这份应季清甜',
+  '岁时好礼敬挚友，愿常安康顺遂',
+]
+const giftBlessing = ref(blessingPresets[0]!)
+const presaleReminded = ref(false)
+const presaleReminding = ref(false)
 const { saved: favoriteSaved, changing: favoriteChanging, refresh: refreshFavorite, toggle: toggleFavorite } = useLibraryToggle('favorite', () => product.value?.id)
 const store = ref<Store | null>(null)
 const trace = ref<ProductBatchTrace[]>([])
@@ -570,6 +639,12 @@ const activePrice = computed(() => selectedSpec.value?.price ?? product.value?.p
 const activeListPrice = computed(() => selectedSpec.value ? selectedSpec.value.list_price : product.value?.list_price)
 const activeUnit = computed(() => selectedSpec.value?.unit ?? product.value?.unit ?? '份')
 const activeStock = computed(() => selectedSpec.value ? selectedSpec.value.stock_quantity : (product.value?.stock_quantity ?? 0))
+const presaleLimitNum = computed(() => product.value?.presale_limit || Math.max((product.value?.presale_sold_count || 0) + activeStock.value, 50))
+const presaleProgressPct = computed(() => {
+  const lim = presaleLimitNum.value
+  const sold = Math.min(lim, product.value?.presale_sold_count || 0)
+  return lim > 0 ? Math.min(100, Math.round((sold / lim) * 100)) : 0
+})
 const shippingPolicyLabel = computed(() => {
   const pol = shippingPolicy.value
   if (!pol) return '产地直发 · 满额包邮 / 运费以结算页为准'
@@ -828,6 +903,57 @@ function copyProductLink() {
 
 function openHome() { uni.reLaunch({ url: '/pages/index/index' }) }
 function browseProducts() { uni.reLaunch({ url: '/pages/category/index' }) }
+function openGiftSheet() {
+  if (!isLoggedIn()) {
+    uni.showToast({ title: '请先登录私域会员账号后再赠礼', icon: 'none' })
+    uni.navigateTo({ url: '/pages/auth/login' })
+    return
+  }
+  giftSheetOpen.value = true
+}
+
+async function submitGiftOrder() {
+  if (!product.value || giftCreating.value) return
+  giftCreating.value = true
+  try {
+    const gift = await createGiftOrder({
+      product_id: product.value.id,
+      product_spec_id: selectedSpec.value?.id || null,
+      quantity: quantity.value,
+      blessing_text: giftBlessing.value.trim() || blessingPresets[0]!,
+    })
+    giftSheetOpen.value = false
+    uni.showToast({ title: '礼盒卡片已生成', icon: 'success' })
+    uni.navigateTo({ url: '/pages/gift/claim?code=' + encodeURIComponent(gift.gift_code) })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '发起赠礼失败'
+    uni.showToast({ title: msg, icon: 'none', duration: 2400 })
+    if (msg.includes('邀请码') || msg.includes('受邀会员')) {
+      setTimeout(() => uni.navigateTo({ url: '/pages/mine/membership' }), 900)
+    }
+  } finally {
+    giftCreating.value = false
+  }
+}
+
+async function toggleProductRemind() {
+  if (!product.value || presaleReminding.value) return
+  if (!isLoggedIn()) {
+    uni.navigateTo({ url: '/pages/auth/login' })
+    return
+  }
+  presaleReminding.value = true
+  try {
+    const res = await togglePresaleReminder(product.value.id, presaleReminded.value)
+    presaleReminded.value = res.reminded
+    uni.showToast({ title: res.reminded ? '已预约采摘直发提醒' : '已取消采摘提醒', icon: 'none' })
+  } catch (err) {
+    uni.showToast({ title: err instanceof Error ? err.message : '操作失败', icon: 'none' })
+  } finally {
+    presaleReminding.value = false
+  }
+}
+
 function back() {
   uni.navigateBack({ delta: 1, fail: () => fromCart.value ? uni.reLaunch({ url: '/pages/cart/index' }) : openHome() })
 }

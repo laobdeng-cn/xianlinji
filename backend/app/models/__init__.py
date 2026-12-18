@@ -5,6 +5,7 @@ from app.models.category import Category
 from app.models.inventory_movement import InventoryMovement
 from app.models.merchant import Merchant
 from app.models.product import Product, ProductSpec
+from app.models.phase4_growth import GiftOrder, PresaleReminder
 from app.models.product_batch import PackedBatch, ProductBatch, ProductBatchEvent
 from app.models.product_review_event import ProductReviewEvent
 from app.models.store import Store

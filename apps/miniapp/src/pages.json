@@ -356,6 +356,19 @@
           }
         }
       ]
+    },
+    {
+      "root": "pages/gift",
+      "pages": [
+        {
+          "path": "claim",
+          "style": {
+            "navigationStyle": "custom",
+            "navigationBarTitleText": "好友赠礼",
+            "backgroundColor": "#f5f4f1"
+          }
+        }
+      ]
     }
   ],
   "globalStyle": {

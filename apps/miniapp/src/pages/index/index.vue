@@ -169,6 +169,47 @@
         </button>
       </view>
 
+      <!-- 节气尝鲜 · 限量预售日历（P0-3） -->
+      <view v-if="presaleItems.length" class="home-card section-card presale-home-card">
+        <view class="section-head">
+          <view class="section-title-group">
+            <text class="section-title">节气尝鲜 · 限量预售</text>
+            <text class="section-sub">先订后采 · 限量配额</text>
+          </view>
+        </view>
+
+        <view class="presale-home-list">
+          <view v-for="item in presaleItems" :key="item.id" class="presale-home-row" @tap="openProduct(item.id)">
+            <view class="presale-thumb">
+              <ProductCover class="cover-fill" :src="item.image_url || '/static/storefront/sample-corn.jpg'" :name="item.name" :emoji-size="44" />
+              <text class="presale-thumb-tag">{{ item.solar_term }}</text>
+            </view>
+            <view class="presale-meta">
+              <text class="presale-name">{{ item.name }}</text>
+              <text class="presale-ship">{{ item.presale_ship_date ? '预计 ' + item.presale_ship_date + ' 现摘直发' : '应季现摘直发' }}</text>
+              <view class="presale-progress-row">
+                <view class="presale-track">
+                  <view class="presale-fill" :style="{ width: item.progress_percent + '%' }" />
+                </view>
+                <text class="presale-stat">已抢 {{ item.presale_sold_count }}/{{ item.presale_limit }}</text>
+              </view>
+              <view class="presale-foot">
+                <view class="pick-price-wrap">
+                  <text class="price-yen">¥</text>
+                  <text class="price-num">{{ yuan(item.price) }}</text>
+                </view>
+                <view class="presale-btns">
+                  <button class="presale-rem-btn" :class="{ active: item.reminded }" @tap.stop="toggleHomePresaleRemind(item)">
+                    {{ item.reminded ? '已设提醒' : '提醒我' }}
+                  </button>
+                  <button class="presale-go-btn" @tap.stop="openProduct(item.id)">立即预订</button>
+                </view>
+              </view>
+            </view>
+          </view>
+        </view>
+      </view>
+
       <!-- 今日鲜选 -->
       <view class="home-card section-card">
         <view class="section-head">
@@ -374,6 +415,8 @@ import { searchUrl, suggestedSearches } from '@/services/storefront-search'
 import { addToCart, cartCount } from '@/services/cart'
 import { couponCenterUrl } from '@/services/coupons-ui'
 import { fetchLiveSessions, type LiveSession } from '@/services/live'
+import { isLoggedIn } from '@/services/consumer'
+import { fetchPresaleCalendar, togglePresaleReminder, type PresaleItem } from '@/services/gifts-presale'
 import { marketHero, orderPreviewProducts, storefrontCover, storefrontPhotos } from '@/services/storefront-media'
 
 type CategoryShortcut = { icon: string; label: string; match?: RegExp; keyword?: string; nearby?: boolean }
@@ -436,6 +479,7 @@ const heroIndex = ref(0)
 const browsePreference = ref(readBrowseRegion())
 const regionalHome = ref<ConfiguredRegion | null>(null)
 const homeConfig = ref<HomeConfig | null>(null)
+const presaleItems = ref<PresaleItem[]>([])
 const products = ref<Product[]>([])
 const stores = ref<Store[]>([])
 const categories = ref<Category[]>([])
@@ -619,17 +663,19 @@ async function loadMoreProducts() {
 async function loadHomeContent() {
   const sequence = ++homeLoadSequence
   const region = browsePreference.value
-  const [categoryResult, storeResult, content, cmsResult] = await Promise.allSettled([
+  const [categoryResult, storeResult, content, cmsResult, presaleResult] = await Promise.allSettled([
     fetchCategories(),
     fetchStores({ ...regionParams(region), limit: 12 }),
     region ? fetchRegionalHome(region) : Promise.resolve({ content: null }),
     fetchHomeConfig(),
+    fetchPresaleCalendar(),
   ])
   if (sequence !== homeLoadSequence) return
   if (categoryResult.status === 'fulfilled') categories.value = categoryResult.value
   if (storeResult.status === 'fulfilled') stores.value = storeResult.value.items
   if (content.status === 'fulfilled') regionalHome.value = content.value.content
   if (cmsResult.status === 'fulfilled') homeConfig.value = cmsResult.value
+  if (presaleResult.status === 'fulfilled') presaleItems.value = presaleResult.value.items
 }
 
 async function loadLive() {
@@ -702,6 +748,21 @@ function goNearby() { uni.reLaunch({ url: '/pages/nearby/index' }) }
 function goMine() { uni.reLaunch({ url: '/pages/mine/index' }) }
 function openCouponCenter() { uni.navigateTo({ url: couponCenterUrl }) }
 function openProduct(id: string) { uni.navigateTo({ url: '/pages/product/detail?id=' + encodeURIComponent(id) }) }
+
+async function toggleHomePresaleRemind(item: PresaleItem) {
+  if (!isLoggedIn()) {
+    uni.navigateTo({ url: '/pages/auth/login' })
+    return
+  }
+  try {
+    const res = await togglePresaleReminder(item.id, item.reminded)
+    item.reminded = res.reminded
+    item.reminder_count = res.reminder_count
+    uni.showToast({ title: res.reminded ? '已预约采摘直发提醒' : '已取消提醒', icon: 'none' })
+  } catch (err) {
+    uni.showToast({ title: err instanceof Error ? err.message : '操作失败', icon: 'none' })
+  }
+}
 
 function openLiveCard(card: LiveCard) {
   const page = card.storeLink ? '/pages/store/detail' : '/pages/live/detail'

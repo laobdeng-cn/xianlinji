@@ -148,8 +148,10 @@
           </view>
           <view class="invite-actions">
             <button class="mem-outline invite-btn" @tap="copyMyInviteCode">复制邀请码</button>
-            <button class="mem-primary invite-btn" @tap="copyMyInviteLink">复制邀请链接</button>
+            <button class="mem-outline invite-btn" @tap="copyMyInviteLink">复制链接</button>
           </view>
+          <button class="poster-launch-btn" @tap="posterOpen = true">生成黑金专属邀请海报</button>
+          <button class="gift-history-link" @tap="openMyGifts">查看我的赠礼记录（送出 / 收到） ›</button>
           <view v-if="inviteInfo.invited_friends.length" class="invited-list">
             <text class="invited-head">已成功邀请 {{ inviteInfo.invited_friends.length }} 位好友</text>
             <view v-for="friend in inviteInfo.invited_friends" :key="friend.id" class="invited-row">
@@ -242,6 +244,18 @@
         </view>
       </template>
     </view>
+
+    <InvitePosterModal
+      v-if="inviteInfo?.my_invite_code"
+      :open="posterOpen"
+      :inviter-name="inviterDisplayName"
+      :invite-code="inviteInfo.my_invite_code"
+      :remaining-invites="inviteInfo.remaining_invites"
+      :invite-quota="inviteInfo.invite_quota"
+      :reward-points="inviteInfo.reward_points"
+      :coupon-label="inviteInfo.welcome_coupon ? couponGiftLabel(inviteInfo.welcome_coupon) : ''"
+      @close="posterOpen = false"
+    />
   </view>
 </template>
 
@@ -249,7 +263,8 @@
 import { computed, nextTick, ref } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import InviteGateCard from '@/components/InviteGateCard.vue'
-import { isLoggedIn, token } from '@/services/consumer'
+import InvitePosterModal from '@/components/InvitePosterModal.vue'
+import { fetchMe, isLoggedIn, token } from '@/services/consumer'
 import { libraryError, libraryLogin } from '@/services/consumer-library'
 import {
   activateMembership,
@@ -300,6 +315,8 @@ function goBack() {
 
 const membership = ref<Membership>()
 const inviteInfo = ref<MemberInvites>()
+const posterOpen = ref(false)
+const inviterDisplayName = ref('自戎贡耕会员')
 const wallet = ref<PointsWallet>()
 const incomingInvite = ref('')
 const signedIn = ref(false)
@@ -354,6 +371,10 @@ function copyMyInviteCode() {
   const code = inviteInfo.value?.my_invite_code
   if (!code) return
   uni.setClipboardData({ data: code, success: () => uni.showToast({ title: '邀请码已复制', icon: 'none' }) })
+}
+
+function openMyGifts() {
+  uni.navigateTo({ url: '/pages/gift/claim' })
 }
 
 function copyMyInviteLink() {
@@ -415,6 +436,7 @@ async function load() {
   if (!membership.value || access !== token()) return
   await Promise.all([
     loadPoints(),
+    fetchMe().then(me => { if (access === token() && me?.nickname) inviterDisplayName.value = me.nickname }).catch(() => {}),
     membership.value.status === 'active'
       ? fetchMyInvites().then(res => { if (access === token()) inviteInfo.value = res }).catch(() => {})
       : Promise.resolve(),

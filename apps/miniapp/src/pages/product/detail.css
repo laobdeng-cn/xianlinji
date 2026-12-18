@@ -1313,3 +1313,187 @@
   line-height: 1.55;
   color: rgba(248, 241, 229, 0.8);
 }
+
+/* P0-3：商详节气预售条 */
+.presale-strip {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #fffaf0 0%, #fef3dc 100%);
+  border: 1px solid #f2d59b;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.presale-strip-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.presale-strip-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.presale-term-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #b45309;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  flex: none;
+}
+.presale-date {
+  font-size: 12px;
+  font-weight: 600;
+  color: #78350f;
+}
+.presale-remind-btn {
+  flex: none;
+  margin: 0;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: #fff;
+  border: 1px solid #d97706;
+  color: #b45309;
+  font-size: 11px;
+  font-weight: 700;
+}
+.presale-remind-btn.is-reminded {
+  background: #b45309;
+  color: #fff;
+}
+.presale-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.presale-bar-track {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(180, 83, 9, 0.16);
+  overflow: hidden;
+}
+.presale-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f59e0b 0%, #dc2430 100%);
+}
+.presale-bar-text {
+  font-size: 11px;
+  font-weight: 600;
+  color: #92400e;
+  white-space: nowrap;
+}
+
+/* P0-2：私域送礼入口与定制抽屉 */
+.gift-entry-bar {
+  margin-top: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #211914 0%, #34251a 100%);
+  border: 1px solid rgba(232, 195, 130, 0.42);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+}
+.gift-entry-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.gift-entry-badge {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(232, 195, 130, 0.22);
+  color: #f6dba6;
+  font-size: 11px;
+  font-weight: 700;
+}
+.gift-entry-copy {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: rgba(255, 248, 237, 0.9);
+}
+.gift-entry-cta {
+  flex: none;
+  font-size: 12px;
+  font-weight: 700;
+  color: #f6dba6;
+}
+.gift-sheet {
+  width: min(100%, 760px);
+  background: #fff;
+  border-radius: 20px 20px 0 0;
+  padding: 16px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.gift-sheet-summary {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #faf9f6;
+  border: 1px solid #ece8e0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.gift-sheet-name { font-size: 14px; font-weight: 700; color: #1c1917; }
+.gift-sheet-price { font-size: 14px; font-weight: 800; color: #dc2430; white-space: nowrap; }
+.gift-sheet-hint { font-size: 12px; color: #6b7280; line-height: 1.5; }
+.blessing-presets { display: flex; flex-wrap: wrap; gap: 8px; }
+.blessing-chip {
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: #f5f5f7;
+  border: 1px solid #e5e7eb;
+  font-size: 12px;
+  color: #4b5563;
+}
+.blessing-chip.active {
+  background: #fff5f6;
+  border-color: #dc2430;
+  color: #dc2430;
+  font-weight: 600;
+}
+.gift-blessing-input {
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 11px;
+  background: #f8f8fa;
+  border: 1px solid #e5e7eb;
+  font-size: 13px;
+  color: #1c1917;
+  box-sizing: border-box;
+}
+.gift-submit-btn {
+  width: 100%;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #e02e3a 0%, #c81926 100%);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+}

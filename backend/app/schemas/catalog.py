@@ -1,6 +1,7 @@
 """Public response DTOs; never expose merchant credentials or user records."""
 
 import uuid
+from datetime import date
 from decimal import Decimal
 from typing import Generic, TypeVar
 
@@ -69,6 +70,11 @@ class ProductOut(BaseModel):
     image_url: str | None
     image_urls: list[str] = Field(default_factory=list)
     specs: list[ProductSpecOut] = Field(default_factory=list, validation_alias="active_specs")
+    is_presale: bool = False
+    solar_term: str | None = None
+    presale_ship_date: date | None = None
+    presale_limit: int | None = None
+    presale_sold_count: int = 0
 
 
 T = TypeVar("T")

@@ -415,6 +415,125 @@
   line-height: 1.25;
 }
 
+/* 节气尝鲜 · 限量预售日历 */
+.presale-home-card {
+  background: linear-gradient(180deg, #fffdf8 0%, #ffffff 100%);
+  border: 1px solid #f3e4c3;
+}
+.presale-home-list {
+  display: flex;
+  flex-direction: column;
+  gap: 18rpx;
+}
+.presale-home-row {
+  display: flex;
+  gap: 18rpx;
+  padding: 16rpx;
+  border-radius: 18rpx;
+  background: #fffaf0;
+  border: 1px solid #f4e2bc;
+}
+.presale-thumb {
+  position: relative;
+  width: 168rpx;
+  height: 168rpx;
+  border-radius: 14rpx;
+  overflow: hidden;
+  flex: none;
+}
+.presale-thumb-tag {
+  position: absolute;
+  top: 8rpx;
+  left: 8rpx;
+  padding: 3rpx 12rpx;
+  border-radius: 999rpx;
+  background: #b45309;
+  color: #ffffff;
+  font-size: 19rpx;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.presale-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.presale-name {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #1c1917;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.presale-ship {
+  font-size: 22rpx;
+  color: #92400e;
+  font-weight: 600;
+}
+.presale-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+.presale-track {
+  flex: 1;
+  height: 10rpx;
+  border-radius: 999rpx;
+  background: rgba(180, 83, 9, 0.16);
+  overflow: hidden;
+}
+.presale-fill {
+  height: 100%;
+  border-radius: 999rpx;
+  background: linear-gradient(90deg, #f59e0b 0%, #dc2430 100%);
+}
+.presale-stat {
+  font-size: 20rpx;
+  color: #92400e;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.presale-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8rpx;
+}
+.presale-btns {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+.presale-rem-btn,
+.presale-go-btn {
+  margin: 0;
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  font-size: 21rpx;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.presale-rem-btn::after,
+.presale-go-btn::after {
+  border: 0;
+}
+.presale-rem-btn {
+  background: #ffffff;
+  border: 1px solid #d97706;
+  color: #b45309;
+}
+.presale-rem-btn.active {
+  background: #fef3c7;
+  color: #78350f;
+}
+.presale-go-btn {
+  background: #dc2430;
+  color: #ffffff;
+}
+
 /* 2x5 分类宫格 */
 .cat-card {
   margin-top: 20rpx;

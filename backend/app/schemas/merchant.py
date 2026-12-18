@@ -1,7 +1,7 @@
 """Private merchant API contracts."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
@@ -77,6 +77,11 @@ class MerchantProductOut(BaseModel):
     has_image: bool = False
     image_ids: list[str] = Field(default_factory=list)
     specs: list[ProductSpecOut] = Field(default_factory=list)
+    is_presale: bool = False
+    solar_term: str | None = None
+    presale_ship_date: date | None = None
+    presale_limit: int | None = None
+    presale_sold_count: int = 0
 
 
 class ProductSpecCreateIn(BaseModel):
@@ -127,6 +132,10 @@ class ProductCreateIn(BaseModel):
     list_price: Money | None = None
     stock_quantity: int = Field(default=0, ge=0, le=1_000_000_000)
     origin_place: str | None = Field(default=None, max_length=150)
+    is_presale: bool = False
+    solar_term: str | None = Field(default=None, max_length=32)
+    presale_ship_date: date | None = None
+    presale_limit: int | None = Field(default=None, gt=0, le=100000)
 
 
 class ProductUpdateIn(BaseModel):
@@ -140,6 +149,10 @@ class ProductUpdateIn(BaseModel):
     price: Money | None = None
     list_price: Money | None = None
     origin_place: str | None = Field(default=None, max_length=150)
+    is_presale: bool | None = None
+    solar_term: str | None = Field(default=None, max_length=32)
+    presale_ship_date: date | None = None
+    presale_limit: int | None = Field(default=None, gt=0, le=100000)
 
 
 class ProductReviewDecisionIn(BaseModel):

@@ -47,6 +47,10 @@ export interface ProductCreate {
   store_id: string; category_id: string; sku: string; name: string
   description: string | null; unit: string; price: string; list_price: string | null
   stock_quantity: number; origin_place: string | null
+  is_presale?: boolean
+  solar_term?: string | null
+  presale_ship_date?: string | null
+  presale_limit?: number | null
 }
 export type ProductUpdate = Partial<Omit<ProductCreate, 'store_id' | 'stock_quantity'>>
 export interface ProductReviewEvent { id: string; product_id: string; actor_user_id: string; action: string; note: string | null; created_at: string }

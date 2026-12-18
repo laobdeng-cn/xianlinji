@@ -3,9 +3,9 @@
 import uuid
 from decimal import Decimal
 
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import Boolean, JSON, CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, JSON, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -56,6 +56,12 @@ class Product(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     # Soft deletion keeps historical inventory data intact.
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Phase 4 P0: Seasonal solar-term pre-sale configuration.
+    is_presale: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    solar_term: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    presale_ship_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    presale_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    presale_sold_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     specs: Mapped[list["ProductSpec"]] = relationship(
         "ProductSpec",
         back_populates="product",

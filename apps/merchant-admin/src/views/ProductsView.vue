@@ -78,6 +78,7 @@ const blankForm = (): ProductCreate => ({
   store_id: stores.value[0]?.id || '', category_id: categories.value[0]?.id || '',
   sku: '', name: '', description: null, unit: '500g', price: '0.00', list_price: null,
   stock_quantity: 0, origin_place: null,
+  is_presale: false, solar_term: null, presale_ship_date: null, presale_limit: null,
 })
 const form = ref<ProductCreate>(blankForm())
 
@@ -156,6 +157,10 @@ function openEdit(item: MerchantProduct) {
     store_id: item.store_id, category_id: item.category_id, sku: item.sku, name: item.name,
     description: item.description, unit: item.unit, price: item.price, list_price: item.list_price,
     stock_quantity: item.stock_quantity, origin_place: item.origin_place,
+    is_presale: Boolean(item.is_presale),
+    solar_term: item.solar_term ?? null,
+    presale_ship_date: item.presale_ship_date ?? null,
+    presale_limit: item.presale_limit ?? null,
   }
   history.value = []
   void loadGallery(item)
@@ -206,6 +211,10 @@ async function save() {
       unit: form.value.unit.trim(), list_price: form.value.list_price === '' ? null : form.value.list_price,
       origin_place: form.value.origin_place?.trim() || null,
       description: form.value.description?.trim() || null,
+      is_presale: Boolean(form.value.is_presale),
+      solar_term: form.value.is_presale ? (form.value.solar_term?.trim() || '时令鲜采') : null,
+      presale_ship_date: form.value.is_presale && form.value.presale_ship_date ? form.value.presale_ship_date : null,
+      presale_limit: form.value.is_presale && form.value.presale_limit ? Number(form.value.presale_limit) : null,
     }
     let productId = editingId.value
     if (productId) {
@@ -348,6 +357,7 @@ onUnmounted(() => { clearGallery(); for (const url of Object.values(imagePreview
                     <div class="product-name-line">
                       <strong>{{ item.name }}</strong>
                       <span v-if="item.specs && item.specs.length" class="sku-count-badge">{{ item.specs.length }} 规格</span>
+                      <span v-if="item.is_presale" class="presale-badge">{{ item.solar_term || '节气' }}预售</span>
                     </div>
                     <small>{{ storeNames.get(item.store_id) }} · {{ item.sku }}</small>
                   </div>
@@ -404,6 +414,30 @@ onUnmounted(() => { clearGallery(); for (const url of Object.values(imagePreview
               <label class="form-field"><span>划线价格（元）</span><input v-model="form.list_price" type="number" min="0" step="0.01" placeholder="选填" /></label>
               <label class="form-field"><span>销售规格 *</span><input v-model="form.unit" maxlength="32" required placeholder="例如：500g" /></label>
               <label v-if="!editingId" class="form-field"><span>初始库存（件）</span><input v-model.number="form.stock_quantity" type="number" min="0" step="1" /></label>
+            </div>
+          </fieldset>
+
+          <fieldset class="drawer-section" :disabled="saving">
+            <legend>应季节气预售（仅调整预售计划不触发重审）</legend>
+            <div class="form-grid">
+              <label class="presale-toggle form-field--wide">
+                <input v-model="form.is_presale" type="checkbox" />
+                <span>开启节气预售与尝鲜日历展示</span>
+              </label>
+              <template v-if="form.is_presale">
+                <label class="form-field">
+                  <span>所属节气</span>
+                  <input v-model="form.solar_term" maxlength="32" placeholder="如：冬至、小寒、立春" />
+                </label>
+                <label class="form-field">
+                  <span>预计现摘发货日</span>
+                  <input v-model="form.presale_ship_date" type="date" />
+                </label>
+                <label class="form-field">
+                  <span>预售限量份数</span>
+                  <input v-model.number="form.presale_limit" type="number" min="1" max="100000" placeholder="如：100" />
+                </label>
+              </template>
             </div>
           </fieldset>
 
@@ -482,6 +516,9 @@ onUnmounted(() => { clearGallery(); for (const url of Object.values(imagePreview
 .product-table .row-actions { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .product-name-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .sku-count-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; background: #fff1f2; border: 1px solid #fecdd3; color: #dc2430; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.presale-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; background: #fef3c7; border: 1px solid #fde68a; color: #92400e; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.presale-toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: #1f2937; cursor: pointer; }
+.presale-toggle input { width: 16px; height: 16px; accent-color: #dc2430; }
 .product-identification .table-product :deep(.product-visual) { width: 42px; height: 42px; border-radius: 7px; }
 .product-identification .table-product :deep(.product-visual span) { font-size: 24px; }
 .product-identification .table-product > div:last-child { min-width: 0; }

@@ -176,7 +176,11 @@ def update_product(product_id: uuid.UUID, payload: ProductUpdateIn, db: DbSessio
         raise HTTPException(status_code=422, detail="商品必填字段不可设置为空")
     if "category_id" in changes:
         _validate_category(db, changes["category_id"])
-    materially_changed = any(getattr(product, key) != value for key, value in changes.items())
+    non_review_fields = {"is_presale", "solar_term", "presale_ship_date", "presale_limit"}
+    materially_changed = any(
+        key not in non_review_fields and getattr(product, key) != value
+        for key, value in changes.items()
+    )
     if materially_changed and product.review_status == "approved":
         _invalidate_approval(db, product, auth.user.id, "商家修改了已审核商品资料")
     for key, value in changes.items():
