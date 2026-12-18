@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import ActionConfirmDialog from '../components/ActionConfirmDialog.vue'
 import AppIcon from '../components/AppIcon.vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { platformApi, platformSession, type PaymentAnomalyDetail, type PaymentAnomalyList } from '../api/qualification'
+import { pushToast } from '../utils/toast'
 const route = useRoute()
+const confirmDialog = ref<InstanceType<typeof ActionConfirmDialog> | null>(null)
 const busy=ref(false),error=ref(''),info=ref('')
 const list=ref<PaymentAnomalyList|null>(null)
 const selected=ref<PaymentAnomalyDetail|null>(null)
@@ -28,11 +31,17 @@ async function open(id:string){
 }
 async function recheck(){
  if(!selected.value||busy.value)return
- if(!confirm('此操作将从微信支付官方接口进行签名查单，只有可信的 SUCCESS/CLOSED 状态才允许更新订单。确认继续？'))return
+ const ok = await confirmDialog.value?.ask({
+   title: '发起微信支付官方查单',
+   description: '此操作将从微信支付官方接口进行签名查单，只有可信的 SUCCESS/CLOSED 状态才允许更新订单。确认继续？',
+   action: '确认查单',
+ })
+ if(!ok)return
  busy.value=true;error.value='';info.value=''
  try{
   const result=await platformApi.paymentRecheck(selected.value.id)
   info.value='官方查单：'+result.remote_state+' · 系统处理：'+result.result+'。此结果不代替财务日账单核对。'
+  pushToast('微信官方查单完成：' + result.remote_state, 'info')
   await load()
   selected.value=await platformApi.paymentAnomalyDetail(result.order_id)
  }catch(e){error.value=e instanceof Error?e.message:'微信支付查单失败（本地没有商户凭据时是正常限制）'}
@@ -45,6 +54,7 @@ onMounted(async () => {
 </script>
 <template>
  <div class="investigate">
+  <ActionConfirmDialog ref="confirmDialog" />
   <header><div><RouterLink class="platform-local-nav text-link" to="/platform-review">‹ 返回平台审核中心</RouterLink>
     <h1>支付异常对账工作台</h1><RouterLink to="/platform-refunds">进入退款售后工作台 ›</RouterLink><p>仅审核员可见 · 验签通知审计 / 微信支付签名查单 / 异常订单隔离</p></div>
     <button v-if="platformSession.token" @click="load" :disabled="busy">刷新异常队列</button>

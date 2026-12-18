@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { onHide, onLoad, onShareAppMessage, onShareTimeline, onShow, onUnload } from '@dcloudio/uni-app'
 import MarketPageHeader from '@/components/MarketPageHeader.vue'
+import InviteGateCard from '@/components/InviteGateCard.vue'
 import StoreMedia from '@/components/StoreMedia.vue'
 import ProductCover from '@/components/ProductCover.vue'
 import { CatalogApiError, fetchStore, yuan, type Product } from '@/services/api'
@@ -10,6 +11,7 @@ import { fetchMe, isLoggedIn } from '@/services/consumer'
 import { useLibraryToggle } from '@/services/consumer-library'
 import {
   captureLiveVisit,
+  deriveWhepUrl,
   fetchLiveDetail,
   fetchLiveRoomState,
   liveLabels,
@@ -23,7 +25,8 @@ import {
   type LiveDetail,
   type WechatShopEntry,
 } from '@/services/live'
-import { returnToInbox } from '@/services/notifications'
+import { canRequestWechatSubscribe, requestWechatSubscribe, returnToInbox } from '@/services/notifications'
+import { capturePendingInvite, membershipRequiredError, readPendingInvite } from '@/services/membership'
 import { claimCampaign } from '@/services/platform-coupons'
 import { marketHero, storefrontCover, storefrontPhotos } from '@/services/storefront-media'
 import { getWechatLiveRuntime } from '@/services/wechat-live'
@@ -33,8 +36,16 @@ type FloatingHeart = { id: number; offset: number; hue: number }
 const id = ref('')
 const preview = ref(false)
 const signedIn = ref(false)
+const memberLocked = ref(false)
+const memberSuspended = ref(false)
+const incomingInvite = ref('')
+const inviteGateRef = ref<InstanceType<typeof InviteGateCard> | null>(null)
 const detail = ref<LiveDetail | null>(null)
 const { saved: followingLive, changing: changingFollow, toggle: toggleFollow, refresh: refreshFollow } = useLibraryToggle('live_follow', () => detail.value?.store_id)
+const requestingRemind = ref(false)
+const remindGrantedCount = ref(0)
+const remindFeedback = ref('')
+const remindError = ref(false)
 const busy = ref(false)
 const error = ref('')
 const fromInbox = ref(false)
@@ -67,9 +78,50 @@ const showCommentBox = ref(false)
 const commentDraft = ref('')
 const sendingComment = ref(false)
 const floatingHearts = ref<FloatingHeart[]>([])
-const h5VideoEl = ref<HTMLVideoElement | null>(null)
+const cleanMode = ref(false)
+const noticeExpanded = ref(false)
+const noticeDismissed = ref(false)
+const featuredDismissedId = ref('')
+const showUnmuteHint = ref(true)
+let unmuteHintTimer: ReturnType<typeof setTimeout> | undefined
+let lastStageTapAt = 0
+let singleTapTimer: ReturnType<typeof setTimeout> | undefined
+const h5VideoHost = ref<HTMLElement | { $el?: HTMLElement } | null>(null)
 const playerReady = ref(false)
+let nativeVideoEl: HTMLVideoElement | null = null
+let rtcPeer: RTCPeerConnection | null = null
+let whepSessionUrl = ''
+let whepHasAudio = false
+let whepFallbackTimer: ReturnType<typeof setTimeout> | undefined
+let attachedHlsUrl = ''
+let attachSeq = 0
 const chatScrollTop = ref(0)
+const studioTopPx = ref(14)
+const studioRightPx = ref(12)
+const studioNoticesTopPx = ref(58)
+const keyboardHeight = ref(0)
+
+// #ifdef MP-WEIXIN
+function measureStudioCapsule() {
+  const info = typeof uni.getWindowInfo === 'function' ? uni.getWindowInfo() : uni.getSystemInfoSync()
+  const capsule = uni.getMenuButtonBoundingClientRect()
+  const statusBar = info.statusBarHeight || 20
+  if (capsule && capsule.width > 0 && capsule.top >= statusBar) {
+    studioTopPx.value = capsule.top
+    studioRightPx.value = Math.max(12, info.windowWidth - capsule.left + 8)
+    studioNoticesTopPx.value = capsule.bottom + 10
+  } else {
+    studioTopPx.value = statusBar + 8
+    studioRightPx.value = 100
+    studioNoticesTopPx.value = statusBar + 56
+  }
+}
+measureStudioCapsule()
+// #endif
+
+function onCommentKeyboardChange(event: { detail?: { height?: number } }) {
+  keyboardHeight.value = Math.max(0, Number(event?.detail?.height || 0))
+}
 
 let heartSeq = 0
 let pendingLikes = 0
@@ -104,6 +156,69 @@ const featuredProduct = computed<Product | null>(() => {
   return detail.value?.products.find(p => p.id === targetId) ?? detail.value?.products[0] ?? null
 })
 
+const showFeaturedCard = computed(() =>
+  Boolean(featuredProduct.value && featuredProduct.value.id !== featuredDismissedId.value)
+)
+
+const visiblePinnedNotice = computed(() =>
+  pinnedComment.value && !noticeDismissed.value ? pinnedComment.value : null
+)
+
+const visibleComments = computed(() => {
+  const pinned = visiblePinnedNotice.value
+  if (!pinned) return comments.value
+  const pinnedText = pinned.content.trim()
+  return comments.value.filter(c => c.id !== pinned.id && !(c.sender_role === 'merchant' && c.content.trim() === pinnedText))
+})
+
+function dismissFeatured() {
+  if (featuredProduct.value) featuredDismissedId.value = featuredProduct.value.id
+}
+
+function toggleCleanMode() {
+  if (showCommentBox.value || showBagDrawer.value) return
+  cleanMode.value = !cleanMode.value
+}
+
+function onVideoStageTap() {
+  if (showCommentBox.value || showBagDrawer.value) return
+  const now = Date.now()
+  if (now - lastStageTapAt < 260) {
+    // Classic Douyin double-tap anywhere on screen to like!
+    if (singleTapTimer) { clearTimeout(singleTapTimer); singleTapTimer = undefined }
+    lastStageTapAt = 0
+    tapLike()
+    return
+  }
+  lastStageTapAt = now
+  if (singleTapTimer) clearTimeout(singleTapTimer)
+  singleTapTimer = setTimeout(() => {
+    singleTapTimer = undefined
+    toggleCleanMode()
+  }, 260)
+}
+
+function splitPriceParts(price: number | string): { int: string; dec: string } {
+  const full = formatShortPrice(price)
+  const dot = full.indexOf('.')
+  if (dot < 0) return { int: full, dec: '' }
+  return { int: full.slice(0, dot), dec: full.slice(dot) }
+}
+
+const featuredProductIndex = computed(() => {
+  if (!featuredProduct.value || !detail.value?.products.length) return 1
+  const idx = detail.value.products.findIndex(p => p.id === featuredProduct.value?.id)
+  return idx >= 0 ? idx + 1 : 1
+})
+
+function scheduleUnmuteHintAutoHide() {
+  if (unmuteHintTimer) clearTimeout(unmuteHintTimer)
+  showUnmuteHint.value = true
+  unmuteHintTimer = setTimeout(() => {
+    showUnmuteHint.value = false
+  }, 6000)
+}
+
 const liveActions = { watch: '进入视频号直播', notice: '查看视频号直播预告', profile: '查看视频号主页' }
 const liveAction = computed<keyof typeof liveActions | null>(() => {
   if (!detail.value?.wechat_channels || !wechat) return null
@@ -121,65 +236,346 @@ const shopProducts = computed(() => {
   return [...entries].map(([key, entry]) => ({ key, ...entry }))
 })
 
+const showLiveRemindEntry = computed(() =>
+  canRequestWechatSubscribe(['live_started'])
+  && signedIn.value
+  && followingLive.value
+  && !preview.value
+  && detail.value?.status === 'scheduled'
+)
+
+const liveRemindButtonLabel = computed(() => {
+  if (requestingRemind.value) return '授权中…'
+  if (remindGrantedCount.value > 0) return '已授权开播提醒'
+  return '开播提醒'
+})
+
+function resetLiveRemindState() {
+  remindGrantedCount.value = 0
+  remindFeedback.value = ''
+  remindError.value = false
+}
+
+async function requestLiveRemind() {
+  if (!showLiveRemindEntry.value || requestingRemind.value || remindGrantedCount.value > 0) return
+  if (!isLoggedIn()) {
+    signedIn.value = false
+    return
+  }
+  requestingRemind.value = true
+  remindFeedback.value = ''
+  remindError.value = false
+  try {
+    const granted = await requestWechatSubscribe(['live_started'])
+    if (granted > 0) {
+      remindGrantedCount.value += granted
+      remindFeedback.value = '已保存本次开播提醒授权'
+      uni.showToast({ title: '已授权开播提醒', icon: 'success' })
+    } else {
+      remindError.value = true
+      remindFeedback.value = '未完成授权，未保存提醒资格'
+      uni.showToast({ title: '未完成开播提醒授权', icon: 'none' })
+    }
+  } finally {
+    requestingRemind.value = false
+  }
+}
+
 function formatCouponSummary(c: LiveCouponBanner): string {
   const min = (c.minimum_cents / 100).toFixed(0)
   if (c.discount_bps) {
     const fold = ((10000 - c.discount_bps) / 1000).toFixed(1).replace(/\.0$/, '')
-    return `满¥${min}享${fold}折`
+    return `满${min}享${fold}折`
   }
-  return `满¥${min}减¥${(c.discount_cents / 100).toFixed(0)}`
+  return `满${min}减${(c.discount_cents / 100).toFixed(0)}`
+}
+
+function formatShortPrice(price: number | string): string {
+  const text = yuan(price)
+  return text.endsWith('.00') ? text.slice(0, -3) : text.replace(/(\.\d)0$/, '$1')
+}
+
+function sdpHasActiveAudio(sdp: string): boolean {
+  const sections = sdp.split(/\r?\nm=/)
+  for (const section of sections.slice(1)) {
+    if (!section.startsWith('audio ')) continue
+    const port = section.split(/\s+/)[1]
+    if (port === '0') return false
+    if (/^a=inactive\b/m.test(section) || /^a=recvonly\b/m.test(section)) return false
+    // MediaMTX emits a dummy PCMU/8000 sendonly track with 0 packets when skipping RTMP AAC;
+    // only treat WebRTC audio as active when Opus (real WebRTC/WHIP audio) is negotiated.
+    return /^a=rtpmap:\d+\s+opus\//mi.test(section)
+  }
+  return false
+}
+
+function closeWhepPeer() {
+  whepHasAudio = false
+  if (whepFallbackTimer) {
+    clearTimeout(whepFallbackTimer)
+    whepFallbackTimer = undefined
+  }
+  if (rtcPeer) {
+    try {
+      rtcPeer.ontrack = null
+      rtcPeer.oniceconnectionstatechange = null
+      rtcPeer.onconnectionstatechange = null
+      rtcPeer.close()
+    } catch {}
+    rtcPeer = null
+  }
+  if (whepSessionUrl) {
+    const teardownUrl = whepSessionUrl
+    whepSessionUrl = ''
+    try { void fetch(teardownUrl, { method: 'DELETE' }).catch(() => {}) } catch {}
+  }
 }
 
 function destroyHls() {
+  attachSeq += 1
+  closeWhepPeer()
   if (hlsInstance) {
     try { hlsInstance.destroy() } catch {}
     hlsInstance = null
   }
+  // #ifdef H5
+  if (nativeVideoEl) {
+    try {
+      nativeVideoEl.pause()
+      nativeVideoEl.srcObject = null
+      nativeVideoEl.removeAttribute('src')
+      nativeVideoEl.load()
+      nativeVideoEl.remove()
+    } catch {}
+    nativeVideoEl = null
+  }
+  attachedHlsUrl = ''
+  // #endif
   playerReady.value = false
 }
 
-async function attachH5Video() {
+function createFreshNativeVideo(hostEl: HTMLElement): HTMLVideoElement {
+  const video = document.createElement('video')
+  video.className = 'studio-video'
+  video.playsInline = true
+  video.defaultMuted = muted.value
+  video.setAttribute('playsinline', '')
+  video.setAttribute('webkit-playsinline', '')
+  video.setAttribute('x5-video-player-type', 'h5')
+  video.setAttribute('autoplay', '')
+  if (muted.value) video.setAttribute('muted', '')
+  video.autoplay = true
+  video.muted = muted.value
+  video.volume = 1
+  video.controls = false
+  video.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;background:#000;'
+  video.addEventListener('playing', () => { playerReady.value = true })
+  video.addEventListener('loadeddata', () => { playerReady.value = true })
+  video.addEventListener('canplay', () => {
+    if (pageActive && streamOnline.value && video.paused) void video.play().catch(() => {})
+  })
+  hostEl.innerHTML = ''
+  hostEl.appendChild(video)
+  nativeVideoEl = video
+  return video
+}
+
+async function startHlsPlayback(hostEl: HTMLElement, src: string, seq: number) {
   // #ifdef H5
-  destroyHls()
-  await nextTick()
-  const video = h5VideoEl.value
-  const src = resolvedHls.value
-  if (!video || !src || !streamOnline.value || !useImmersiveStudio.value) return
+  if (seq !== attachSeq) return
+  closeWhepPeer()
+  // Always mount a brand-new <video> element when switching from WebRTC srcObject to HLS src (avoids iOS Safari WebKit pipeline lockup).
+  const video = createFreshNativeVideo(hostEl)
+
+  const tryNativeHls = () => {
+    if (seq !== attachSeq || nativeVideoEl !== video) return
+    video.src = src
+    video.load()
+    playerReady.value = true
+    void video.play().catch(() => {})
+  }
+
+  // Prefer Apple native AVPlayer HLS on iOS/macOS Safari (avoids iOS 17/18 ManagedMediaSource stalls).
+  if (video.canPlayType('application/vnd.apple.mpegurl')) {
+    tryNativeHls()
+    return
+  }
+
   try {
     const mod = await import('hls.js')
+    if (seq !== attachSeq || nativeVideoEl !== video) return
     const Hls = mod.default
     if (Hls.isSupported()) {
-      const hls = new Hls({ lowLatencyMode: true, liveSyncDurationCount: 2, backBufferLength: 10 })
+      const hls = new Hls({
+        lowLatencyMode: false,
+        liveSyncDurationCount: 3,
+        liveMaxLatencyDurationCount: 7,
+        maxBufferLength: 15,
+        backBufferLength: 10,
+        maxBufferHole: 1.0,
+        nudgeMaxRetry: 10,
+        enableWorker: true,
+      })
       hlsInstance = hls
       hls.loadSource(src)
       hls.attachMedia(video)
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        if (seq !== attachSeq) return
         playerReady.value = true
         void video.play().catch(() => {})
       })
       hls.on(Hls.Events.ERROR, (_ev, data) => {
-        if (data.fatal && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          setTimeout(() => { if (pageActive && streamOnline.value) hls.startLoad() }, 2000)
+        if (!data.fatal || seq !== attachSeq) return
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          setTimeout(() => { if (pageActive && streamOnline.value && seq === attachSeq) hls.startLoad() }, 1500)
+        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          hls.recoverMediaError()
         }
       })
-    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = src
-      playerReady.value = true
-      void video.play().catch(() => {})
+    } else {
+      tryNativeHls()
     }
   } catch {
-    video.src = src
-    void video.play().catch(() => {})
+    tryNativeHls()
   }
+  // #endif
+}
+
+async function attachH5Video() {
+  // #ifdef H5
+  const src = resolvedHls.value
+  if (!src || !streamOnline.value || !useImmersiveStudio.value) {
+    destroyHls()
+    return
+  }
+  if (attachedHlsUrl === src && nativeVideoEl && nativeVideoEl.isConnected) {
+    nativeVideoEl.muted = muted.value
+    void nativeVideoEl.play().catch(() => {})
+    return
+  }
+  destroyHls()
+  await nextTick()
+  const host = h5VideoHost.value
+  const hostEl = host && typeof host === 'object' && '$el' in host && host.$el
+    ? host.$el
+    : (host instanceof HTMLElement ? host : null)
+  if (!hostEl) return
+
+  const video = createFreshNativeVideo(hostEl)
+  attachedHlsUrl = src
+
+  const seq = ++attachSeq
+  const whepUrl = deriveWhepUrl(src)
+
+  // Try sub-second WebRTC WHEP first on self_hosted streams; auto-fallback to 3-segment MPEG-TS HLS if UDP/ICE is unavailable OR stream has no WebRTC audio (RTMP AAC).
+  if (whepUrl && typeof RTCPeerConnection !== 'undefined') {
+    let fellBack = false
+    let whepPlaying = false
+    const fallbackToHls = () => {
+      if (fellBack || seq !== attachSeq) return
+      fellBack = true
+      void startHlsPlayback(hostEl, src, seq)
+    }
+
+    try {
+      const pc = new RTCPeerConnection({ iceServers: [] })
+      rtcPeer = pc
+      const remoteStream = new MediaStream()
+      pc.addTransceiver('video', { direction: 'recvonly' })
+      pc.addTransceiver('audio', { direction: 'recvonly' })
+
+      pc.ontrack = (ev) => {
+        if (seq !== attachSeq || fellBack) return
+        remoteStream.addTrack(ev.track)
+        if (video.srcObject !== remoteStream) {
+          video.srcObject = remoteStream
+        }
+        void video.play().catch(() => {})
+      }
+
+      const markWhepReady = () => {
+        if (seq !== attachSeq || fellBack || !video.srcObject) return
+        whepPlaying = true
+        playerReady.value = true
+        if (whepFallbackTimer) {
+          clearTimeout(whepFallbackTimer)
+          whepFallbackTimer = undefined
+        }
+      }
+      video.addEventListener('playing', markWhepReady, { once: true })
+      video.addEventListener('loadeddata', markWhepReady, { once: true })
+
+      pc.oniceconnectionstatechange = () => {
+        if (seq !== attachSeq || fellBack) return
+        const st = pc.iceConnectionState
+        if (st === 'failed' || (st === 'disconnected' && !whepPlaying)) {
+          fallbackToHls()
+        }
+      }
+      pc.onconnectionstatechange = () => {
+        if (seq !== attachSeq || fellBack) return
+        if (pc.connectionState === 'failed') fallbackToHls()
+      }
+
+      const offer = await pc.createOffer()
+      if (seq !== attachSeq || fellBack) return
+      await pc.setLocalDescription(offer)
+
+      await new Promise<void>(resolve => {
+        if (pc.iceGatheringState === 'complete') { resolve(); return }
+        const timer = setTimeout(resolve, 450)
+        pc.addEventListener('icegatheringstatechange', () => {
+          if (pc.iceGatheringState === 'complete') { clearTimeout(timer); resolve() }
+        })
+      })
+      if (seq !== attachSeq || fellBack || !pc.localDescription?.sdp) return
+
+      const res = await fetch(whepUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/sdp' },
+        body: pc.localDescription.sdp,
+      })
+      if (seq !== attachSeq || fellBack) return
+      if (!res.ok) {
+        fallbackToHls()
+        return
+      }
+      const loc = res.headers.get('Location')
+      if (loc) whepSessionUrl = loc
+      const answerSdp = await res.text()
+      if (seq !== attachSeq || fellBack) return
+      whepHasAudio = sdpHasActiveAudio(answerSdp)
+      // RTMP AAC streams have no WebRTC audio track (m=audio 0); switch to a fresh MPEG-TS HLS <video> so live shopping audio always works cleanly.
+      if (!whepHasAudio) {
+        fallbackToHls()
+        return
+      }
+      await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp })
+
+      whepFallbackTimer = setTimeout(() => {
+        if (seq === attachSeq && !whepPlaying) fallbackToHls()
+      }, 2500)
+      return
+    } catch {
+      fallbackToHls()
+      return
+    }
+  }
+
+  await startHlsPlayback(hostEl, src, seq)
   // #endif
 }
 
 function toggleMute() {
   muted.value = !muted.value
+  if (!muted.value) showUnmuteHint.value = false
   // #ifdef H5
-  if (h5VideoEl.value) {
-    h5VideoEl.value.muted = muted.value
-    void h5VideoEl.value.play().catch(() => {})
+  if (nativeVideoEl) {
+    nativeVideoEl.muted = muted.value
+    nativeVideoEl.volume = 1
+    if (muted.value) nativeVideoEl.setAttribute('muted', '')
+    else nativeVideoEl.removeAttribute('muted')
+    void nativeVideoEl.play().catch(() => {})
   }
   // #endif
 }
@@ -191,13 +587,23 @@ function scrollChatBottom() {
 function applyWsMessage(raw: string) {
   try {
     const msg = JSON.parse(raw)
+    const currentSessionId = id.value
+    if (!currentSessionId || !msg || typeof msg !== 'object') return
+    if (msg.session_id !== undefined && msg.session_id !== null && String(msg.session_id) !== currentSessionId) return
     if (msg.type === 'init' && msg.state) {
       const s = msg.state
+      if (s.session_id !== undefined && s.session_id !== null && String(s.session_id) !== currentSessionId) return
+      const nextFeaturedId = typeof s.featured_product_id === 'string' && s.featured_product_id ? s.featured_product_id : null
+      const nextStatus = s.status === 'scheduled' || s.status === 'live' || s.status === 'ended' ? s.status : null
+      if (detail.value && detail.value.id === currentSessionId) {
+        if (nextStatus) detail.value.status = nextStatus
+        detail.value.featured_product_id = nextFeaturedId
+      }
       streamOnline.value = Boolean(s.stream_online)
       playbackHlsUrl.value = s.playback?.hls_url || ''
       viewerCount.value = Number(s.viewer_count || 0)
       likeCount.value = Number(s.like_count || 0)
-      featuredProductId.value = s.featured_product_id || null
+      featuredProductId.value = nextFeaturedId
       featuredProductOverride.value = s.featured_product || null
       activeCoupon.value = s.active_coupon || null
       pinnedComment.value = s.pinned_comment || null
@@ -220,7 +626,7 @@ function applyWsMessage(raw: string) {
     } else if (msg.type === 'featured_product') {
       featuredProductId.value = msg.featured_product_id || null
       featuredProductOverride.value = msg.product || null
-      if (detail.value) detail.value.featured_product_id = msg.featured_product_id || null
+      if (detail.value && detail.value.id === currentSessionId) detail.value.featured_product_id = msg.featured_product_id || null
     } else if (msg.type === 'coupon_pushed') {
       activeCoupon.value = msg.coupon || null
     } else if (msg.type === 'stream_state' && msg.playback) {
@@ -232,7 +638,7 @@ function applyWsMessage(raw: string) {
     } else if (msg.type === 'session_ended') {
       streamOnline.value = false
       destroyHls()
-      if (detail.value) detail.value.status = 'ended'
+      if (detail.value && detail.value.id === currentSessionId) detail.value.status = 'ended'
     }
   } catch {
     // Ignore malformed WS payloads
@@ -257,7 +663,7 @@ function closeRoomWs() {
 
 function connectRoomWs() {
   closeRoomWs()
-  if (!id.value || !pageActive) return
+  if (!id.value || !pageActive || memberLocked.value) return
   const url = liveRoomWsUrl(id.value)
   // #ifdef H5
   if (typeof WebSocket !== 'undefined') {
@@ -302,15 +708,23 @@ async function load(refresh = false) {
     likeCount.value = Number(loaded.like_count ?? likeCount.value)
     viewerCount.value = Number(loaded.viewer_count ?? viewerCount.value)
     if (loaded.active_coupon !== undefined) activeCoupon.value = loaded.active_coupon
+    const lockedByServer = Boolean(loaded.member_locked) && !preview.value
+    memberLocked.value = lockedByServer
+    if (lockedByServer) {
+      closeRoomWs()
+      destroyHls()
+    }
     const storeId = loaded.store_id
     if (coverStore !== storeId) {
       coverStore = storeId
       void fetchStore(storeId).then(store => { if (coverStore === storeId) cover.value = storefrontCover(store) }).catch(() => {})
     }
     if (!refresh) {
-      if (!preview.value) {
+      if (!preview.value && !lockedByServer) {
         void refreshFollow()
         void fetchLiveRoomState(id.value).then(state => {
+          memberLocked.value = false
+          memberSuspended.value = false
           streamOnline.value = Boolean(state.stream_online)
           playbackHlsUrl.value = state.playback?.hls_url || playbackHlsUrl.value
           viewerCount.value = Math.max(viewerCount.value, Number(state.viewer_count || 0))
@@ -322,7 +736,15 @@ async function load(refresh = false) {
           comments.value = state.comments
           scrollChatBottom()
           void attachH5Video()
-        }).catch(() => {})
+        }).catch(reason => {
+          const gate = membershipRequiredError(reason)
+          if (gate.blocked) {
+            memberLocked.value = true
+            memberSuspended.value = gate.suspended
+            closeRoomWs()
+            destroyHls()
+          }
+        })
       }
       channelsError.value = ''
       failedShopCards.value = {}
@@ -512,9 +934,43 @@ function stopRefresh() {
   refreshTimer = undefined
 }
 
-watch(useImmersiveStudio, active => {
-  if (active && streamOnline.value) void attachH5Video()
+watch([useImmersiveStudio, streamOnline, resolvedHls, memberLocked], ([active, online, src, locked]) => {
+  if (active && online && src && !locked) void attachH5Video()
   else destroyHls()
+})
+
+function onInviteActivated() {
+  memberLocked.value = false
+  memberSuspended.value = false
+  void load().then(ok => {
+    if (ok && !preview.value && !memberLocked.value && detail.value?.status !== 'ended') connectRoomWs()
+  })
+}
+
+watch(() => pinnedComment.value?.id, (nextId, prevId) => {
+  if (nextId && nextId !== prevId) {
+    noticeDismissed.value = false
+    noticeExpanded.value = false
+  }
+})
+
+watch(featuredProductId, (nextId, prevId) => {
+  if (nextId && nextId !== prevId) {
+    featuredDismissedId.value = ''
+  }
+})
+
+watch(streamOnline, online => {
+  if (online && muted.value) scheduleUnmuteHintAutoHide()
+})
+
+watch(followingLive, followed => {
+  signedIn.value = isLoggedIn()
+  if (!followed) resetLiveRemindState()
+})
+
+watch(() => detail.value?.status, status => {
+  if (status !== 'scheduled') resetLiveRemindState()
 })
 
 onLoad(params => {
@@ -522,7 +978,13 @@ onLoad(params => {
   preview.value = params?.pilot === '1'
   fromInbox.value = params?.from === 'inbox'
   focusProducts = params?.focus === 'products'
+  if (typeof params?.invite === 'string' && params.invite.trim()) {
+    incomingInvite.value = capturePendingInvite(params.invite)
+  } else {
+    incomingInvite.value = readPendingInvite()
+  }
   signedIn.value = isLoggedIn()
+  resetLiveRemindState()
   if (!id.value) {
     inactiveLink.value = true
     error.value = '缺少场次编号'
@@ -531,15 +993,20 @@ onLoad(params => {
 
 onShow(() => {
   pageActive = true
+  signedIn.value = isLoggedIn()
+  incomingInvite.value = readPendingInvite()
+  inviteGateRef.value?.syncAuth()
   void load().then(ok => {
-    if (ok && !preview.value && detail.value?.status !== 'ended') connectRoomWs()
+    if (ok && !preview.value && !memberLocked.value && detail.value?.status !== 'ended') connectRoomWs()
   })
   stopRefresh()
-  refreshTimer = setInterval(() => { if (detail.value) void load(true) }, 15000)
+  refreshTimer = setInterval(() => { if (detail.value && !memberLocked.value) void load(true) }, 15000)
 })
 
 onHide(() => {
   pageActive = false
+  if (unmuteHintTimer) { clearTimeout(unmuteHintTimer); unmuteHintTimer = undefined }
+  if (singleTapTimer) { clearTimeout(singleTapTimer); singleTapTimer = undefined }
   stopRefresh()
   closeRoomWs()
   destroyHls()
@@ -547,18 +1014,20 @@ onHide(() => {
 
 onUnload(() => {
   pageActive = false
+  if (unmuteHintTimer) { clearTimeout(unmuteHintTimer); unmuteHintTimer = undefined }
+  if (singleTapTimer) { clearTimeout(singleTapTimer); singleTapTimer = undefined }
   stopRefresh()
   closeRoomWs()
   destroyHls()
 })
 
 onShareAppMessage(() => ({
-  title: detail.value ? `${detail.value.store_name} · ${detail.value.title}` : '鲜邻集产地直供直播',
+  title: detail.value ? `${detail.value.store_name} · ${detail.value.title}` : '自戎贡耕产地直供直播',
   path: `/pages/live/detail?id=${encodeURIComponent(id.value)}`,
 }))
 
 onShareTimeline(() => ({
-  title: detail.value ? `${detail.value.store_name} · ${detail.value.title}` : '鲜邻集产地直供直播',
+  title: detail.value ? `${detail.value.store_name} · ${detail.value.title}` : '自戎贡耕产地直供直播',
   query: `id=${encodeURIComponent(id.value)}`,
 }))
 </script>
@@ -566,17 +1035,13 @@ onShareTimeline(() => ({
 <template>
   <!-- 模式 1：本地自建流媒体 / 云直播 CDN 沉浸式 9:16 直播间 -->
   <view v-if="useImmersiveStudio && detail" class="studio-page">
-    <!-- 全屏背景视频层 -->
-    <view class="studio-video-layer">
+    <!-- 全屏背景视频层（单击切换清屏 / 双击点赞飘心，复刻抖音交互） -->
+    <view class="studio-video-layer" @tap="onVideoStageTap">
       <!-- #ifdef H5 -->
-      <video
+      <view
         v-if="streamOnline && resolvedHls"
-        ref="h5VideoEl"
-        class="studio-video"
-        playsinline
-        webkit-playsinline
-        autoplay
-        :muted="muted"
+        ref="h5VideoHost"
+        class="studio-video studio-video-host"
       />
       <!-- #endif -->
       <!-- #ifdef MP-WEIXIN -->
@@ -598,121 +1063,186 @@ onShareTimeline(() => ({
         mode="aspectFill"
         aria-hidden="true"
       />
-      <view class="studio-scrim-top" aria-hidden="true" />
-      <view class="studio-scrim-bottom" aria-hidden="true" />
+      <view class="studio-scrim-top" :class="{ 'is-clean': cleanMode }" aria-hidden="true" />
+      <view class="studio-scrim-bottom" :class="{ 'is-clean': cleanMode }" aria-hidden="true" />
 
-      <view v-if="!streamOnline" class="studio-standby">
+      <view v-if="!streamOnline && !memberLocked" class="studio-standby" @tap.stop>
         <view class="standby-pulse" />
         <text class="standby-title">{{ detail.status === 'scheduled' ? '直播即将开始' : '主播准备中 · 等待画面接入' }}</text>
         <text class="standby-sub">直播间弹幕、领券与小黄车已实时开启</text>
+        <!-- #ifdef MP-WEIXIN -->
+        <view v-if="showLiveRemindEntry" class="standby-remind">
+          <button
+            class="standby-remind-btn"
+            :class="{ done: remindGrantedCount > 0 }"
+            :disabled="requestingRemind || remindGrantedCount > 0"
+            @tap="requestLiveRemind"
+          >
+            {{ liveRemindButtonLabel }}
+          </button>
+          <text v-if="remindFeedback" class="standby-remind-status" :class="{ warn: remindError }">{{ remindFeedback }}</text>
+          <text class="standby-remind-note">每次授权可接收一次提醒，适用于你关注的所有直播。</text>
+        </view>
+        <!-- #endif -->
       </view>
     </view>
 
-    <!-- 顶部悬浮主播与状态栏 -->
-    <view class="studio-top">
-      <view class="host-capsule">
-        <image class="host-avatar" :src="cover || marketHero" mode="aspectFill" />
+    <!-- 私域会员专享门禁遮罩（未登录或非会员拦截直播观看） -->
+    <view v-if="memberLocked" class="studio-member-gate" @tap.stop>
+      <InviteGateCard
+        ref="inviteGateRef"
+        mode="live"
+        :suspended="memberSuspended"
+        :initial-code="incomingInvite"
+        show-back
+        @activated="onInviteActivated"
+        @back="goBack"
+      />
+    </view>
+
+    <!-- 顶部极简主播栏（仿抖音电商直播顶栏，微信小程序自动避让胶囊） -->
+    <view class="studio-top" :style="{ top: studioTopPx + 'px', right: studioRightPx + 'px' }">
+      <view v-if="!cleanMode" class="host-capsule">
+        <view class="host-avatar-ring" :class="{ online: streamOnline }">
+          <image class="host-avatar" :src="cover || marketHero" mode="aspectFill" />
+        </view>
         <view class="host-meta">
           <text class="host-store">{{ detail.store_name }}</text>
-          <text class="host-stats">{{ Math.max(viewerCount, 1) }}人观看 · {{ likeCount }}赞</text>
+          <text class="host-stats">{{ likeCount > 0 ? likeCount + '本场点赞' : '产地直供直播' }}</text>
         </view>
         <button class="studio-follow" :class="{ done: followingLive }" :disabled="changingFollow" @tap="toggleFollow">
-          {{ followingLive ? '已关注' : '+关注' }}
+          {{ followingLive ? '已关注' : '关注' }}
         </button>
       </view>
+      <view v-else class="host-spacer" />
       <view class="top-right-tools">
-        <view class="live-status-chip" :class="{ online: streamOnline }">
-          <view class="status-dot" />
-          <text>{{ streamOnline ? '直播中' : (detail.status === 'scheduled' ? '预告中' : '连线中') }}</text>
+        <view v-if="!cleanMode" class="viewer-count-pill">
+          <text>{{ streamOnline ? Math.max(viewerCount, 1) + '人' : (detail.status === 'scheduled' ? '预告' : '准备中') }}</text>
         </view>
-        <button v-if="streamOnline" class="circle-tool" aria-label="声音开关" @tap="toggleMute">
-          <text>{{ muted ? '🔇' : '🔊' }}</text>
+        <button v-if="streamOnline && !cleanMode" class="circle-tool" aria-label="声音开关" @tap="toggleMute">
+          <image
+            class="tool-svg"
+            :src="muted ? '/static/storefront/icons/live-sound-off.svg' : '/static/storefront/icons/live-sound-on.svg'"
+            mode="aspectFit"
+            aria-hidden="true"
+          />
+          <view v-if="muted" class="mute-alert-dot" />
         </button>
-        <button class="circle-tool" aria-label="退出直播间" @tap="goBack"><text>✕</text></button>
-      </view>
-    </view>
-
-    <!-- 置顶公告 & 推送优惠券浮条 -->
-    <view class="studio-notices">
-      <view v-if="pinnedComment" class="notice-pill">
-        <text class="notice-tag">公告</text>
-        <text class="notice-text">{{ pinnedComment.content }}</text>
-      </view>
-      <view v-if="activeCoupon" class="coupon-float" @tap="claimLiveCoupon">
-        <view class="coupon-float-left">
-          <text class="coupon-float-badge">直播专享券</text>
-          <text class="coupon-float-title">{{ activeCoupon.title }} · {{ formatCouponSummary(activeCoupon) }}</text>
-        </view>
-        <button class="coupon-float-btn" :disabled="claimingCoupon">
-          {{ claimedCoupons.has(activeCoupon.id) ? '已领取' : (claimingCoupon ? '领取中' : '立即领') }}
+        <button class="circle-tool" aria-label="退出直播间" @tap="goBack">
+          <image class="tool-svg" src="/static/storefront/icons/live-close-white.svg" mode="aspectFit" aria-hidden="true" />
         </button>
       </view>
     </view>
 
-    <!-- 静音提示胶囊（点一下开声音） -->
-    <button v-if="streamOnline && muted" class="unmute-pill" @tap="toggleMute">
-      点击开启直播声音 🔊
-    </button>
+    <!-- 次级轻挂件行：左侧抖音风微公告 + 右上角精致领券小挂件 -->
+    <view v-if="!cleanMode && (visiblePinnedNotice || activeCoupon)" class="studio-subbar" :style="{ top: (studioNoticesTopPx + 2) + 'px' }">
+      <view class="subbar-left">
+        <view v-if="visiblePinnedNotice" class="notice-mini" :class="{ expanded: noticeExpanded }" @tap="noticeExpanded = !noticeExpanded">
+          <text class="notice-mini-tag">公告</text>
+          <text class="notice-mini-text">{{ visiblePinnedNotice.content }}</text>
+          <text class="notice-mini-close" aria-label="关闭公告" @tap.stop="noticeDismissed = true">×</text>
+        </view>
+      </view>
+      <view class="subbar-right">
+        <view v-if="activeCoupon" class="coupon-pendant" :class="{ claimed: claimedCoupons.has(activeCoupon.id) }" @tap="claimLiveCoupon">
+          <text class="coupon-pendant-tag">直播券</text>
+          <text class="coupon-pendant-val">{{ formatCouponSummary(activeCoupon) }}</text>
+          <text class="coupon-pendant-cta">
+            {{ claimedCoupons.has(activeCoupon.id) ? '已领' : (claimingCoupon ? '领取中' : '领券') }}
+          </text>
+        </view>
+      </view>
+    </view>
 
-    <!-- 左下实时弹幕 + 正在讲解浮卡 -->
-    <view class="studio-bottom-stage">
-      <scroll-view class="chat-stream" scroll-y :scroll-top="chatScrollTop" scroll-with-animation>
-        <view class="chat-welcome">
-          <text class="chat-sys-tag">鲜邻集</text>
-          <text class="chat-welcome-text">欢迎来到「{{ detail.title }}」，产地直供新鲜速达！</text>
-        </view>
-        <view v-for="item in comments" :key="item.id" class="chat-bubble" :class="{ host: item.sender_role === 'merchant' }">
-          <text v-if="item.sender_role === 'merchant'" class="chat-host-tag">主播</text>
-          <text class="chat-author">{{ item.sender_name }}：</text>
-          <text class="chat-content">{{ item.content }}</text>
-        </view>
-      </scroll-view>
+    <!-- 清屏模式恢复按钮 -->
+    <button v-if="cleanMode" class="clean-restore-btn" @tap="cleanMode = false">退出清屏</button>
 
-      <!-- 实时「正在讲解」商品浮窗 -->
-      <view v-if="featuredProduct" class="explaining-card" @tap="openProduct(featuredProduct.id)">
-        <view class="explaining-thumb">
-          <ProductCover :src="storefrontPhotos(featuredProduct)[0]" :name="featuredProduct.name" :emoji-size="38" />
-          <text class="explaining-badge">讲解中</text>
-        </view>
-        <view class="explaining-info">
-          <text class="explaining-name">{{ featuredProduct.name }}</text>
-          <view class="explaining-price-row">
-            <text class="explaining-price">¥{{ yuan(featuredProduct.price) }}</text>
-            <text class="explaining-unit">/ {{ featuredProduct.unit }}</text>
+    <!-- 底部黄金交互区：左列（弹幕 + 说点什么）+ 右列（竖版讲解卡 + 小黄车/分享/点赞） -->
+    <view v-if="!cleanMode" class="studio-bottom-stage" :style="keyboardHeight > 0 ? { bottom: (keyboardHeight + 10) + 'px' } : undefined">
+      <!-- 非侵入式静音微提示（靠左贴底，绝不遮挡画面中心） -->
+      <view v-if="streamOnline && muted && showUnmuteHint" class="unmute-micro-row">
+        <button class="unmute-micro-pill" @tap="toggleMute">
+          <image class="unmute-micro-svg" src="/static/storefront/icons/live-sound-on.svg" mode="aspectFit" aria-hidden="true" />
+          <text>点击开启声音</text>
+        </button>
+      </view>
+
+      <!-- 弹幕与竖版讲解卡左右并排 -->
+      <view class="studio-mid-row">
+        <scroll-view class="chat-stream" scroll-y :scroll-top="chatScrollTop" scroll-with-animation>
+          <view class="chat-welcome">
+            <text class="chat-sys-tag">平台</text>
+            <text class="chat-welcome-text">欢迎来到「{{ detail.title }}」，产地直供新鲜速达</text>
           </view>
-        </view>
-        <view class="explaining-actions">
-          <button class="explaining-cart" @tap.stop="quickAddCart(featuredProduct)">+加购</button>
-          <button class="explaining-buy" @tap.stop="openProduct(featuredProduct.id)">去抢购</button>
+          <view v-for="item in visibleComments" :key="item.id" class="chat-bubble">
+            <text v-if="item.sender_role === 'merchant'" class="chat-host-tag">主播</text>
+            <text class="chat-author">{{ item.sender_name }}：</text>
+            <text class="chat-content">{{ item.content }}</text>
+          </view>
+        </scroll-view>
+
+        <!-- 仿抖音右下角竖版讲解商品小卡（动态音浪条 + 分字号价格 + 一键收起） -->
+        <view v-if="showFeaturedCard && featuredProduct" class="explaining-vcard" @tap="openProduct(featuredProduct.id)">
+          <view class="vcard-media">
+            <ProductCover :src="storefrontPhotos(featuredProduct)[0]" :name="featuredProduct.name" :emoji-size="84" />
+            <view class="vcard-live-tag">
+              <text class="vcard-idx">{{ featuredProductIndex }}</text>
+              <view class="eq-bars" aria-hidden="true">
+                <view class="eq-bar eq-b1" />
+                <view class="eq-bar eq-b2" />
+                <view class="eq-bar eq-b3" />
+              </view>
+              <text class="vcard-live-txt">讲解中</text>
+            </view>
+            <text class="vcard-close" aria-label="收起讲解商品卡" @tap.stop="dismissFeatured">×</text>
+          </view>
+          <view class="vcard-body">
+            <text class="vcard-name">{{ featuredProduct.name }}</text>
+            <view class="vcard-foot">
+              <view class="vcard-price-wrap">
+                <text class="vcard-yen">¥</text>
+                <text class="vcard-price-int">{{ splitPriceParts(featuredProduct.price).int }}</text>
+                <text v-if="splitPriceParts(featuredProduct.price).dec" class="vcard-price-dec">{{ splitPriceParts(featuredProduct.price).dec }}</text>
+              </view>
+              <text class="vcard-buy">去抢</text>
+            </view>
+          </view>
         </view>
       </view>
 
       <!-- 飘心动画层 -->
       <view class="hearts-layer" aria-hidden="true">
-        <text
+        <image
           v-for="heart in floatingHearts"
           :key="heart.id"
           class="floating-heart"
-          :style="{ right: (26 + heart.offset) + 'px' }"
-        >❤</text>
+          src="/static/storefront/icons/live-heart-filled.svg"
+          mode="aspectFit"
+          :style="{ right: (16 + heart.offset) + 'px' }"
+        />
       </view>
 
-      <!-- 底部互动操作栏 -->
+      <!-- 抖音经典底栏：左「说点什么」+ 右「小黄车 / 分享 / 点赞」 -->
       <view v-if="!showCommentBox" class="studio-dock">
+        <button class="comment-trigger" @tap="openCommentInput">说点什么…</button>
         <button class="bag-dock-btn" aria-label="直播商品" @tap="showBagDrawer = true">
-          <text class="bag-dock-icon">🛍</text>
+          <image class="bag-dock-svg" src="/static/storefront/icons/live-bag-white.svg" mode="aspectFit" aria-hidden="true" />
           <text class="bag-dock-count">{{ detail.products.length }}</text>
+          <view v-if="featuredProduct && !showFeaturedCard" class="bag-dock-dot" />
         </button>
-        <button class="comment-trigger" @tap="openCommentInput">和主播说点什么…</button>
         <!-- #ifdef MP-WEIXIN -->
-        <button class="dock-circle" open-type="share" aria-label="分享直播">↗</button>
+        <button class="dock-circle" open-type="share" aria-label="分享直播">
+          <image class="tool-svg" src="/static/storefront/icons/live-share-white.svg" mode="aspectFit" aria-hidden="true" />
+        </button>
         <!-- #endif -->
         <!-- #ifndef MP-WEIXIN -->
-        <button class="dock-circle" aria-label="复制分享链接" @tap="copyShare">↗</button>
+        <button class="dock-circle" aria-label="复制分享链接" @tap="copyShare">
+          <image class="tool-svg" src="/static/storefront/icons/live-share-white.svg" mode="aspectFit" aria-hidden="true" />
+        </button>
         <!-- #endif -->
         <button class="dock-heart" aria-label="点赞" @tap="tapLike">
-          <text class="dock-heart-icon">❤</text>
-          <text class="dock-heart-num">{{ likeCount > 999 ? '999+' : likeCount }}</text>
+          <image class="dock-heart-svg" src="/static/storefront/icons/live-heart-filled.svg" mode="aspectFit" aria-hidden="true" />
+          <text v-if="likeCount > 0" class="dock-heart-badge">{{ likeCount > 999 ? '999+' : likeCount }}</text>
         </button>
       </view>
 
@@ -722,13 +1252,16 @@ onShareTimeline(() => ({
           v-model="commentDraft"
           class="comment-input"
           focus
+          :adjust-position="false"
           maxlength="300"
           confirm-type="send"
           placeholder="发送实时弹幕…"
+          @keyboardheightchange="onCommentKeyboardChange"
+          @blur="keyboardHeight = 0"
           @confirm="submitComment"
         />
         <button class="comment-send" :disabled="sendingComment || !commentDraft.trim()" @tap="submitComment">发送</button>
-        <button class="comment-cancel" @tap="showCommentBox = false">收起</button>
+        <button class="comment-cancel" @tap="showCommentBox = false; keyboardHeight = 0">收起</button>
       </view>
     </view>
 
@@ -737,7 +1270,7 @@ onShareTimeline(() => ({
       <view class="bag-sheet" @tap.stop>
         <view class="bag-sheet-head">
           <text class="bag-sheet-title">本场直播商品（{{ detail.products.length }}）</text>
-          <button class="bag-sheet-close" @tap="showBagDrawer = false">✕</button>
+          <button class="bag-sheet-close" aria-label="关闭商品抽屉" @tap="showBagDrawer = false">关闭</button>
         </view>
         <scroll-view class="bag-sheet-list" scroll-y>
           <view v-if="!detail.products.length" class="bag-empty">本场暂未挂载商品</view>
@@ -794,6 +1327,22 @@ onShareTimeline(() => ({
           <text v-if="detail.description" class="room-copy">{{ detail.description }}</text>
           <view class="room-head"><text>{{ detail.store_name }}</text><text v-if="detail.started_at || detail.scheduled_at">{{ liveTime(detail.started_at || detail.scheduled_at) }} 北京时间</text></view>
           <button v-if="!preview" class="ghost-button" :aria-pressed="followingLive" :disabled="changingFollow" @tap="toggleFollow">{{ followingLive ? '已关注直播' : '关注直播' }}</button>
+          <!-- #ifdef MP-WEIXIN -->
+          <view v-if="showLiveRemindEntry" class="live-remind-card">
+            <view class="live-remind-row">
+              <button
+                class="live-remind-btn"
+                :class="{ done: remindGrantedCount > 0 }"
+                :disabled="requestingRemind || remindGrantedCount > 0"
+                @tap="requestLiveRemind"
+              >
+                {{ liveRemindButtonLabel }}
+              </button>
+              <text v-if="remindFeedback" class="live-remind-status" :class="{ warn: remindError }">{{ remindFeedback }}</text>
+            </view>
+            <text class="live-remind-note">每次授权可接收一次提醒，适用于你关注的所有直播。</text>
+          </view>
+          <!-- #endif -->
           <view v-if="detail.wechat_channels" class="channels-entry">
             <button v-if="liveAction" class="watch-button" :disabled="busy" @tap="openChannels()">{{ liveActions[liveAction] }}</button>
             <text v-else class="room-copy">请在支持视频号的微信小程序内观看。</text>
@@ -815,7 +1364,7 @@ onShareTimeline(() => ({
         <text class="shop-hint">本场已关联 {{ shopProducts.length }} 款微信小店商品，请在微信小程序内打开商品卡。</text>
         <!-- #endif -->
       </view>
-      <view id="live-local-products" class="section-header"><text class="section-name">{{ shopProducts.length ? '鲜邻集站内商品' : '场次商品' }}</text><text class="refresh" @tap="load()">刷新</text></view>
+      <view id="live-local-products" class="section-header"><text class="section-name">{{ shopProducts.length ? '自戎贡耕站内商品' : '场次商品' }}</text><text class="refresh" @tap="load()">刷新</text></view>
       <view v-if="!detail.products.length" class="empty-panel"><text class="empty-title">当前没有公开的场次商品</text></view>
       <view v-for="product in detail.products" :key="product.id" class="surface product-row" @tap="openProduct(product.id)">
         <view class="thumb"><ProductCover :src="storefrontPhotos(product)[0]" :name="product.name" /></view>
@@ -833,8 +1382,11 @@ onShareTimeline(() => ({
 /* === 沉浸式 9:16 直播间样式 === */
 .studio-page {
   position: relative;
-  width: 100vw;
+  width: 100%;
+  max-width: var(--ui-max-width, 760px);
+  margin: 0 auto;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   background: #101216;
   color: #fff;
@@ -842,31 +1394,49 @@ onShareTimeline(() => ({
 .studio-video-layer { position: absolute; inset: 0; background: #101216; }
 .studio-video, .studio-backdrop { width: 100%; height: 100%; object-fit: cover; display: block; }
 .studio-backdrop { filter: brightness(0.68) saturate(1.1); }
-.studio-scrim-top { position: absolute; top: 0; left: 0; right: 0; height: 140px; background: linear-gradient(180deg, rgba(0, 0, 0, 0.65), transparent); pointer-events: none; }
-.studio-scrim-bottom { position: absolute; bottom: 0; left: 0; right: 0; height: 340px; background: linear-gradient(0deg, rgba(0, 0, 0, 0.82), transparent); pointer-events: none; }
+.studio-scrim-top { position: absolute; top: 0; left: 0; right: 0; height: 112px; background: linear-gradient(180deg, rgba(0, 0, 0, 0.56), transparent); pointer-events: none; transition: opacity 0.2s ease; }
+.studio-scrim-bottom { position: absolute; bottom: 0; left: 0; right: 0; height: 240px; background: linear-gradient(0deg, rgba(0, 0, 0, 0.72), transparent); pointer-events: none; transition: opacity 0.2s ease; }
+.studio-scrim-top.is-clean, .studio-scrim-bottom.is-clean { opacity: 0.25; }
 .studio-standby {
   position: absolute;
   top: 40%;
   left: 50%;
   transform: translate(-50%, -50%);
+  z-index: 15;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
   padding: 18px 24px;
   border-radius: 16px;
-  background: rgba(16, 18, 22, 0.68);
-  backdrop-filter: blur(8px);
+  background: rgba(16, 18, 22, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   text-align: center;
   width: 78%;
 }
 .standby-pulse { width: 14px; height: 14px; border-radius: 50%; background: #dc2430; box-shadow: 0 0 0 8px rgba(220, 36, 48, 0.25); }
 .standby-title { font-size: 16px; font-weight: 700; color: #fff; }
-.standby-sub { font-size: 12px; color: rgba(255, 255, 255, 0.78); }
+.standby-sub { font-size: 12px; color: rgba(255, 255, 255, 0.8); }
+.standby-remind { margin-top: 6px; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.standby-remind-btn {
+  margin: 0;
+  padding: 7px 18px;
+  border-radius: 999px;
+  background: #dc2430;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.standby-remind-btn.done { background: rgba(255, 255, 255, 0.22); border: 1px solid rgba(255, 255, 255, 0.35); }
+.standby-remind-btn[disabled] { opacity: 0.65; }
+.standby-remind-status { font-size: 11px; color: #bbf7d0; line-height: 1.4; }
+.standby-remind-status.warn { color: #fde68a; }
+.standby-remind-note { font-size: 11px; color: rgba(255, 255, 255, 0.72); line-height: 1.45; }
 
 .studio-top {
   position: absolute;
-  top: calc(env(safe-area-inset-top, 12px) + 10px);
+  top: calc(env(safe-area-inset-top, 12px) + 8px);
   left: 12px;
   right: 12px;
   z-index: 20;
@@ -875,209 +1445,351 @@ onShareTimeline(() => ({
   align-items: center;
   gap: 8px;
 }
+.host-spacer { flex: 1; }
 .host-capsule {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 6px 4px 4px;
+  gap: 6px;
+  height: 36px;
+  padding: 2px 5px 2px 3px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.48);
-  backdrop-filter: blur(8px);
-  max-width: 64%;
+  background: rgba(0, 0, 0, 0.28);
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: 66%;
 }
-.host-avatar { width: 34px; height: 34px; border-radius: 50%; flex: none; background: #262930; }
-.host-meta { min-width: 0; display: flex; flex-direction: column; }
-.host-store { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.host-stats { font-size: 10px; color: rgba(255, 255, 255, 0.8); white-space: nowrap; }
+.host-avatar-ring {
+  width: 30px;
+  height: 30px;
+  padding: 1.5px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.28);
+  flex: none;
+  box-sizing: border-box;
+}
+.host-avatar-ring.online {
+  background: linear-gradient(135deg, #ff2c55 0%, #ff7a90 100%);
+}
+.host-avatar { width: 100%; height: 100%; border-radius: 50%; display: block; background: #262930; }
+.host-meta { min-width: 0; display: flex; flex-direction: column; padding-right: 2px; }
+.host-store { font-size: 12.5px; font-weight: 600; line-height: 1.2; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.host-stats { font-size: 9.5px; line-height: 1.25; color: rgba(255, 255, 255, 0.72); white-space: nowrap; }
 .studio-follow {
   margin: 0;
-  padding: 4px 10px;
+  height: 24px;
+  line-height: 24px;
+  padding: 0 10px;
   border-radius: 999px;
-  background: #dc2430;
+  background: linear-gradient(90deg, #ff385c 0%, #fe2c55 100%);
   color: #fff;
   font-size: 11px;
   font-weight: 700;
-  line-height: 1.4;
   flex: none;
 }
-.studio-follow.done { background: rgba(255, 255, 255, 0.2); }
-.top-right-tools { display: flex; align-items: center; gap: 6px; }
-.live-status-chip {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 10px;
+.studio-follow.done { background: rgba(255, 255, 255, 0.18); color: rgba(255, 255, 255, 0.9); }
+.top-right-tools { display: flex; align-items: center; gap: 6px; flex: none; }
+.viewer-count-pill {
+  height: 28px;
+  line-height: 28px;
+  padding: 0 10px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.48);
+  background: rgba(0, 0, 0, 0.28);
+  color: rgba(255, 255, 255, 0.92);
   font-size: 11px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.live-status-chip.online { background: rgba(220, 36, 48, 0.88); }
-.status-dot { width: 6px; height: 6px; border-radius: 50%; background: #fff; }
 .circle-tool {
+  position: relative;
   margin: 0;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
-  background: rgba(0, 0, 0, 0.48);
+  background: rgba(0, 0, 0, 0.28);
   color: #fff;
-  font-size: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 0;
+  flex: none;
 }
-
-.studio-notices {
+.mute-alert-dot {
   position: absolute;
-  top: calc(env(safe-area-inset-top, 12px) + 58px);
+  top: 2px;
+  right: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ff385c;
+}
+.tool-svg { width: 15px; height: 15px; display: block; }
+
+/* 次级轻挂件行：仿抖音左微公告 + 右上角精致领券挂件 */
+.studio-subbar {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 12px) + 52px);
   left: 12px;
   right: 12px;
   z-index: 18;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.notice-pill {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border-radius: 10px;
-  background: rgba(245, 158, 11, 0.28);
-  border: 1px solid rgba(251, 191, 36, 0.45);
-  backdrop-filter: blur(8px);
-  font-size: 12px;
-}
-.notice-tag { padding: 1px 6px; border-radius: 4px; background: #f59e0b; color: #18181b; font-size: 10px; font-weight: 800; flex: none; }
-.notice-text { flex: 1; color: #fef3c7; }
-
-.coupon-float {
-  display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
-  padding: 9px 12px;
-  border-radius: 12px;
-  background: linear-gradient(90deg, rgba(220, 36, 48, 0.92), rgba(239, 68, 68, 0.88));
-  box-shadow: 0 6px 18px rgba(220, 36, 48, 0.35);
+  gap: 8px;
+  pointer-events: none;
 }
-.coupon-float-left { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.coupon-float-badge { font-size: 10px; opacity: 0.9; font-weight: 600; }
-.coupon-float-title { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.coupon-float-btn {
-  margin: 0;
-  padding: 5px 12px;
+.subbar-left { flex: 1; min-width: 0; max-width: 64%; display: flex; flex-direction: column; align-items: flex-start; pointer-events: none; }
+.subbar-right { flex: none; display: flex; flex-direction: column; align-items: flex-end; pointer-events: none; }
+
+.notice-mini {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 8px;
   border-radius: 999px;
-  background: #fff;
-  color: #dc2430;
-  font-size: 12px;
-  font-weight: 700;
+  background: rgba(0, 0, 0, 0.26);
+  font-size: 11px;
   line-height: 1.4;
+}
+.notice-mini.expanded {
+  border-radius: 11px;
+  align-items: flex-start;
+  padding: 6px 9px;
+  background: rgba(0, 0, 0, 0.56);
+}
+.notice-mini-tag {
+  color: #ffd666;
+  font-size: 10.5px;
+  font-weight: 700;
   flex: none;
 }
+.notice-mini-text {
+  color: rgba(255, 255, 255, 0.9);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
+}
+.notice-mini.expanded .notice-mini-text { white-space: normal; overflow: visible; }
+.notice-mini-close { color: rgba(255, 255, 255, 0.55); font-size: 13px; line-height: 1; padding: 0 2px; flex: none; }
 
-.unmute-pill {
-  position: absolute;
-  top: 52%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 16;
-  margin: 0;
-  padding: 8px 18px;
+.coupon-pendant {
+  pointer-events: auto;
+  width: 82px;
+  padding: 6px 6px 7px;
+  border-radius: 11px;
+  background: linear-gradient(160deg, rgba(255, 56, 92, 0.94) 0%, rgba(212, 26, 46, 0.94) 100%);
+  border: 1px solid rgba(255, 224, 230, 0.34);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.24);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 2px;
+}
+.coupon-pendant.claimed { background: rgba(0, 0, 0, 0.36); border-color: rgba(255, 255, 255, 0.14); box-shadow: none; }
+.coupon-pendant-tag { font-size: 9.5px; color: #ffe4b5; font-weight: 700; letter-spacing: 0.4px; }
+.coupon-pendant-val { font-size: 11.5px; font-weight: 800; color: #fff; line-height: 1.25; white-space: nowrap; }
+.coupon-pendant-cta {
+  margin-top: 2px;
+  padding: 1.5px 10px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.62);
-  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: #fff;
+  color: #fe2c55;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.35;
+}
+.coupon-pendant.claimed .coupon-pendant-cta { background: rgba(255, 255, 255, 0.16); color: rgba(255, 255, 255, 0.8); }
+
+.clean-restore-btn {
+  position: absolute;
+  right: 14px;
+  bottom: calc(env(safe-area-inset-bottom, 10px) + 16px);
+  z-index: 25;
+  margin: 0;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.2);
   color: #fff;
-  font-size: 13px;
+  font-size: 11.5px;
   font-weight: 600;
+  line-height: 1.3;
 }
 
 .studio-bottom-stage {
   position: absolute;
   left: 12px;
   right: 12px;
-  bottom: calc(env(safe-area-inset-bottom, 10px) + 12px);
+  bottom: calc(env(safe-area-inset-bottom, 10px) + 10px);
   z-index: 20;
   display: flex;
   flex-direction: column;
+  gap: 8px;
+}
+.unmute-micro-row { display: flex; justify-content: flex-start; pointer-events: none; }
+.unmute-micro-pill {
+  pointer-events: auto;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.unmute-micro-svg { width: 12px; height: 12px; display: block; }
+
+/* 底部抖音经典并排行：左弹幕（冰青昵称 + 顶部羽化）+ 右竖版商品小卡 */
+.studio-mid-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
   gap: 10px;
 }
 .chat-stream {
-  max-height: 175px;
-  width: 78%;
+  flex: 1;
+  min-width: 0;
+  max-height: 156px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 24%, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 24%, #000 100%);
 }
 .chat-welcome, .chat-bubble {
   display: inline-block;
   max-width: 100%;
-  margin-bottom: 6px;
-  padding: 5px 10px;
+  margin-bottom: 5px;
+  padding: 4px 9px;
   border-radius: 12px;
-  background: rgba(0, 0, 0, 0.42);
+  background: rgba(0, 0, 0, 0.25);
   font-size: 12px;
-  line-height: 1.45;
+  line-height: 1.42;
   word-break: break-word;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
 }
-.chat-bubble.host { background: rgba(220, 36, 48, 0.52); }
 .chat-sys-tag, .chat-host-tag {
   display: inline-block;
-  margin-right: 5px;
-  padding: 1px 5px;
+  margin-right: 4px;
+  padding: 0 5px;
   border-radius: 4px;
-  background: #dc2430;
-  color: #fff;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
+  line-height: 1.5;
+  vertical-align: 1px;
 }
-.chat-author { color: #fde68a; font-weight: 600; }
-.chat-welcome-text, .chat-content { color: #fff; }
+.chat-sys-tag { background: rgba(255, 214, 102, 0.22); color: #ffe082; }
+.chat-host-tag { background: linear-gradient(90deg, #ff385c, #fe2c55); color: #fff; }
+.chat-author { color: #8ce8ff; font-weight: 600; }
+.chat-welcome-text { color: rgba(255, 232, 173, 0.96); }
+.chat-content { color: rgba(255, 255, 255, 0.96); }
 
-.explaining-card {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.96);
-  color: #18181b;
+/* 仿抖音右下角竖版讲解商品小卡 */
+.explaining-vcard {
+  width: 112px;
+  flex: none;
+  border-radius: 11px;
+  overflow: hidden;
+  background: #ffffff;
+  color: #161823;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
 }
-.explaining-thumb { position: relative; width: 54px; height: 54px; border-radius: 10px; overflow: hidden; flex: none; }
-.explaining-badge {
+.vcard-media {
+  position: relative;
+  width: 112px;
+  height: 102px;
+  background: linear-gradient(180deg, #f3f6f4 0%, #e7ece9 100%);
+  overflow: hidden;
+}
+.vcard-live-tag {
   position: absolute;
-  left: 0;
-  bottom: 0;
-  right: 0;
-  text-align: center;
-  font-size: 9px;
-  font-weight: 700;
-  background: rgba(220, 36, 48, 0.92);
-  color: #fff;
-  padding: 1px 0;
-}
-.explaining-info { flex: 1; min-width: 0; }
-.explaining-name { display: block; font-size: 13px; font-weight: 700; color: #18181b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.explaining-price-row { display: flex; align-items: baseline; gap: 4px; margin-top: 4px; }
-.explaining-price { font-size: 16px; font-weight: 800; color: #dc2430; }
-.explaining-unit { font-size: 11px; color: #71717a; }
-.explaining-actions { display: flex; gap: 6px; flex: none; }
-.explaining-cart, .explaining-buy {
-  margin: 0;
-  padding: 6px 10px;
+  top: 5px;
+  left: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px 2px 4px;
   border-radius: 999px;
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.3;
+  background: rgba(22, 24, 35, 0.68);
 }
-.explaining-cart { background: #fff1f2; color: #dc2430; }
-.explaining-buy { background: #dc2430; color: #fff; }
+.vcard-idx {
+  min-width: 13px;
+  height: 13px;
+  line-height: 13px;
+  border-radius: 999px;
+  background: #fe2c55;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 800;
+  text-align: center;
+}
+.eq-bars { display: inline-flex; align-items: flex-end; gap: 1.5px; height: 8px; }
+.eq-bar { width: 1.5px; border-radius: 1px; background: #fff; }
+.eq-b1 { height: 5px; animation: eqPulse 0.7s ease-in-out infinite; }
+.eq-b2 { height: 8px; animation: eqPulse 0.7s ease-in-out 0.18s infinite; }
+.eq-b3 { height: 4px; animation: eqPulse 0.7s ease-in-out 0.34s infinite; }
+@keyframes eqPulse {
+  0%, 100% { transform: scaleY(0.45); }
+  50% { transform: scaleY(1); }
+}
+.vcard-live-txt { color: #fff; font-size: 9px; font-weight: 700; line-height: 1.2; }
+.vcard-close {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.42);
+  color: #fff;
+  font-size: 11px;
+  line-height: 17px;
+  text-align: center;
+}
+.vcard-body { padding: 6px 7px 7px; display: flex; flex-direction: column; gap: 4px; }
+.vcard-name {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #161823;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vcard-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 4px; }
+.vcard-price-wrap { display: inline-flex; align-items: baseline; color: #fe2c55; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vcard-yen { font-size: 10px; font-weight: 800; }
+.vcard-price-int { font-size: 15px; font-weight: 800; line-height: 1; }
+.vcard-price-dec { font-size: 10.5px; font-weight: 700; }
+.vcard-buy {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ff385c 0%, #fe2c55 100%);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.4;
+  flex: none;
+}
+@media (max-width: 360px) {
+  .explaining-vcard { width: 100px; }
+  .vcard-media { width: 100px; height: 90px; }
+}
 
-.hearts-layer { position: absolute; right: 0; bottom: 56px; width: 90px; height: 180px; pointer-events: none; overflow: visible; }
+.hearts-layer { position: absolute; right: 0; bottom: 48px; width: 78px; height: 170px; pointer-events: none; overflow: visible; }
 .floating-heart {
   position: absolute;
   bottom: 0;
-  font-size: 22px;
-  color: #ff4d6d;
+  width: 22px;
+  height: 22px;
   animation: floatUp 1.05s ease-out forwards;
 }
 @keyframes floatUp {
@@ -1085,79 +1797,108 @@ onShareTimeline(() => ({
   100% { transform: translateY(-150px) scale(1.25); opacity: 0; }
 }
 
+/* 仿抖音底栏：左说点什么 + 右小黄车/分享/轻透点赞 */
 .studio-dock { display: flex; align-items: center; gap: 8px; }
+.comment-trigger {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  height: 36px;
+  line-height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.28);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 12.5px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .bag-dock-btn {
   position: relative;
   margin: 0;
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #f97316, #dc2430);
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: linear-gradient(155deg, #ffb020 0%, #ff6a00 55%, #fe2c55 100%);
   color: #fff;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 0;
   flex: none;
+  box-shadow: 0 4px 12px rgba(254, 44, 85, 0.32);
 }
-.bag-dock-icon { font-size: 20px; }
+.bag-dock-svg { width: 19px; height: 19px; display: block; }
 .bag-dock-count {
   position: absolute;
   top: -4px;
   right: -4px;
-  min-width: 18px;
-  height: 18px;
+  min-width: 16px;
+  height: 16px;
   padding: 0 4px;
   border-radius: 999px;
   background: #fff;
-  color: #dc2430;
-  font-size: 10px;
+  color: #fe2c55;
+  font-size: 9.5px;
   font-weight: 800;
-  line-height: 18px;
+  line-height: 16px;
   text-align: center;
 }
-.comment-trigger {
-  flex: 1;
-  margin: 0;
-  height: 40px;
-  line-height: 40px;
-  padding: 0 14px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.45);
-  color: rgba(255, 255, 255, 0.8);
-  font-size: 13px;
-  text-align: left;
+.bag-dock-dot {
+  position: absolute;
+  left: -2px;
+  top: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fde047;
+  border: 1.5px solid #101216;
 }
 .dock-circle, .dock-heart {
+  position: relative;
+  overflow: visible;
   margin: 0;
-  width: 40px;
-  height: 40px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
-  background: rgba(0, 0, 0, 0.45);
+  background: rgba(0, 0, 0, 0.28);
   color: #fff;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
   padding: 0;
   flex: none;
-  font-size: 16px;
 }
-.dock-heart { background: rgba(220, 36, 48, 0.88); }
-.dock-heart-icon { font-size: 15px; line-height: 1; }
-.dock-heart-num { font-size: 9px; line-height: 1.1; font-weight: 700; }
+.dock-heart-svg { width: 18px; height: 18px; display: block; }
+.dock-heart-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 17px;
+  height: 14px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ff385c, #fe2c55);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 14px;
+  text-align: center;
+}
 
 .comment-input-bar { display: flex; align-items: center; gap: 8px; background: rgba(24, 24, 27, 0.94); padding: 8px; border-radius: 14px; }
-.comment-input { flex: 1; height: 36px; padding: 0 12px; border-radius: 999px; background: #27272a; color: #fff; font-size: 13px; }
-.comment-send { margin: 0; padding: 0 14px; height: 34px; line-height: 34px; border-radius: 999px; background: #dc2430; color: #fff; font-size: 13px; font-weight: 700; }
-.comment-cancel { margin: 0; padding: 0 10px; height: 34px; line-height: 34px; border-radius: 999px; background: transparent; color: #a1a1aa; font-size: 12px; }
+.comment-input { flex: 1; height: 38px; padding: 0 12px; border-radius: 999px; background: #27272a; color: #fff; font-size: 13px; }
+.comment-send { margin: 0; padding: 0 14px; height: 36px; line-height: 36px; border-radius: 999px; background: #dc2430; color: #fff; font-size: 13px; font-weight: 700; }
+.comment-cancel { margin: 0; padding: 0 10px; height: 36px; line-height: 36px; border-radius: 999px; background: transparent; color: #a1a1aa; font-size: 12px; }
 
-.bag-mask { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, 0.55); display: flex; align-items: flex-end; }
-.bag-sheet { width: 100%; max-height: 70vh; background: #fff; color: #18181b; border-radius: 20px 20px 0 0; display: flex; flex-direction: column; overflow: hidden; }
+.bag-mask { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, 0.55); display: flex; align-items: flex-end; justify-content: center; }
+.bag-sheet { width: min(100%, var(--ui-max-width, 760px)); max-height: 70vh; background: #fff; color: #18181b; border-radius: 20px 20px 0 0; display: flex; flex-direction: column; overflow: hidden; }
 .bag-sheet-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; border-bottom: 1px solid #f1f1f4; }
 .bag-sheet-title { font-size: 15px; font-weight: 800; }
-.bag-sheet-close { margin: 0; padding: 4px 10px; background: #f4f4f5; color: #52525b; border-radius: 999px; font-size: 13px; line-height: 1.2; }
-.bag-sheet-list { padding: 12px 16px calc(env(safe-area-inset-bottom, 12px) + 12px); max-height: 56vh; }
+.bag-sheet-close { margin: 0; padding: 6px 12px; background: #f4f4f5; color: #52525b; border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 1.2; }
+.bag-sheet-list { width: 100%; box-sizing: border-box; padding: 12px 16px calc(env(safe-area-inset-bottom, 12px) + 12px); max-height: 56vh; }
 .bag-empty { text-align: center; color: #71717a; padding: 30px 0; font-size: 13px; }
 .bag-item { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid #f4f4f5; }
 .bag-item-thumb { position: relative; width: 72px; height: 72px; border-radius: 10px; overflow: hidden; flex: none; }
@@ -1174,31 +1915,39 @@ onShareTimeline(() => ({
 .bag-add-btn { background: #fff1f2; color: #dc2430; }
 .bag-buy-btn { background: #dc2430; color: #fff; }
 
-/* === 模式 2：视频号 / 结束场次原有样式 === */
-.live-detail-page { padding-top:0; background:#faf6ed; }
-.room { overflow:hidden; background:#fff9ec; color:#213d29; border-radius:22rpx; }
+/* === 模式 2：视频号 / 结束场次统一样式 === */
+.live-detail-page { padding-top:0; background:#f5f5f7; }
+.room { overflow:hidden; background:#ffffff; color:#18181b; border:1px solid #ececf0; border-radius:16px; margin-top:10px; }
 .room-media { position:relative; }
-.room-cover { height:100%; width:100%; background:#dce8cb; }
-.room-badge { position:absolute; bottom:17rpx; left:17rpx; padding:7rpx 16rpx; background:#b74316; border-radius:24rpx; color:#fff; font-size:24rpx; font-weight:750; }
-.room-head { margin-top:11rpx; color:#4d6556; }
-.room-head,.product-row,.product-name { display:flex; gap:12rpx; align-items:center; }
-.room-head { justify-content:space-between; font-size:23rpx; }
-.room-title,.room-copy,.price { display:block; }.room-title { color:#1c3827; font-weight:800; overflow-wrap:anywhere; }
-.room-copy { margin-top:12rpx; font-size:23rpx; white-space:pre-line; }
-.channels-entry { margin-top:22rpx; }
-.watch-button { margin:0; background:#c64e0f; color:#fff; border-radius:36rpx; font-weight:700; line-height:1.4; padding:16rpx; }
-.channels-message,.profile-fallback { display:block; margin-top:12rpx; font-size:23rpx; }
+.room-cover { height:100%; width:100%; background:#f5f5f7; }
+.room-badge { position:absolute; bottom:12px; left:12px; padding:4px 12px; background:#dc2430; border-radius:999px; color:#fff; font-size:12px; font-weight:700; }
+.room-head { margin-top:8px; color:#6b7280; }
+.room-head,.product-row,.product-name { display:flex; gap:10px; align-items:center; }
+.room-head { justify-content:space-between; font-size:13px; }
+.room-title,.room-copy,.price { display:block; }.room-title { color:#18181b; font-weight:800; overflow-wrap:anywhere; }
+.room-copy { margin-top:8px; font-size:13px; color:#52525b; white-space:pre-line; }
+.channels-entry { margin-top:14px; }
+.live-remind-card { margin-top:10px; padding:10px 12px; border-radius:12px; background:#fafafa; border:1px solid #ececf0; }
+.live-remind-row { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.live-remind-btn { margin:0; padding:6px 14px; border-radius:999px; background:#dc2430; color:#fff; font-size:13px; font-weight:700; line-height:1.4; }
+.live-remind-btn.done { background:#fff1f2; color:#dc2430; }
+.live-remind-btn[disabled] { opacity:0.65; }
+.live-remind-status { font-size:12px; font-weight:600; color:#15803d; }
+.live-remind-status.warn { color:#b45309; }
+.live-remind-note { display:block; margin-top:6px; font-size:12px; color:#6b7280; line-height:1.5; }
+.watch-button { margin:0; background:#dc2430; color:#fff; border-radius:999px; font-weight:700; line-height:1.4; padding:11px 16px; }
+.channels-message,.profile-fallback { display:block; margin-top:8px; font-size:13px; color:#dc2430; }
 .profile-fallback { text-decoration:underline; }
-.shop-product { margin-bottom:13rpx; }
-.shop-hint { display:block; color:#55695e; font-size:23rpx; line-height:1.5; margin-bottom:14rpx; }
-.refresh,.product-action { color:#176747; font-size:23rpx; padding:12rpx 0; flex:none; }
-.retry { display:block; margin-top:12rpx; }
+.shop-product { margin-bottom:10px; }
+.shop-hint { display:block; color:#6b7280; font-size:13px; line-height:1.5; margin-bottom:10px; }
+.refresh,.product-action { color:#dc2430; font-size:13px; font-weight:600; padding:8px 0; flex:none; }
+.retry { display:block; margin-top:10px; }
 .inbox-live-actions { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin-top:12px; }
 .inbox-live-actions button { margin:0; }
-.product-action.sold { color:#765c48; }.thumb { flex:none; overflow:hidden; border-radius:14rpx; }
-.product-meta { flex:1; min-width:0; }.product-name { flex-wrap:wrap; font-weight:750; color:#244736; font-size:26rpx; overflow-wrap:anywhere; }
-.featured { color:#815129; background:#f9edda; padding:4rpx 9rpx; border-radius:8rpx; font-size:19rpx; white-space:nowrap; }
-.price { margin-top:10rpx; color:#a8462b; font-size:25rpx; font-weight:750; }.price text { font-weight:400; color:#65766b; font-size:21rpx; }
+.product-action.sold { color:#9ca3af; }.thumb { flex:none; overflow:hidden; border-radius:10px; }
+.product-meta { flex:1; min-width:0; }.product-name { flex-wrap:wrap; font-weight:700; color:#18181b; font-size:15px; overflow-wrap:anywhere; }
+.featured { color:#dc2430; background:#fff1f2; padding:2px 7px; border-radius:6px; font-size:11px; font-weight:700; white-space:nowrap; }
+.price { margin-top:6px; color:#dc2430; font-size:15px; font-weight:800; }.price text { font-weight:400; color:#6b7280; font-size:12px; }
 
 .live-detail-page { --ui-header-gutter: 0px; padding-bottom: calc(var(--ui-section-gap) + var(--ui-safe-bottom)); }
 .room-media { height: clamp(182px, 54vw, 365px); }
@@ -1211,4 +1960,15 @@ onShareTimeline(() => ({
 .thumb { width: clamp(48px, 13vw, 76px); height: clamp(48px, 13vw, 76px); }
 .product-name, .price { font-size: 15px; }
 .price text, .product-action { font-size: 12px; }
+.studio-member-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 18px calc(24px + env(safe-area-inset-bottom));
+  background: rgba(10, 9, 8, 0.78);
+  backdrop-filter: blur(12px);
+}
 </style>

@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.models.consumer_library import ConsumerLibraryEntry
-from app.models.consumer_message import ConsumerMessage, ConsumerMessagePreference
+from app.models.consumer_message import ConsumerMessage, ConsumerMessagePreference, LiveNotificationJob
 from app.models.user import User
 from app.services.wechat_subscribe import enqueue_subscribe_delivery
 
@@ -63,20 +63,8 @@ def live_start_message(db: Session, row, store_name: str):
     db.execute(insert(ConsumerMessage).from_select(
         ["user_id", "event_key", "category", "title", "body", "target"], qualifying,
     ).on_conflict_do_nothing(index_elements=[ConsumerMessage.event_key]))
-    follower_ids = db.scalars(
-        select(ConsumerLibraryEntry.user_id)
-        .join(User, User.id == ConsumerLibraryEntry.user_id)
-        .where(
-            ConsumerLibraryEntry.kind.in_(("store_follow", "live_follow")),
-            ConsumerLibraryEntry.target_id == row.store_id,
-            User.is_active.is_(True),
-        )
-        .distinct()
-    ).all()
-    for uid in follower_ids:
-        enqueue_subscribe_delivery(
-            db, user_id=uid, scene="live_started",
-            event_key=f"wxsub:live:{row.id}:{uid}",
-            page=f"/pages/live/detail?id={row.id}",
-            data={"thing1": {"value": store_name[:20]}, "thing2": {"value": row.title[:20]}},
-        )
+    # Keep the inbox atomic and immediate. The maintenance worker reserves
+    # WeChat grants in bounded batches, outside the merchant's transaction.
+    db.execute(insert(LiveNotificationJob).values(
+        session_id=row.id, store_name=store_name[:20], title=row.title[:20],
+    ).on_conflict_do_nothing(index_elements=[LiveNotificationJob.session_id]))

@@ -4,7 +4,7 @@
       "path": "pages/index/index",
       "style": {
         "navigationStyle": "custom",
-        "navigationBarTitleText": "鲜邻集",
+        "navigationBarTitleText": "自戎贡耕",
         "backgroundColor": "#f5f5f7",
         "enablePullDownRefresh": true
       }
@@ -65,9 +65,10 @@
     {
       "path": "pages/mine/notifications",
       "style": {
+        "navigationStyle": "custom",
         "navigationBarTitleText": "消息通知",
-        "navigationBarBackgroundColor": "#ffffff",
-        "backgroundColor": "#f5f5f5",
+        "navigationBarBackgroundColor": "#f5f5f7",
+        "backgroundColor": "#f5f5f7",
         "enablePullDownRefresh": true
       }
     },
@@ -120,7 +121,7 @@
       "pages": [
         {
           "path": "terms",
-          "style": { "navigationStyle": "custom", "navigationBarTitleText": "用户协议", "backgroundColor": "#f3f7f5" }
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "用户协议", "backgroundColor": "#f5f5f7" }
         }
       ]
     },
@@ -129,7 +130,7 @@
       "pages": [
         {
           "path": "detail",
-          "style": { "navigationBarTitleText": "店铺首页", "navigationBarBackgroundColor": "#ffffff", "navigationBarTextStyle": "black" }
+          "style": { "navigationStyle": "custom", "navigationBarTitleText": "店铺首页", "navigationBarBackgroundColor": "#ffffff", "backgroundColor": "#f5f5f7" }
         }
       ]
     },
@@ -359,8 +360,8 @@
   ],
   "globalStyle": {
     "navigationBarTextStyle": "black",
-    "navigationBarTitleText": "鲜邻集",
-    "navigationBarBackgroundColor": "#f3f5ed",
-    "backgroundColor": "#f3f5ed"
+    "navigationBarTitleText": "自戎贡耕",
+    "navigationBarBackgroundColor": "#f5f5f7",
+    "backgroundColor": "#f5f5f7"
   }
 }

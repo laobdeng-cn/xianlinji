@@ -230,6 +230,22 @@ class ItemRefundTests(unittest.TestCase):
         self.assertEqual(self.ship(one["id"]).status_code, 409)
         self.assertEqual(self.ship(two["id"]).status_code, 200)
 
+    def test_refund_cannot_spend_another_shops_share_of_the_payment(self):
+        order = self.place_paid([{"product_id": str(pid), "quantity": 1} for pid in self.products])
+        one, _ = order["stores"]
+        case = self.claim(one["id"], one["items"][0]["id"], 1).json()["id"]
+        self.assertEqual(self.review(case).status_code, 200)
+        with SessionLocal() as db:
+            db.get(AfterSaleRequest, UUID(case)).requested_amount += Decimal("0.01")
+            db.commit()
+        settings, gateway = self.configured()
+        with settings, gateway:
+            denied = self.send(case)
+            self.assertEqual(denied.status_code, 409, denied.text)
+            self.assertIn("超过本店订单金额", denied.json()["detail"])
+        with SessionLocal() as db:
+            self.assertIsNone(db.scalar(select(RefundRecord.id).where(RefundRecord.after_sale_request_id == UUID(case))))
+
     def test_payment_cap_counts_refunds_from_all_stores(self):
         order = self.place_paid([{"product_id": str(pid), "quantity": 1} for pid in self.products])
         one, two = order["stores"]

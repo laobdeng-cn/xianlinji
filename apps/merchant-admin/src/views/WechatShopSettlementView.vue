@@ -340,7 +340,7 @@ onMounted(async () => {
 
 .filter-panel { padding: 16px 18px; }
 .backfill { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
-.backfill summary { cursor: pointer; color: var(--green); font-size: 14px; font-weight: 600; }
+.backfill summary { cursor: pointer; color: var(--brand); font-size: 14px; font-weight: 600; }
 .backfill form { margin-top: 8px; }
 .summary-panel { padding: 10px 18px 4px; }
 .controls, .live-filter, .pager, .detail-actions { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; }

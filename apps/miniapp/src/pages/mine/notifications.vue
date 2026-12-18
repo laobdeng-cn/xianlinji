@@ -1,12 +1,13 @@
 <template>
   <view class="inbox-page ui-page">
+    <AccountPageHeader title="消息通知" />
     <view class="inbox-hero">
       <image class="hero-landscape" src="/static/storefront/mine/rural-landscape.jpg" mode="aspectFill" aria-hidden="true" />
       <view class="hero-fade" />
       <view class="inbox-brand">
         <view class="brand-mark"><MarketIcon name="leaf-white" :size="38" /></view>
         <view class="brand-copy">
-          <text class="brand-name">鲜邻集</text>
+          <text class="brand-name">自戎贡耕</text>
           <text class="brand-note">本地农产 · 直播带货</text>
         </view>
         <text v-if="demo" class="demo-tag">演示消息</text>
@@ -108,6 +109,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
+import AccountPageHeader from '@/components/AccountPageHeader.vue'
 import MarketIcon from '@/components/MarketIcon.vue'
 import { isLoggedIn, token } from '@/services/consumer'
 import {

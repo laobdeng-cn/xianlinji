@@ -24,6 +24,7 @@ Auth = Annotated[User, Depends(get_current_consumer)]
 class LineIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     product_id: UUID
+    spec_id: UUID | None = None
     quantity: int = Field(default=1, ge=1, le=99, strict=True)
     selected: bool = True
 
@@ -43,6 +44,7 @@ class CartChange(BaseModel):
 
 class CartLineOut(BaseModel):
     product_id: UUID
+    spec_id: UUID | None = None
     label: str
     quantity: int
     selected: bool
@@ -65,7 +67,7 @@ def _cart(db: Session, user_id: UUID, added: int = 0):
     lines = db.scalars(select(ConsumerCartLine).where(ConsumerCartLine.user_id == user_id)
                        .order_by(ConsumerCartLine.updated_at, ConsumerCartLine.product_id)).all()
     products = _public_items(db, [line.product_id for line in lines])
-    return {"items": [{"product_id": line.product_id, "label": line.label, "quantity": line.quantity,
+    return {"items": [{"product_id": line.product_id, "spec_id": line.spec_id, "label": line.label, "quantity": line.quantity,
                        "selected": line.selected, "product": products.get(line.product_id)} for line in lines], "added": added}
 
 
@@ -93,10 +95,12 @@ def change_cart(payload: CartChange, db: Db, user: Auth, response: Response):
         product = products.get(line.product_id)
         if operation == "merge":
             if current is None:
-                db.add(ConsumerCartLine(user_id=user.id, product_id=line.product_id, quantity=line.quantity,
+                db.add(ConsumerCartLine(user_id=user.id, product_id=line.product_id, spec_id=line.spec_id, quantity=line.quantity,
                                         label=product.name if product else "已下架商品", selected=line.selected))
             else:
                 current.quantity = max(current.quantity, line.quantity)
+                if line.spec_id is not None:
+                    current.spec_id = line.spec_id
         elif operation == "add" and product:
             before = current.quantity if current else 0
             next_qty = min(99, product.stock_quantity, before + line.quantity)
@@ -105,8 +109,10 @@ def change_cart(payload: CartChange, db: Db, user: Auth, response: Response):
             added += next_qty - before
             if current:
                 current.quantity, current.label = next_qty, product.name
+                if line.spec_id is not None:
+                    current.spec_id = line.spec_id
             else:
-                db.add(ConsumerCartLine(user_id=user.id, product_id=product.id, label=product.name,
+                db.add(ConsumerCartLine(user_id=user.id, product_id=product.id, spec_id=line.spec_id, label=product.name,
                                         quantity=next_qty, selected=True))
         elif current is not None and operation == "quantity" and product and product.stock_quantity > 0:
             current.quantity = min(product.stock_quantity, line.quantity)

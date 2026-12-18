@@ -90,7 +90,7 @@ const sampleRecord = (id:string, status:InvoiceStatus, number:string, name:strin
 })
 const samples = [
   sampleRecord('example-issued','issued','DEMO202611290013','演示消费者','128.50','2026-11-29T14:32:00+08:00'),
-  sampleRecord('example-pending','pending','DEMO202611280021','鲜邻集示例农场','1280.00','2026-11-28T10:18:00+08:00'),
+  sampleRecord('example-pending','pending','DEMO202611280021','自戎贡耕示例农场','1280.00','2026-11-28T10:18:00+08:00'),
   sampleRecord('example-failed','failed','DEMO202611260018','开票演示用户','69.90','2026-11-26T16:05:00+08:00'),
   sampleRecord('example-cancelled','cancelled','DEMO202611250008','演示消费者','89.90','2026-11-25T09:42:00+08:00'),
 ]

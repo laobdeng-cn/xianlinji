@@ -7,8 +7,8 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, or_, select, true
+from sqlalchemy.orm import Session, aliased
 
 from app.models.after_sales import AfterSaleEvent, AfterSaleItem, AfterSaleRequest, AfterSaleReturnEvent
 from app.models.consumer_address import ConsumerAddress
@@ -18,16 +18,17 @@ from app.models.inventory_movement import InventoryMovement
 from app.models.logistics import CarrierEvent, LogisticsEvent
 from app.models.order import ConsumerOrder, MerchantOrder, OrderItem
 from app.models.payment_notification import PaymentNotification
-from app.models.product import Product
+from app.models.product import Product, ProductSpec
 from app.models.refund import RefundEvent, RefundRecord
 from app.models.store import Store
 from app.schemas.consumer import CheckoutQuoteIn, CreateOrderIn
 from app.schemas.delivery import CheckoutQuoteOut
+from app.services.after_sales import confirmed_refund
 from app.services.affiliate import eligible_attributions, save_attribution
 from app.services.catalog import product_catalog, public_product_conditions
 from app.services.checkout_errors import CheckoutError
 from app.services.consumer_inbox import order_message
-from app.services.consumer_points import cash_for_points, checkout_points, lock_wallet, reserve_points, restore_points
+from app.services.consumer_points import cash_for_points, checkout_points, coupon_points_stackable, lock_wallet, reserve_points, restore_points
 from app.services.coupons import checkout_coupon, finish_coupon, hold_coupon
 from app.services.delivery import (
     ORDER_HOLD, QUOTE_TTL, CartStore, evaluate_delivery, lock_delivery_stores, quote_amounts, quote_digest, sign_quote, utc_now, verify_quote,
@@ -43,7 +44,7 @@ def fingerprint(payload: CreateOrderIn) -> str:
     data = {
         "address_id": str(payload.address_id),
         "buyer_note": payload.buyer_note or "",
-        "items": sorted((str(row.product_id), row.quantity) for row in payload.items),
+        "items": sorted((str(row.product_id), str(row.spec_id) if row.spec_id else None, row.quantity) for row in payload.items),
     }
     if payload.delivery_slots:
         data["delivery_slots"] = sorted((str(store), str(slot)) for store, slot in payload.delivery_slots.items())
@@ -68,12 +69,12 @@ def _format_refund(row: RefundRecord | None, events: list[RefundEvent]) -> dict 
         "verified_at": row.verified_at,
         "events": [{"id": e.id, "source": e.source, "action": e.action,
                     "created_at": e.created_at} for e in events],
-        "funds_settled": row.state == "succeeded",
+        "funds_settled": row.state == "succeeded" and row.verified_at is not None,
     }
 
 
 def snapshots(db: Session, orders: list[ConsumerOrder], *, history_limit: int = 10,
-              include_refund_total: bool = False) -> list[dict]:
+              include_refund_total: bool = False, compact: bool = False) -> list[dict]:
     """Batch-load order snapshots in O(1) SQL queries regardless of page size."""
     if not orders:
         return []
@@ -107,17 +108,26 @@ def snapshots(db: Session, orders: list[ConsumerOrder], *, history_limit: int = 
 
     logistics_by_child: dict[uuid.UUID, list[dict]] = defaultdict(list)
     if child_ids:
-        for item in db.scalars(select(LogisticsEvent).where(
-            LogisticsEvent.merchant_order_id.in_(child_ids),
-        ).order_by(LogisticsEvent.created_at, LogisticsEvent.id)).all():
+        def milestones(model, timestamp):
+            if compact:
+                # One index lookup per child, one SQL round trip per source.
+                latest = select(model).where(model.merchant_order_id == MerchantOrder.id).order_by(
+                    timestamp.desc(), model.id.desc(),
+                ).limit(1).correlate(MerchantOrder).lateral()
+                return db.scalars(select(aliased(model, latest)).select_from(MerchantOrder).join(
+                    latest, true(),
+                ).where(MerchantOrder.id.in_(child_ids)))
+            return db.scalars(select(model).where(
+                model.merchant_order_id.in_(child_ids),
+            ).order_by(timestamp, model.id))
+
+        for item in milestones(LogisticsEvent, LogisticsEvent.created_at):
             logistics_by_child[item.merchant_order_id].append({
                 "id": item.id, "event_type": item.event_type,
                 "description": item.description, "created_at": item.created_at,
                 "source": {"received": "customer_confirmation", "auto_received": "system_confirmation"}.get(item.event_type, "merchant_record"),
             })
-        for item in db.scalars(select(CarrierEvent).where(
-            CarrierEvent.merchant_order_id.in_(child_ids),
-        ).order_by(CarrierEvent.occurred_at, CarrierEvent.id)).all():
+        for item in milestones(CarrierEvent, CarrierEvent.occurred_at):
             logistics_by_child[item.merchant_order_id].append({
                 "id": item.id, "event_type": item.event_type,
                 "description": item.description, "created_at": item.occurred_at,
@@ -125,28 +135,46 @@ def snapshots(db: Session, orders: list[ConsumerOrder], *, history_limit: int = 
             })
         for cid in logistics_by_child:
             logistics_by_child[cid].sort(key=lambda entry: entry["created_at"])
+            if compact:
+                logistics_by_child[cid] = logistics_by_child[cid][-1:]
 
     all_cases_by_child: dict[uuid.UUID, list[AfterSaleRequest]] = defaultdict(list)
+    case_counts: dict[uuid.UUID, int] = {}
+    refund_by_case: dict[uuid.UUID, RefundRecord] = {}
     if child_ids:
-        for case in db.scalars(select(AfterSaleRequest).where(
-            AfterSaleRequest.merchant_order_id.in_(child_ids),
-        ).order_by(AfterSaleRequest.created_at.desc(), AfterSaleRequest.id.desc())).all():
+        case_model = AfterSaleRequest
+        child_key = case_model.merchant_order_id
+        newest = (case_model.created_at.desc(), case_model.id.desc())
+        cases = (select(case_model, RefundRecord)
+                 .outerjoin(RefundRecord, RefundRecord.after_sale_request_id == case_model.id)
+                 .where(child_key.in_(child_ids)).order_by(*newest))
+        if compact:
+            # Count before pruning. Older open cases and settled refunds still
+            # determine the available actions and refundable quantities.
+            ranked = select(
+                case_model.id,
+                func.row_number().over(partition_by=child_key, order_by=newest).label("position"),
+                func.count().over(partition_by=child_key).label("total"),
+            ).where(child_key.in_(child_ids)).subquery()
+            cases = cases.join(ranked, ranked.c.id == case_model.id).where(or_(
+                ranked.c.position <= history_limit,
+                (case_model.status != "rejected") & RefundRecord.state.is_distinct_from("closed"),
+                RefundRecord.state == "succeeded",
+            )).add_columns(ranked.c.total)
+        for case, refund, *total in db.execute(cases):
             all_cases_by_child[case.merchant_order_id].append(case)
+            if total:
+                case_counts[case.merchant_order_id] = total[0]
+            if refund is not None:
+                refund_by_case[case.id] = refund
 
     all_case_ids = [case.id for cases in all_cases_by_child.values() for case in cases]
     shown_cases = [case for cases in all_cases_by_child.values() for case in cases[:history_limit]]
     shown_case_ids = [case.id for case in shown_cases]
 
-    refund_by_case: dict[uuid.UUID, RefundRecord] = {}
-    if all_case_ids:
-        for rec in db.scalars(select(RefundRecord).where(
-            RefundRecord.after_sale_request_id.in_(all_case_ids),
-        )).all():
-            refund_by_case[rec.after_sale_request_id] = rec
-
     shown_refund_ids = [refund_by_case[cid].id for cid in shown_case_ids if cid in refund_by_case]
     refund_events_by_refund: dict[uuid.UUID, list[RefundEvent]] = defaultdict(list)
-    if shown_refund_ids:
+    if shown_refund_ids and not compact:
         for ev in db.scalars(select(RefundEvent).where(
             RefundEvent.refund_id.in_(shown_refund_ids),
         ).order_by(RefundEvent.created_at, RefundEvent.id)).all():
@@ -154,7 +182,7 @@ def snapshots(db: Session, orders: list[ConsumerOrder], *, history_limit: int = 
 
     case_events_by_case: dict[uuid.UUID, list[AfterSaleEvent]] = defaultdict(list)
     return_events_by_case: dict[uuid.UUID, list[AfterSaleReturnEvent]] = defaultdict(list)
-    if shown_case_ids:
+    if shown_case_ids and not compact:
         for ev in db.scalars(select(AfterSaleEvent).where(
             AfterSaleEvent.request_id.in_(shown_case_ids),
         ).order_by(AfterSaleEvent.created_at, AfterSaleEvent.id)).all():
@@ -198,7 +226,7 @@ def snapshots(db: Session, orders: list[ConsumerOrder], *, history_limit: int = 
             for oid, total_cents in db.execute(select(
                 RefundRecord.consumer_order_id, func.sum(RefundRecord.refund_cents),
             ).where(
-                RefundRecord.consumer_order_id.in_(paid_ids), RefundRecord.state == "succeeded",
+                RefundRecord.consumer_order_id.in_(paid_ids), confirmed_refund(),
             ).group_by(RefundRecord.consumer_order_id)).all():
                 refund_cents_by_order[oid] = int(total_cents or 0)
 
@@ -281,9 +309,10 @@ def snapshots(db: Session, orders: list[ConsumerOrder], *, history_limit: int = 
                 "logistics": logistics_by_child.get(child.id, []),
                 "after_sale": history[0] if history else None,
                 "after_sales": history, "after_sale_options": options,
-                "after_sale_count": len(child_cases),
+                "after_sale_count": case_counts.get(child.id, len(child_cases)),
                 "items": [{
                     "id": line.id, "product_id": line.product_id,
+                    "spec_id": line.spec_id, "spec_label": line.spec_label_snapshot,
                     "name": line.product_name_snapshot, "unit": line.unit_snapshot,
                     "unit_price": line.unit_price, "quantity": line.quantity,
                     "line_total": line.line_total, "points_discount": line.points_discount,
@@ -341,15 +370,38 @@ def checkout_cart(db: Session, user_id: uuid.UUID, payload: CheckoutQuoteIn, *, 
             raise CheckoutError(409, "product_unavailable", "部分商品已下架或暂不可购买，请返回选择商品",
                                 product_id=line.product_id)
         product, store = row
-        if product.stock_quantity == 0:
-            raise CheckoutError(409, "product_sold_out", f"商品【{product.name}】已售罄",
+        chosen_spec: ProductSpec | None = None
+        if line.spec_id is not None:
+            spec_stmt = select(ProductSpec).where(
+                ProductSpec.id == line.spec_id,
+                ProductSpec.product_id == product.id,
+                ProductSpec.is_active.is_(True),
+            )
+            if lock:
+                spec_stmt = spec_stmt.with_for_update()
+            chosen_spec = db.scalar(spec_stmt)
+            if chosen_spec is None:
+                raise CheckoutError(409, "product_unavailable", f"商品【{product.name}】所选规格已下架或不存在",
+                                    product_id=product.id, store_id=store.id)
+            available_stock = chosen_spec.stock_quantity
+            unit_price = chosen_spec.price
+            display_label = f"{product.name}（{chosen_spec.label}）"
+        else:
+            available_stock = product.stock_quantity
+            unit_price = product.price
+            display_label = product.name
+
+        if available_stock == 0:
+            raise CheckoutError(409, "product_sold_out", f"商品【{display_label}】已售罄",
                                 product_id=product.id, store_id=store.id)
-        if product.stock_quantity < line.quantity:
-            raise CheckoutError(409, "insufficient_stock", f"商品【{product.name}】库存不足",
+        if available_stock < line.quantity:
+            raise CheckoutError(409, "insufficient_stock", f"商品【{display_label}】库存不足",
                                 product_id=product.id, store_id=store.id)
         group = cart.setdefault(store.id, CartStore(store, []))
         group.lines.append((product, line.quantity))
-        group.subtotal += product.price * line.quantity
+        if chosen_spec is not None:
+            group.specs[product.id] = chosen_spec
+        group.subtotal += unit_price * line.quantity
     return address, cart
 
 
@@ -364,17 +416,19 @@ def create_quote(db: Session, user_id: uuid.UUID, payload: CheckoutQuoteIn, *,
     points = payload.points_to_use
     _, coupon_lines = checkout_coupon(db, user_id, cart, payload.coupon_id, points, now)
     coupon_discount = sum(coupon_lines.values())
-    cap, allocations, _ = checkout_points(db, user_id, cart, points, now)
+    cap, allocations, _ = checkout_points(db, user_id, cart, points, now, coupon_lines)
     for quote in quotes:
         quote.points_discount = sum(allocations.get(product.id, 0) for product, _ in cart[quote.store_id].lines)
         quote.coupon_discount = sum(coupon_lines.get(product.id, 0) for product, _ in cart[quote.store_id].lines)
-    ready = all(not quote.delivery_issue and (quote.mode == "legacy" or quote.selected_slot_id) for quote in quotes)
+    ready = all(not quote.delivery_issue and (quote.mode != "local" or quote.selected_slot_id) for quote in quotes)
     deliverable = all(quote.delivery_issue not in ("address_out_of_range", "delivery_paused") for quote in quotes)
     expires_at = now + QUOTE_TTL if ready else None
-    token = sign_quote(user_id, quote_digest(address, cart, quotes, points, payload.coupon_id, coupon_discount), expires_at) if expires_at else None
+    token = sign_quote(user_id, quote_digest(address, cart, quotes, payload.coupon_id, coupon_lines, allocations), expires_at) if expires_at else None
     return CheckoutQuoteOut(stores=quotes, goods_amount=goods, delivery_amount=fee if deliverable else None,
                             total_amount=total - cash_for_points(points + coupon_discount) if deliverable else None,
-                            points_limit=cap if not payload.coupon_id else 0, points_applied=points,
+                            coupon_points_stackable=coupon_points_stackable(),
+                            points_limit=cap if not payload.coupon_id or coupon_points_stackable() else 0,
+                            points_applied=points,
                             coupon_id=payload.coupon_id, coupon_discount=coupon_discount,
                             quote_token=token, expires_at=expires_at)
 
@@ -403,9 +457,9 @@ def create_order(db: Session, user_id: uuid.UUID, payload: CreateOrderIn) -> Con
     points = payload.points_to_use
     claim, coupon_lines = checkout_coupon(db, user_id, cart, payload.coupon_id, points, now, lock=True)
     coupon_discount = sum(coupon_lines.values())
-    _, allocations, earning = checkout_points(db, user_id, cart, points, now)
+    _, allocations, earning = checkout_points(db, user_id, cart, points, now, coupon_lines)
     if payload.quote_token:
-        verify_quote(payload.quote_token, user_id, quote_digest(address, cart, quotes, points, payload.coupon_id, coupon_discount))
+        verify_quote(payload.quote_token, user_id, quote_digest(address, cart, quotes, payload.coupon_id, coupon_lines, allocations))
     elif payload.delivery_slots or points or payload.coupon_id:
         raise CheckoutError(409, "quote_required", "请先获取最新结算报价")
     _, _, total = quote_amounts(quotes)
@@ -442,15 +496,32 @@ def create_order(db: Session, user_id: uuid.UUID, payload: CreateOrderIn) -> Con
         )
         db.add(child)
         db.flush()
-        for product, quantity in cart[quote.store_id].lines:
+        group = cart[quote.store_id]
+        for product, quantity in group.lines:
             line_points = allocations.get(product.id, 0)
             line_coupon = coupon_lines.get(product.id, 0)
-            product.stock_quantity -= quantity
+            chosen_spec = group.specs.get(product.id)
+            qty_before = product.stock_quantity
+            if chosen_spec is not None:
+                chosen_spec.stock_quantity -= quantity
+                product.stock_quantity = max(0, product.stock_quantity - quantity)
+                unit_price = chosen_spec.price
+                sku_snap = chosen_spec.sku
+                unit_snap = chosen_spec.unit
+                spec_label = chosen_spec.label
+            else:
+                product.stock_quantity -= quantity
+                unit_price = product.price
+                sku_snap = product.sku
+                unit_snap = product.unit
+                spec_label = None
             item = OrderItem(
                 merchant_order_id=child.id, product_id=product.id,
-                product_name_snapshot=product.name, product_sku_snapshot=product.sku,
-                unit_snapshot=product.unit, unit_price=product.price, live_session_id=live_sources.get(product.id),
-                quantity=quantity, line_total=product.price * quantity - cash_for_points(line_points + line_coupon),
+                spec_id=chosen_spec.id if chosen_spec is not None else None,
+                spec_label_snapshot=spec_label,
+                product_name_snapshot=product.name, product_sku_snapshot=sku_snap,
+                unit_snapshot=unit_snap, unit_price=unit_price, live_session_id=live_sources.get(product.id),
+                quantity=quantity, line_total=unit_price * quantity - cash_for_points(line_points + line_coupon),
                 points_discount=line_points, coupon_discount=line_coupon,
             )
             db.add(item)
@@ -459,7 +530,7 @@ def create_order(db: Session, user_id: uuid.UUID, payload: CreateOrderIn) -> Con
                 attributed_items.append((item, promotion))
             db.add(InventoryMovement(
                 product_id=product.id, actor_user_id=user_id, request_id=uuid.uuid4(),
-                delta=-quantity, quantity_before=product.stock_quantity + quantity,
+                delta=-quantity, quantity_before=qty_before,
                 quantity_after=product.stock_quantity, reason=f"订单预占 {order.id}",
             ))
     db.flush()
@@ -486,9 +557,16 @@ def close_unpaid_order(db: Session, order: ConsumerOrder, *, expired: bool) -> b
     # Release exactly once; order row must be SELECT ... FOR UPDATE by caller.
     children = db.scalars(select(MerchantOrder).where(MerchantOrder.consumer_order_id == order.id)).all()
     quantities: dict[uuid.UUID, int] = defaultdict(int)
+    spec_quantities: dict[uuid.UUID, int] = defaultdict(int)
     for child in children:
         for line in db.scalars(select(OrderItem).where(OrderItem.merchant_order_id == child.id)):
             quantities[line.product_id] += line.quantity
+            if line.spec_id is not None:
+                spec_quantities[line.spec_id] += line.quantity
+    for spec_id in sorted(spec_quantities, key=lambda value: value.int):
+        spec = db.scalar(select(ProductSpec).where(ProductSpec.id == spec_id).with_for_update())
+        if spec is not None:
+            spec.stock_quantity += spec_quantities[spec_id]
     for product_id in sorted(quantities, key=lambda value: value.int):
         product = db.scalar(select(Product).where(Product.id == product_id).with_for_update())
         if product is None:

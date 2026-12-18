@@ -5,7 +5,7 @@ from fastapi import APIRouter
 from app.api.v1.routes import affiliate, categories, consumer, delivery, live, merchant, merchant_orders, payments, product_review, products, qualification, stores, order_followup, payment_investigations, refunds, platform_analytics, platform_analytics_detail, wechat_shipping, wechat_trade_bills, withdrawals
 from app.api.v1.routes import wechat_fund_bills, wechat_shop_alerts, wechat_shop_live, wechat_shop_operations, wechat_shop_period, wechat_shop_settlement, wechat_shop_trade
 from app.api.v1.routes import consumer_cart, consumer_inbox, consumer_library, consumer_membership, consumer_reviews, coupons, invoices, live_replays, market_region, product_batches
-from app.api.v1.routes import consumer_phone, consumer_replay_watches, consumer_security, live_replay_metrics, live_room
+from app.api.v1.routes import consumer_phone, consumer_replay_watches, consumer_security, live_replay_metrics, live_room, storefront_cms
 
 
 api_router = APIRouter(prefix="/api/v1")
@@ -24,7 +24,9 @@ api_router.include_router(consumer_reviews.router)
 api_router.include_router(coupons.router)
 api_router.include_router(invoices.router)
 api_router.include_router(market_region.router)
+api_router.include_router(storefront_cms.router)
 api_router.include_router(consumer_membership.router)
+api_router.include_router(consumer_membership.platform_router)
 api_router.include_router(product_batches.router)
 api_router.include_router(payments.router)
 api_router.include_router(merchant_orders.router)

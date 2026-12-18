@@ -187,8 +187,11 @@ async function submitShipment() {
           <tbody role="rowgroup">
             <tr v-if="loading || !data?.items.length" class="list-state-row">
               <td colspan="5">
-                <div class="workspace-list-state" v-if="loading" role="status">
-                  <AppIcon class="list-state-icon is-loading" name="refresh" :size="21" /><strong>正在加载订单…</strong>
+                <div class="skeleton-stack" v-if="loading" role="status" aria-label="正在加载订单">
+                  <div class="skeleton-row" style="height: 44px; width: 100%" />
+                  <div class="skeleton-row" style="height: 44px; width: 96%" />
+                  <div class="skeleton-row" style="height: 44px; width: 90%" />
+                  <div class="skeleton-row" style="height: 44px; width: 84%" />
                 </div>
                 <div v-else-if="error" class="workspace-list-state" role="alert">
                   <AppIcon class="list-state-icon" name="info" :size="21" /><strong>订单加载失败</strong>

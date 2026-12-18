@@ -2,6 +2,7 @@
 
 import os
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -9,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app.api.v1.routes import qualification
+from app.api.v1.routes import payments, qualification
 from app.core.consumer_auth import create_consumer_token
 from app.core.security import create_access_token, create_platform_access_token
 from app.db.session import SessionLocal
@@ -86,6 +87,62 @@ def _seed_commerce_fixture(db):
     }
     db.commit()
     return ids, tokens
+
+
+def test_new_user_coupon_reservation_payment_and_release(monkeypatch):
+    with SessionLocal() as db:
+        ids, tokens = _seed_commerce_fixture(db)
+    client = TestClient(app)
+    buyer = _headers(tokens["buyer"])
+    now = datetime.now(timezone.utc)
+    terms = dict(
+        title="新人优惠", minimum_cents=5000, discount_cents=1000, quantity_limit=10,
+        starts_at=(now - timedelta(hours=1)).isoformat(), ends_at=(now + timedelta(days=1)).isoformat(),
+    )
+    merchant_terms = dict(terms, request_id=str(uuid.uuid4()), store_id=str(ids["store_a_id"]))
+    for invalid in ({"discount_cents": 5000}, {"ends_at": terms["starts_at"]}, {"discount_bps": 8000}):
+        result = client.post("/api/v1/merchant/coupon-campaigns", headers=_headers(tokens["merchant"]),
+                             json={**merchant_terms, **invalid})
+        assert result.status_code == 422, result.text
+
+    orders = "/api/v1/consumer/orders"
+    base = dict(address_id=str(ids["address_id"]), items=[dict(product_id=str(ids["prod_a_id"]), quantity=1)])
+    requests = []
+    for rule in ({"coupon_kind": "new"}, {"new_user_only": True}):
+        campaign = client.post("/api/v1/platform/coupon-campaigns", headers=_headers(tokens["admin"]),
+                               json=dict(terms, request_id=str(uuid.uuid4()), **rule))
+        assert campaign.status_code == 201, campaign.text
+        claimed = client.post(f"/api/v1/coupon-campaigns/{campaign.json()['id']}/claim", headers=buyer)
+        body = dict(base, coupon_id=claimed.json()["id"])
+        quote = client.post("/api/v1/consumer/checkout/quote", json=body, headers=buyer)
+        requests.append(dict(body, client_request_id=str(uuid.uuid4()), quote_token=quote.json()["quote_token"]))
+
+    def place(body):
+        return client.post(orders, headers=buyer, json=body)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(place, requests))
+    codes = [res.status_code for res in results]
+    assert sorted(codes) == [201, 409], [res.text for res in results]
+    won, lost = codes.index(201), codes.index(409)
+    assert results[lost].json()["checkout"]["code"] == "coupon_new_user_held"
+    first = results[won].json()["id"]
+    assert place(requests[won]).json()["id"] == first
+    assert client.post(f"{orders}/{first}/cancel", headers=buyer).status_code == 200
+    retry = place(requests[lost])
+    assert retry.status_code == 201, retry.text
+    discounted = retry.json()["id"]
+    ordinary = place(dict(base, client_request_id=str(uuid.uuid4()))).json()["id"]
+    monkeypatch.setattr(payments, "WechatPay", lambda: object())
+    with SessionLocal() as db, db.begin():
+        db.get(ConsumerOrder, uuid.UUID(ordinary)).payment_initiated_at = now
+    prepay = f"{orders}/{discounted}/wechat-prepay"
+    blocked = client.post(prepay, headers=buyer)
+    assert blocked.status_code == 409 and blocked.json()["checkout"]["code"] == "first_payment_pending"
+    with SessionLocal() as db, db.begin():
+        db.get(ConsumerOrder, uuid.UUID(ordinary)).status = "paid"
+    blocked = client.post(prepay, headers=buyer)
+    assert blocked.status_code == 409 and blocked.json()["checkout"]["code"] == "coupon_new_user_only"
 
 
 def test_extended_coupons_discount_store_category_and_new_user():
@@ -293,6 +350,12 @@ def test_return_carrier_tracking_refresh_and_fallback(monkeypatch):
     assert len(r1.json()["items"]) == 2
     assert r1.json()["tracking_type"] == "carrier_verified"
 
+    detail = client.get(f"/api/v1/consumer/orders/{order.id}", headers=_headers(tokens["buyer"]))
+    assert detail.status_code == 200, detail.text
+    events = detail.json()["stores"][0]["after_sale"]["return_tracking"]
+    assert len(events) == 2
+    assert {event["event_type"] for event in events} == {"picked_up", "in_transit"}
+
     # Second call within 5 minutes is throttled
     r2 = client.post(
         f"/api/v1/merchant/after-sales/{ticket_id}/return-tracking/refresh",
@@ -374,13 +437,17 @@ def test_wechat_subscribe_messages_and_onboarding_store_provisioning(monkeypatch
     grant = client.post(
         "/api/v1/consumer/inbox/subscribe-auth",
         headers=_headers(tokens["buyer"]),
-        json={"grants": [{"scene": "order_shipped", "template_id": "TPL_ORDER_SHIP_001", "accepted": True}]},
+        json={"grants": [{"scene": "order_shipped", "template_id": "TPL_ORDER_SHIP_001", "accepted": True}] * 2},
     )
     assert grant.status_code == 200 and grant.json()["items"][0]["remaining_count"] == 1
 
     with SessionLocal() as db:
         order = db.get(ConsumerOrder, order_id)
         order_message(db, order, f"shipped:{uuid.uuid4()}", "订单已发货", "青禾农场已发货，请注意查收。")
+        assert not wechat_subscribe.enqueue_subscribe_delivery(
+            db, user_id=ids["buyer_id"], scene="order_shipped", event_key=str(uuid.uuid4()),
+            page="/pages/orders/index", data={},
+        )
         db.commit()
         auth_row = db.scalar(select(WechatSubscribeAuthorization).where(
             WechatSubscribeAuthorization.user_id == ids["buyer_id"],

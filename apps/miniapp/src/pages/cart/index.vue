@@ -259,7 +259,8 @@
         <view class="rec-head">
           <text class="rec-title">为你推荐</text>
           <button class="rec-more" @tap="moreRecommendations">
-            {{ recommendationPool.length > 2 ? '换一批 ⟳' : '查看更多 ›' }}
+            <text>{{ recommendationPool.length > 2 ? '换一批' : '查看更多' }}</text>
+            <text class="rec-more-ico" aria-hidden="true">{{ recommendationPool.length > 2 ? '↻' : '›' }}</text>
           </button>
         </view>
         <view class="rec-grid">

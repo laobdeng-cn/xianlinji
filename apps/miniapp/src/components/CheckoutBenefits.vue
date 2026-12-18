@@ -15,14 +15,16 @@
         <MarketIcon name="live-hall-flame" :size="32" /><text class="benefit-label">平台优惠</text>
         <text class="benefit-value">查看演示活动</text><MarketIcon name="chevron" :size="20" />
       </button>
-      <button v-if="checkout && points?.limit" class="benefit-row divided" :disabled="points.disabled" @tap="emit('toggle-points')">
+      <button v-if="checkout && points && (points.limit || points.used)" class="benefit-row divided" :disabled="points.disabled" @tap="emit('toggle-points')">
         <MarketIcon name="mine-coins" :size="32" /><text class="benefit-label">积分抵扣</text>
-        <text class="benefit-value">{{ points.used ? '已用 ' + points.used + ' 积分 · 取消' : '兑换 ' + points.limit + ' 积分抵 ¥' + money(points.limit) }}</text>
+        <text class="benefit-value" :class="{ accent: !!points.used }">{{ points.used ? '已抵 −¥' + money(points.used) : (couponPointsStackable && couponId ? '可叠加 ' : '可用 ') + points.limit + ' 积分抵 ¥' + money(points.limit) }}</text>
+        <text class="points-pill" :class="{ 'points-pill--on': !!points.used }">{{ points.used ? '已用 · 取消' : '使用' }}</text>
       </button>
       <view v-else-if="!compact" class="benefit-row divided">
         <MarketIcon :name="checkout ? 'mine-coins' : 'home-crown'" :size="32" /><text class="benefit-label">{{ checkout ? '积分抵扣' : '会员优惠' }}</text>
-        <text class="benefit-value">{{ couponId ? '已选优惠券，本单不叠加积分' : checkout ? '本单暂无可用积分' : '结算时查看可用权益' }}</text>
+        <text class="benefit-value">{{ checkout ? (points?.loading ? '核算中…' : (couponId && !couponPointsStackable ? '已选优惠券，本单不叠加积分' : '本单暂无可用积分')) : '结算时查看可用权益' }}</text>
       </view>
+      <text v-if="checkout && couponPointsStackable && !compact" class="benefit-rule">可先用 1 张券，再按券后商品金额 10% 上限抵积分（不含运费）</text>
       <slot v-if="checkout" />
     </view>
 
@@ -34,7 +36,7 @@
           <button class="sheet-close" aria-label="关闭明细" @tap="setPanel('')">×</button>
         </view>
         <template v-if="panel === 'coupons'">
-          <text class="sheet-note">{{ checkout ? '每单限一张券，可与积分抵扣二选一。配送费不参与用券。' : '演示券只计算优惠示例，实际报价和支付金额以订单为准。' }}</text>
+          <text class="sheet-note">{{ checkout ? (couponPointsStackable ? '每单限一张券，可先用券再按券后商品金额 10% 上限抵积分（不含配送费）。' : '每单限一张券，可与积分抵扣二选一。配送费不参与用券。') : '演示券只计算优惠示例，实际报价和支付金额以订单为准。' }}</text>
           <view class="coupon-tabs" aria-label="优惠券状态">
             <button class="coupon-tab" :class="{ active: tab === 'available' }" :aria-pressed="tab === 'available'" @tap="tab = 'available'">{{ checkout ? '可用' : '可预览' }} ({{ eligible.length }})</button>
             <button class="coupon-tab" :class="{ active: tab === 'unavailable' }" :aria-pressed="tab === 'unavailable'" @tap="tab = 'unavailable'">不可用 ({{ ineligible.length }})</button>
@@ -62,6 +64,7 @@
             <view class="amount-row"><text>优惠券实际抵扣</text><text>{{ couponDiscount ? '−' : '' }}¥{{ money(couponDiscount || 0) }}</text></view>
             <view v-if="points?.used" class="amount-row"><text>积分抵扣</text><text>−¥{{ money(points.used) }}</text></view>
             <view class="amount-row amount-total"><text>{{ checkout ? '实际应付' : '所选商品小计' }}</text><text class="accent">{{ actual === null ? '待报价' : '¥' + yuan(actual) }}</text></view>
+            <text v-if="checkout && couponPointsStackable" class="sheet-note inline-note">支持先用一张券，再按券后商品金额 10% 上限抵扣积分（不含配送费）。</text>
             <view v-if="showDemo && selected && actual !== null" class="preview-total">
               <view class="amount-row"><text>演示券试算</text><text class="accent">−¥{{ money(selected.reduction) }}</text></view>
               <view class="amount-row"><text>{{ checkout ? '试算结果' : '试算小计（未含配送）' }}</text><text class="accent">¥{{ money(Math.max(0, cents(actual) - selected.reduction)) }}</text></view>
@@ -92,8 +95,8 @@ import { campaignTicket, fetchCouponWallet, type CouponClaim } from '@/services/
 const props = defineProps<{
   panel: BenefitsPanel; items: CartItem[]; storeNames: Record<string,string>; checkout?: boolean; compact?: boolean; hideCard?: boolean
   goods: string | null; delivery: string | null; actual: string | null
-  points?: { limit: number; used: number; disabled: boolean }
-  couponId?: string; couponDiscount?: number
+  points?: { limit: number; used: number; disabled: boolean; loading?: boolean }
+  couponId?: string; couponDiscount?: number; couponPointsStackable?: boolean
 }>()
 const emit = defineEmits<{ (event: 'update:panel', panel: BenefitsPanel): void; (event: 'toggle-points'): void; (event: 'choose-coupon', id: string): void }>()
 const tab = ref<'available' | 'unavailable'>('available')
@@ -173,47 +176,50 @@ if (showDemo.value) void fetchCategories().then(rows => { categoryNames.value = 
 </script>
 
 <style scoped>
-.benefit-card { min-width:0; padding:2px 10px; border:1px solid #f2e7e2; border-radius:13px; background:linear-gradient(105deg,#fff4ef,#fff9f7); }
-.benefit-row { display:flex; align-items:center; gap:6px; width:100%; min-height:45px; margin:0; padding:4px 1px; border:0; border-radius:0; background:transparent; color:#243027; text-align:left; line-height:1.35; }
-.compact .benefit-row { min-height: 38px; }
-.benefit-row.divided { border-top:1px solid #f0e8e5; }
-.benefit-label { flex:1; min-width:0; font-size:clamp(13px,4vw,16px); font-weight:800; }
-.benefit-value { max-width:59%; color:#535e55; text-align:right; font-size:clamp(11px,3.2vw,14px); line-height:1.3; }
-.accent { color:#bb3522; font-weight:800; }
+.benefit-card { min-width:0; padding:2px 10px; border:1px solid #ececf0; border-radius:14px; background:#fff; }
+.benefit-row { display:flex; align-items:center; gap:6px; width:100%; min-height:45px; margin:0; padding:4px 1px; border:0; border-radius:0; background:transparent; color:#18181b; text-align:left; line-height:1.35; }
+.compact .benefit-row { min-height: 40px; }
+.benefit-row.divided { border-top:1px solid #f1f1f4; }
+.benefit-label { flex:1; min-width:0; font-size:clamp(13px,4vw,16px); font-weight:700; }
+.benefit-value { max-width:59%; color:#6b7280; text-align:right; font-size:clamp(11px,3.2vw,14px); line-height:1.3; }
+.benefit-rule { display:block; padding:0 0 6px; color:#6b7280; font-size:11px; line-height:1.4; }
+.accent { color:#dc2430; font-weight:800; }
 .benefit-overlay { position:fixed; inset:0; z-index:90; display:flex; align-items:flex-end; justify-content:center; }
-.benefit-shade { position:absolute; inset:0; background:#262c27a0; }
+.benefit-shade { position:absolute; inset:0; background:rgba(24,24,27,0.56); }
 .benefit-sheet { position:relative; display:flex; flex-direction:column; gap:9px; width:min(100%,760px); padding:7px 15px calc(11px + env(safe-area-inset-bottom, 0px)); box-sizing:border-box; border-radius:20px 20px 0 0; background:#fff; }
 .sheet-header { display:flex; justify-content:space-between; align-items:center; }
-.sheet-title { color:#1c2921; font-size:18px; font-weight:850; }
-.sheet-note { color:#635950; font-size:12px; line-height:1.45; }
+.sheet-title { color:#18181b; font-size:18px; font-weight:800; }
+.sheet-note { color:#6b7280; font-size:12px; line-height:1.45; }
 .sheet-close,.coupon-tab,.no-coupon,.sheet-primary,.sheet-secondary { margin:0; border:0; line-height:1.35; }
-.sheet-close,.coupon-tab,.no-coupon { background:transparent; color:#43534a; }
+.sheet-close,.coupon-tab,.no-coupon { background:transparent; color:#52525b; }
 .benefit-row::after,.sheet-close::after,.coupon-tab::after,.no-coupon::after,.sheet-primary::after,.sheet-secondary::after { border:0; }
 .sheet-close { display:grid; place-items:center; width:44px; min-height:44px; padding:0; font-size:22px; }
 .coupon-tabs,.sheet-actions { display:flex; align-items:stretch; gap:7px; }
-.coupon-tab { flex:1; min-height:41px; padding:4px; border-radius:10px; background:#f1f4f0; font-size:13px; font-weight:730; }
-.coupon-tab.active { color:#256b29; background:#e8f4e4; }
+.coupon-tab { flex:1; min-height:44px; padding:4px; border-radius:10px; background:#f5f5f7; font-size:13px; font-weight:700; }
+.coupon-tab.active { color:#dc2430; background:#fff1f2; }
 .sheet-scroll { max-height:48vh; }
 .coupons-scroll { min-height:100px; }
 .sheet-ticket { margin:0 0 6px; padding:1px; border:1px solid transparent; border-radius:14px; }
-.sheet-ticket.picked { border-color:#88b981; background:#f0f7ef; }
-.no-coupon { display:flex; justify-content:space-between; width:100%; min-height:41px; padding:8px 9px; font-size:13px; }
+.sheet-ticket.picked { border-color:#dc2430; background:#fff5f6; }
+.no-coupon { display:flex; justify-content:space-between; width:100%; min-height:44px; padding:8px 9px; font-size:13px; }
 .inline-note { display:block; padding:6px 9px; }
 .sheet-primary,.sheet-secondary { display:flex; align-items:center; justify-content:center; min-height:45px; padding:5px 12px; border-radius:24px; font-size:14px; font-weight:800; }
-.sheet-primary { flex:1; color:#fff; background:linear-gradient(105deg,#dc481a,#ba350c); }
-.sheet-secondary { color:#435047; background:#f0f3f0; }
+.sheet-primary { flex:1; color:#fff; background:#dc2430; }
+.sheet-secondary { color:#3f3f46; background:#f5f5f7; }
 .close-details { width:100%; }
-.amount-row { display:flex; justify-content:space-between; gap:8px; padding:8px 4px; border-bottom:1px solid #edf0ed; color:#344037; font-size:14px; }
+.amount-row { display:flex; justify-content:space-between; gap:8px; padding:8px 4px; border-bottom:1px solid #f1f1f4; color:#3f3f46; font-size:14px; }
 .amount-row text:last-child { text-align:right; font-variant-numeric:tabular-nums; }
-.amount-total { font-weight:830; }
-.preview-total { margin-top:8px; padding:4px 8px 7px; border-radius:9px; background:#fff3ec; }
+.amount-total { font-weight:800; color:#18181b; }
+.preview-total { margin-top:8px; padding:6px 10px 8px; border-radius:10px; background:#fff5f6; }
 .preview-total .sheet-note { display:block; margin:5px 4px 0; }
 .checkout-benefits { margin-top:8px; }
-.checkout-benefits .benefit-card { padding:0 10px; border:1px solid #e1ede4; border-radius:12px; background:#fff; box-shadow:0 1px 6px rgba(24,90,50,0.03); }
-.checkout-benefits .benefit-row { min-height:36px; padding:6px 0; color:#19241d; }
-.checkout-benefits .benefit-row.divided { border-top:1px solid #f0f5f1; }
-.checkout-benefits .benefit-label { font-size:13px; font-weight:600; color:#19241d; }
-.checkout-benefits .benefit-value { max-width:64%; font-size:12px; color:#5b6d61; }
-.checkout-benefits .accent { color:#16803d; }
-.checkout-benefits .sheet-primary { background:#18a048; }
+.checkout-benefits .benefit-card { padding:0 10px; border:1px solid #ececf0; border-radius:14px; background:#fff; box-shadow:0 1px 6px rgba(24,24,27,0.03); }
+.checkout-benefits .benefit-row { min-height:44px; padding:6px 0; color:#18181b; }
+.checkout-benefits .benefit-row.divided { border-top:1px solid #f1f1f4; }
+.checkout-benefits .benefit-label { font-size:13px; font-weight:600; color:#18181b; }
+.checkout-benefits .benefit-value { max-width:64%; font-size:12px; color:#6b7280; }
+.checkout-benefits .accent { color:#dc2430; }
+.points-pill { flex:none; padding:3px 10px; border-radius:999px; border:1px solid #f0b5b9; background:#fff5f6; color:#dc2430; font-size:11px; font-weight:700; line-height:1.25; white-space:nowrap; }
+.points-pill--on { border-color:#dc2430; background:#dc2430; color:#ffffff; }
+.checkout-benefits .sheet-primary { background:#dc2430; }
 </style>

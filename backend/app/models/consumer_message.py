@@ -42,6 +42,16 @@ class ConsumerMessagePreference(Base):
     system: Mapped[bool] = mapped_column(Boolean, server_default=true())
 
 
+class LiveNotificationJob(Base):
+    """Durable cursor for one public start event. Deleted on completion."""
+    __tablename__ = "live_notification_jobs"
+    session_id: Mapped[UUID] = mapped_column(ForeignKey("live_sessions.id", ondelete="CASCADE"), primary_key=True)
+    store_name: Mapped[str] = mapped_column(String(20))
+    title: Mapped[str] = mapped_column(String(20))
+    last_user_id: Mapped[UUID | None]
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class WechatSubscribeAuthorization(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "wechat_subscribe_authorizations"
     __table_args__ = (
@@ -61,7 +71,7 @@ class WechatSubscribeDelivery(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "wechat_subscribe_deliveries"
     __table_args__ = (
         CheckConstraint("scene IN ('order_shipped','refund_updated','live_started')", name="ck_wx_subscribe_delivery_scene"),
-        CheckConstraint("status IN ('queued','sent','failed','skipped_unconfigured')", name="ck_wx_subscribe_delivery_status"),
+        CheckConstraint("status IN ('queued','sent','failed','skipped_unconfigured','unconfirmed')", name="ck_wx_subscribe_delivery_status"),
         Index("ix_wx_subscribe_deliveries_status_created", "status", "created_at"),
     )
     event_key: Mapped[str] = mapped_column(String(160), unique=True, nullable=False)
@@ -72,6 +82,7 @@ class WechatSubscribeDelivery(UUIDPrimaryKeyMixin, Base):
     payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, server_default="queued")
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -265,7 +265,7 @@ watch([storeScope, () => props.platform], () => {
 
 .overview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .heading-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.alert-card:hover { border-color: var(--green); }
+.alert-card:hover { border-color: var(--brand); }
 .overview-card { display: grid; gap: 10px; padding: 16px 18px; }
 .overview-card span, .overview-card small { color: var(--muted); font-size: 13px; }
 .overview-card strong { font-size: 27px; line-height: 1; font-variant-numeric: tabular-nums; }
@@ -286,7 +286,7 @@ watch([storeScope, () => props.platform], () => {
 .search-label { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 13px; }
 .search-label input { width: 155px; padding: 7px 8px; border: 1px solid var(--border); border-radius: 8px; color: var(--ink); }
 .segments { gap: 5px; }
-.segments [aria-pressed="true"] { border-color: var(--green); color: var(--green); background: var(--green-soft); }
+.segments [aria-pressed="true"] { border-color: var(--brand); color: var(--brand); background: var(--brand-soft); }
 .operations-table { min-width: 850px; margin: 0; font-size: 13px; }
 .operations-table th, .operations-table td { vertical-align: top; padding: 11px 10px; }
 .operations-table tbody th { background: transparent; text-transform: none; letter-spacing: normal; text-align: left; }
@@ -305,6 +305,6 @@ watch([storeScope, () => props.platform], () => {
 .block-link { display: flex; width: fit-content; }
 .workspace-empty { padding: 18px; margin: 0; }
 .operations-pager { justify-content: flex-end; }
-.verification { color: var(--green); margin: 0; }
+.verification { color: var(--success); margin: 0; }
 @media (max-width: 600px) { .overview { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

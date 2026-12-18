@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 from pydantic import Field, SecretStr
@@ -28,7 +29,12 @@ class Settings(BaseSettings):
     consumer_onboarding_enabled: bool = False
     consumer_membership_open_enabled: bool = False
     consumer_membership_days: int = Field(default=365, ge=1, le=3660)
+    private_membership_gate_enabled: bool = False
+    private_invite_default_quota: int = Field(default=5, ge=0, le=1000)
+    private_invite_welcome_points: int = Field(default=200, ge=0, le=100000)
+    private_invite_inviter_points: int = Field(default=300, ge=0, le=100000)
     consumer_points_enabled: bool = False
+    consumer_coupon_points_stack_enabled: bool = False
     consumer_points_expiry_days: int = Field(default=365, ge=1, le=3660)
     consumer_points_order_cap: int = Field(default=1000, ge=1, le=100000)
     # Real WeChat Pay is fail-closed until every credential and a public HTTPS callback is configured.
@@ -61,6 +67,15 @@ class Settings(BaseSettings):
     live_hls_public_base: str = "/live-hls/live"
     live_whip_public_base: str = "/live-rtc/live"
     live_media_webhook_secret: SecretStr | None = None
+    # Object storage abstraction (local disk by default; switch to s3 for Aliyun OSS / Tencent COS / R2 / MinIO).
+    media_storage_backend: Literal["local", "s3"] = "local"
+    media_s3_endpoint: str | None = None
+    media_s3_bucket: str | None = None
+    media_s3_region: str = "auto"
+    media_s3_access_key: str | None = None
+    media_s3_secret_key: SecretStr | None = None
+    media_s3_prefix: str = "media"
+    media_public_base_url: str | None = None
 
     model_config = SettingsConfigDict(
         env_file=BACKEND_DIR / ".env",

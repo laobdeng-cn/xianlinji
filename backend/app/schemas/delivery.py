@@ -17,6 +17,10 @@ class DeliveryRuleIn(BaseModel):
     city: RegionName
     districts: list[RegionName] = Field(min_length=1, max_length=30)
     fee: Decimal = Field(ge=0, max_digits=10, decimal_places=2)
+    free_shipping_threshold: Decimal | None = Field(default=None, ge=0, max_digits=10, decimal_places=2)
+    express_enabled: bool = False
+    express_fee: Decimal = Field(default=Decimal("0.00"), ge=0, max_digits=10, decimal_places=2)
+    express_free_threshold: Decimal | None = Field(default=None, ge=0, max_digits=10, decimal_places=2)
 
     @field_validator("districts")
     @classmethod
@@ -62,6 +66,8 @@ class MerchantDeliveryOut(BaseModel):
 
 class QuoteLineOut(BaseModel):
     product_id: UUID
+    spec_id: UUID | None = None
+    spec_label: str | None = None
     name: str
     unit_price: Decimal
 
@@ -69,11 +75,13 @@ class QuoteLineOut(BaseModel):
 class StoreQuoteOut(BaseModel):
     store_id: UUID
     store_name: str
-    mode: Literal["legacy", "local"]
+    mode: Literal["legacy", "local", "express"]
     subtotal_amount: Decimal
     points_discount: int = 0
     coupon_discount: int = 0
     delivery_fee: Decimal
+    free_shipping_threshold: Decimal | None = None
+    free_shipping_applied: bool = False
     slots: list[DeliveryWindowOut]
     selected_slot_id: UUID | None = None
     delivery_issue: Literal["address_out_of_range", "slot_unavailable", "no_slots", "delivery_paused"] | None = None
@@ -85,6 +93,7 @@ class CheckoutQuoteOut(BaseModel):
     goods_amount: Decimal
     delivery_amount: Decimal | None
     total_amount: Decimal | None
+    coupon_points_stackable: bool = False
     points_limit: int = 0
     points_applied: int = 0
     coupon_discount: int = 0

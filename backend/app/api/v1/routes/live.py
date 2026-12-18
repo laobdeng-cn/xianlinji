@@ -5,6 +5,7 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -14,10 +15,10 @@ from sqlalchemy import case, delete, func, or_, select, text
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
-from app.core.consumer_auth import get_current_consumer
+from app.core.config import get_settings
+from app.core.consumer_auth import get_current_consumer, get_optional_consumer
 from app.core.security import MerchantIdentity, get_current_merchant, get_current_platform_admin
 from app.db.session import get_db
-from app.models.coupon import CouponCampaign
 from app.models.live import LiveSession, LiveSessionProduct, WechatShopConnection, WechatShopProductBinding
 from app.models.merchant import Merchant
 from app.models.product import Product
@@ -27,7 +28,9 @@ from app.models.wechat_shop_trade import WechatShopLiveBinding
 from app.schemas.catalog import ProductOut
 from app.services.catalog import product_catalog, public_product_conditions, public_store_conditions
 from app.services.consumer_inbox import live_start_message
-from app.services.live import LIVE_VISIT_TTL, PUBLIC_STATUSES, live_visit_token, public_session_products, session_metrics, utc_now
+from app.services.live import (
+    LIVE_VISIT_TTL, PUBLIC_STATUSES, active_live_coupon, live_visit_token, public_session_products, session_metrics, utc_now,
+)
 from app.services.live_room import (
     ensure_stream_key,
     live_room_broker,
@@ -35,6 +38,7 @@ from app.services.live_room import (
     serialize_coupon,
 )
 from app.services.market_region import RegionQuery, available_in_region
+from app.services.private_membership import is_active_member
 from app.services.wechat_shop import (
     APPID_PATTERN, CONNECTION_FAILURES, FINDER_PATTERN, ID_PATTERN, ShopAPIError, ShopCredentials, ShopID, configured_shops,
     verify_mapping, wechat_shop_client,
@@ -55,6 +59,7 @@ Db = Annotated[Session, Depends(get_db)]
 MerchantAuth = Annotated[MerchantIdentity, Depends(get_current_merchant)]
 Admin = Annotated[User, Depends(get_current_platform_admin)]
 Consumer = Annotated[User, Depends(get_current_consumer)]
+OptionalConsumer = Annotated[User | None, Depends(get_optional_consumer)]
 Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0)]
 Status = Literal["draft", "scheduled", "live", "ended"]
@@ -114,9 +119,12 @@ class SessionIn(BaseModel):
         if self.featured_product_id is not None and self.featured_product_id not in self.product_ids:
             raise ValueError("主推商品必须已挂载")
         for url in (self.playback_hls_url, self.playback_flv_url):
-            if url is not None and url != "" and not (
-                url.startswith("https://") or url.startswith("http://") or url.startswith("/")
-            ):
+            if not url:
+                continue
+            parsed = urlsplit(url)
+            local = url.startswith("/") and not url.startswith("//") and parsed.path != "/"
+            remote = parsed.scheme in ("http", "https") and parsed.hostname
+            if not (local or remote) or "\\" in url or any(c.isspace() for c in url):
                 raise ValueError("拉流地址须为 http(s) 或站内相对路径")
         return self
 
@@ -188,14 +196,14 @@ def owned_session(db: Session, merchant_id: UUID, session_id: UUID, *, lock: boo
     return row
 
 
-def summary(row: LiveSession, store_name: str) -> dict:
+def summary(row: LiveSession, store_name: str, viewers: dict[UUID, int] | None = None) -> dict:
     return {
         "id": row.id, "store_id": row.store_id, "store_name": store_name, "title": row.title,
         "description": row.description, "status": row.status, "scheduled_at": row.scheduled_at,
         "started_at": row.started_at, "ended_at": row.ended_at, "featured_product_id": row.featured_product_id,
         "stream_mode": row.stream_mode, "stream_online": bool(row.stream_online),
         "like_count": int(row.like_count or 0),
-        "viewer_count": live_room_broker.viewer_count(row.id),
+        "viewer_count": viewers[row.id] if viewers is not None else live_room_broker.viewer_count(row.id),
         "playback": playback_descriptor(row),
     }
 
@@ -227,9 +235,7 @@ def managed_detail(db: Session, row: LiveSession, store_name: str) -> dict:
     bindings = bindings_for_products(db, [item.id for item in selected])
     connection = db.get(WechatShopConnection, row.store_id)
     shop = connection_view(row.store_id, connection)
-    active_coupon = db.get(CouponCampaign, row.active_coupon_id) if row.active_coupon_id else None
-    if active_coupon is not None and active_coupon.ends_at <= utc_now():
-        active_coupon = None
+    active_coupon = active_live_coupon(db, row)
     return {**summary(row, store_name), "wechat_channels": channels_view(row),
             "playback_hls_url": row.playback_hls_url, "playback_flv_url": row.playback_flv_url,
             "active_coupon": serialize_coupon(active_coupon),
@@ -249,7 +255,8 @@ def managed_page(db: Session, query, status: Status | None, limit: int, offset: 
     ids = [row.id for row, _ in rows]
     metrics = session_metrics(db, ids)
     shop_metrics = shop_session_metrics(db, ids)
-    return {"items": [{**summary(row, name), "metrics": metrics.get(row.id, EMPTY_METRICS),
+    viewers = live_room_broker.viewer_counts(ids)
+    return {"items": [{**summary(row, name, viewers), "metrics": metrics.get(row.id, EMPTY_METRICS),
                        "shop_metrics": shop_metrics.get(row.id, EMPTY_SHOP_METRICS)} for row, name in rows],
             "total": total}
 
@@ -258,8 +265,25 @@ def public_rows():
     return managed_rows().join(Merchant, Merchant.id == Store.merchant_id).where(*public_store_conditions())
 
 
+def _apply_live_member_gate(item: dict, *, locked: bool) -> dict:
+    item["member_locked"] = locked
+    if locked:
+        item["playback"] = None
+    return item
+
+
 @router.get(PUBLIC)
-def list_public(db: Db, response: Response, region: Annotated[RegionQuery, Depends()], limit: Limit = 20, offset: Offset = 0):
+def list_public(
+    db: Db,
+    response: Response,
+    region: Annotated[RegionQuery, Depends()],
+    viewer: OptionalConsumer = None,
+    limit: Limit = 20,
+    offset: Offset = 0,
+):
+    gate_enabled = get_settings().private_membership_gate_enabled
+    locked = gate_enabled and (viewer is None or not is_active_member(db, viewer.id))
+    db.rollback()
     db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
     response.headers["Cache-Control"] = "no-store"
     gate, _ = public_gate(db)
@@ -268,10 +292,21 @@ def list_public(db: Db, response: Response, region: Annotated[RegionQuery, Depen
     active_first = case((LiveSession.status == "live", 0), else_=1)
     start = case((LiveSession.status == "live", LiveSession.started_at), else_=LiveSession.scheduled_at)
     rows = db.execute(query.order_by(active_first, start, LiveSession.id).offset(offset).limit(limit))
-    return {"items": [summary(row, name) for row, name in rows], "total": total}
+    rows = rows.all()
+    viewers = live_room_broker.viewer_counts([row.id for row, _ in rows])
+    items = [_apply_live_member_gate(summary(row, name, viewers), locked=locked) for row, name in rows]
+    featured_ids = {item["featured_product_id"] for item in items if item["featured_product_id"]}
+    if featured_ids:
+        visible = set(db.scalars(product_catalog(select(Product.id)).where(
+            Product.id.in_(featured_ids), *public_product_conditions(),
+        )))
+        for item in items:
+            if item["featured_product_id"] not in visible:
+                item["featured_product_id"] = None
+    return {"items": items, "total": total}
 
 
-def public_live_detail(db: Session, session_id: UUID, gate, show_shop: bool):
+def public_live_detail(db: Session, session_id: UUID, gate, show_shop: bool, *, member_locked: bool = False):
     result = db.execute(public_rows().where(LiveSession.id == session_id,
                                             LiveSession.status.in_(PUBLIC_STATUSES), gate)).one_or_none()
     if result is None:
@@ -282,10 +317,10 @@ def public_live_detail(db: Session, session_id: UUID, gate, show_shop: bool):
     bindings = bindings_for_products(db, [product.id for product in products]) if show_shop else {}
     connection = db.get(WechatShopConnection, row.store_id) if bindings else None
     status = connection_view(row.store_id, connection)["status"] if bindings else "not_connected"
-    active_coupon = db.get(CouponCampaign, row.active_coupon_id) if row.active_coupon_id else None
-    if active_coupon is not None and active_coupon.ends_at <= utc_now():
-        active_coupon = None
-    return {**summary(row, name), "wechat_channels": channels_view(row),
+    active_coupon = active_live_coupon(db, row)
+    base = _apply_live_member_gate(summary(row, name), locked=member_locked)
+    return {**base, "wechat_channels": None if member_locked else channels_view(row),
+            "featured_product_id": next((p.id for p in products if p.id == row.featured_product_id), None),
             "active_coupon": serialize_coupon(active_coupon),
             "products": [{**ProductOut.model_validate(product).model_dump(mode="json"),
                           "wechat_shop": mapping_view(bindings.get(product.id), connection, status, public=True)}
@@ -293,11 +328,14 @@ def public_live_detail(db: Session, session_id: UUID, gate, show_shop: bool):
 
 
 @router.get(PUBLIC + "/{session_id}")
-def public_detail(session_id: UUID, db: Db, response: Response):
+def public_detail(session_id: UUID, db: Db, response: Response, viewer: OptionalConsumer = None):
+    gate_enabled = get_settings().private_membership_gate_enabled
+    locked = gate_enabled and (viewer is None or not is_active_member(db, viewer.id))
+    db.rollback()
     db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
     response.headers["Cache-Control"] = "no-store"
     gate, approved = public_gate(db)
-    return public_live_detail(db, session_id, gate, approved == session_id)
+    return public_live_detail(db, session_id, gate, approved == session_id, member_locked=locked)
 
 
 @router.get(PUBLIC + "/{session_id}/pilot-preview")
@@ -635,6 +673,13 @@ def merchant_shop_report(session_id: UUID, db: Db, auth: MerchantAuth, filters: 
     return managed_shop_report(db, *owned_session(db, merchant_id, session_id), filters)
 
 
+def require_playback(row: LiveSession) -> None:
+    if row.stream_mode == "cloud_cdn" and not row.playback_hls_url:
+        raise HTTPException(422, "请先配置云直播 HLS 拉流地址")
+    if row.stream_mode == "wechat_channels" and not row.wechat_finder_id:
+        raise HTTPException(422, "请先配置视频号")
+
+
 def update_fields(db: Session, row: LiveSession, payload: SessionIn):
     if payload.product_ids:
         selectable = set(db.scalars(product_catalog(select(Product.id)).where(
@@ -660,9 +705,13 @@ def update_fields(db: Session, row: LiveSession, payload: SessionIn):
     if "playback_flv_url" in payload.model_fields_set:
         row.playback_flv_url = payload.playback_flv_url or None
     if "stream_mode" in payload.model_fields_set and payload.stream_mode is not None:
+        if row.stream_mode != payload.stream_mode:
+            row.stream_online = False
         row.stream_mode = payload.stream_mode
     elif row.stream_mode is None:
         row.stream_mode = "wechat_channels" if row.wechat_finder_id else "self_hosted"
+    if row.status == "live":
+        require_playback(row)
     db.flush()
     db.execute(delete(LiveSessionProduct).where(LiveSessionProduct.session_id == row.id))
     db.add_all([LiveSessionProduct(session_id=row.id, product_id=product_id, position=index)
@@ -707,6 +756,8 @@ def change_status(session_id: UUID, action: Action, db: Db, auth: MerchantAuth):
         raise HTTPException(422, "请先设置未来的开播时间")
     if action in ("publish", "start") and db.scalar(public_session_products(select(Product.id), row.id).limit(1)) is None:
         raise HTTPException(422, "请先挂载至少一件当前可售的商品")
+    if action == "start":
+        require_playback(row)
     row.status = target
     if action == "start":
         row.started_at = now

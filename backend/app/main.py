@@ -21,8 +21,8 @@ SLOW_REQUEST_MS = 500.0
 
 
 app = FastAPI(
-    title="鲜邻集 API",
-    description="鲜邻集 - 本地农产品多商家销售平台",
+    title="自戎贡耕 API",
+    description="自戎贡耕 - 本地农产品多商家销售平台",
     version="0.1.0",
 )
 
@@ -55,7 +55,7 @@ app.add_exception_handler(CheckoutError, checkout_error_response)
 @app.get("/", tags=["系统"])
 async def root():
     return {
-        "message": "欢迎使用鲜邻集 API",
+        "message": "欢迎使用自戎贡耕 API",
         "version": "0.1.0",
     }
 

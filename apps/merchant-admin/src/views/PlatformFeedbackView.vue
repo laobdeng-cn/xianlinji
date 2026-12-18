@@ -76,7 +76,9 @@ async function dispatchSubscribeQueue() {
   notice.value = ''
   try {
     const res = await platformApi.dispatchSubscribe(50)
-    notice.value = `订阅消息队列派发完成：处理 ${res.processed} 条，成功 ${res.sent}，待重试 ${res.retried ?? 0}，失败 ${res.failed}，未配置跳过 ${res.skipped_unconfigured}。`
+    const unconfirmed = res.unconfirmed ?? 0
+    const warning = unconfirmed > 0 ? '存在待核查记录，请核查后再处理，不要重复发送。' : ''
+    notice.value = `订阅消息队列派发完成：处理 ${res.processed} 条，成功 ${res.sent}，待重试 ${res.retried ?? 0}，失败 ${res.failed}，未配置跳过 ${res.skipped_unconfigured}，待核查 ${unconfirmed}。${warning}`
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : '派发订阅消息失败'
   } finally {

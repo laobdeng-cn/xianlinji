@@ -4,6 +4,8 @@ import { RouterLink } from 'vue-router'
 import { platformApi, platformSession } from '../api/qualification'
 import { affiliatePageSize } from '../api/affiliate'
 import PayoutReconciliationPanel from '../components/PayoutReconciliationPanel.vue'
+import ActionConfirmDialog from '../components/ActionConfirmDialog.vue'
+import { pushToast } from '../utils/toast'
 import {
   actionLabels, attemptLabels, evidenceOutcomeLabels, isSandboxAction, withdrawalLabel, withdrawalLabels, type PayoutAction, type WithdrawalDetail, type WithdrawalQueue,
   type WithdrawalRow, type WithdrawalStatus,
@@ -16,6 +18,7 @@ const pages = computed(() => Math.max(1, Math.ceil((queue.value?.total ?? 0) / a
 const selected = ref<WithdrawalRow | null>(null)
 const detail = ref<WithdrawalDetail | null>(null)
 const panel = ref<HTMLElement | null>(null)
+const confirmDialog = ref<InstanceType<typeof ActionConfirmDialog> | null>(null)
 const action = ref<PayoutAction | ''>('')
 const note = ref('')
 const reference = ref('')
@@ -107,8 +110,23 @@ async function submit() {
     error.value = '请填写有效的外部交易凭证号。'
     return
   }
-  if (selectedAction === 'record_paid' && !window.confirm('请核对外部打款凭证的收款对象、金额和交易号。确定登记？')) return
-  if (selectedAction === 'return_approved' && !window.confirm('确认已经核实这笔款项未转出，再退回待打款。')) return
+  if (selectedAction === 'record_paid') {
+    const ok = await confirmDialog.value?.ask({
+      title: '确认登记外部打款凭证',
+      description: '请核对外部打款凭证的收款对象、金额和交易号，登记后将标记为已打款。',
+      action: '确定登记',
+    })
+    if (!ok) return
+  }
+  if (selectedAction === 'return_approved') {
+    const ok = await confirmDialog.value?.ask({
+      title: '退回待打款状态',
+      description: '请确认已经核实这笔款项未转出，再退回待打款队列。',
+      action: '退回待打款',
+      destructive: true,
+    })
+    if (!ok) return
+  }
   busy.value = true
   error.value = notice.value = ''
   try {
@@ -130,6 +148,7 @@ async function submit() {
     }
     fillForm(result)
     notice.value = '操作已保存 · ' + withdrawalLabel(result)
+    pushToast(notice.value, 'success')
     await fetchQueue()
   } catch (reason) {
     fail(reason)
@@ -263,6 +282,7 @@ onMounted(() => load())
         </footer>
       </section>
     </template>
+    <ActionConfirmDialog ref="confirmDialog" />
   </div>
 </template>
 

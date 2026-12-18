@@ -21,6 +21,7 @@ from app.core.cache import redis_client
 from app.db.session import SessionLocal
 from app.models.consumer_access import ConsumerSession, ConsumerSessionRevocation
 from app.models.consumer_phone import ConsumerPhoneChallenge
+from app.services.live_notifications import queue_live_notifications
 from app.services.wechat_subscribe import dispatch_pending_subscribe_deliveries
 
 log = logging.getLogger("xianlinji.consumer_maintenance")
@@ -93,11 +94,12 @@ def run_once(
     session_retention_days: int = 30,
 ) -> dict:
     with SessionLocal() as db:
+        live_queued = queue_live_notifications(db)
         dispatch = dispatch_pending_subscribe_deliveries(db, limit=dispatch_limit)
         cleanup = cleanup_expired_auth_artifacts(
             db, batch_size=cleanup_batch, session_retention_days=session_retention_days,
         )
-    stats = {"dispatch": dispatch, "cleanup": cleanup}
+    stats = {"live_queued": live_queued, "dispatch": dispatch, "cleanup": cleanup}
     record_heartbeat(stats)
     return stats
 

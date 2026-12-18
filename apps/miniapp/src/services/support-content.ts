@@ -22,7 +22,7 @@ interface HelpArticle {
 
 export const helpArticles: HelpArticle[] = [
   { id: 'buy', category: 'shopping', title: '如何下单购买商品？', hot: true,
-    summary: '您可以按照以下步骤在鲜邻集小程序下单购买商品：',
+    summary: '您可以按照以下步骤在自戎贡耕小程序下单购买商品：',
     steps: [
       '浏览商品：在首页或分类中找到想购买的商品。',
       '选择商品：点击「加入购物车」或「立即购买」。',

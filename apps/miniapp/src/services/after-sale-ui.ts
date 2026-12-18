@@ -3,9 +3,9 @@ import { fetchAfterSales, type AfterSaleRequest, type ConsumerOrder, type Return
 export const afterSalePreview = import.meta.env.VITE_STOREFRONT_PREVIEW === '1'
 export const returnDemoId = 'AS-DEMO-11260001'
 export const returnDemoAddress = {
-  name: '鲜邻集售后中心（演示）',
+  name: '自戎贡耕售后中心（演示）',
   phone: '000-0000-0000',
-  address: '四川省自贡市富顺县 · 鲜邻集售后仓（仅供界面演示，请勿寄件）',
+  address: '四川省自贡市富顺县 · 自戎贡耕售后仓（仅供界面演示，请勿寄件）',
 }
 const trackingKey = 'xianlinji:after-sale-return-preview:v1'
 export const returnCarriers = ['顺丰速运', '中通快递', '圆通速递', '韵达快递', '申通快递', '极兔速递', '京东快递', '邮政 EMS', '其他物流']

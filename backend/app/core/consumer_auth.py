@@ -89,3 +89,41 @@ def get_current_consumer(
             "code": "consumer_policy_required", "message": "请阅读并确认当前用户协议和隐私指引",
         })
     return user
+
+
+def resolve_consumer_from_token_str(db: Session, raw_token: str | None) -> User | None:
+    """Resolve a valid consumer User from a raw JWT string without raising; returns None if absent/invalid."""
+    token = (raw_token or "").strip()
+    if not token:
+        return None
+    try:
+        claims = jwt.decode(
+            token, jwt_key(), algorithms=["HS256"],
+            issuer=TOKEN_ISSUER, audience=CONSUMER_AUDIENCE,
+            options={"require": ["sub", "iss", "aud", "exp", "iat", "jti"]},
+        )
+        version = claims.get("session_version", 0)
+        if claims.get("type") != "consumer_access" or type(version) is not int or version < 0:
+            return None
+        user_id = uuid.UUID(claims["sub"])
+        token_id = uuid.UUID(claims["jti"])
+    except (InvalidTokenError, ValueError, TypeError, KeyError, OverflowError, OSError):
+        return None
+    user = db.get(User, user_id)
+    if (user is None or not user.is_active or not user.wechat_openid
+            or version != user.consumer_session_version):
+        return None
+    if db.get(ConsumerSessionRevocation, token_id) is not None:
+        return None
+    if requires_consent(db, user.id):
+        return None
+    return user
+
+
+def get_optional_consumer(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(consumer_bearer)],
+    db: Annotated[Session, Depends(get_db)],
+) -> User | None:
+    if not credentials or credentials.scheme.lower() != "bearer":
+        return None
+    return resolve_consumer_from_token_str(db, credentials.credentials)

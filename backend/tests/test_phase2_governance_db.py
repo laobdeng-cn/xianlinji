@@ -1,5 +1,7 @@
 """PostgreSQL tests for Phase 2 performance (batch snapshots) and operational governance."""
 
+import copy
+import logging
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -19,10 +21,11 @@ from app.models.category import Category
 from app.models.consumer_access import ConsumerSession, ConsumerSessionRevocation
 from app.models.consumer_message import WechatSubscribeDelivery
 from app.models.consumer_phone import ConsumerPhoneChallenge
-from app.models.logistics import LogisticsEvent
+from app.models.logistics import CarrierEvent, LogisticsEvent
 from app.models.merchant import Merchant
 from app.models.order import ConsumerOrder, MerchantOrder, OrderItem
 from app.models.product import Product
+from app.models.refund import RefundRecord
 from app.models.store import Store
 from app.models.user import User
 from app.scripts import consumer_maintenance
@@ -100,14 +103,37 @@ def test_order_list_and_feed_batch_snapshots_constant_sql_and_parity():
                 merchant_order_id=child.id, actor_user_id=owner.id,
                 event_type="shipped", description="商家已发出包裹",
             ))
+            for sequence in range(12):
+                db.add(CarrierEvent(
+                    merchant_order_id=child.id, provider_event_id=str(sequence),
+                    event_type="in_transit", description=f"运输节点 {sequence}",
+                    occurred_at=now + timedelta(minutes=sequence + 1),
+                ))
             if idx % 2 == 0:
+                for age in range(1, 51):
+                    db.add(AfterSaleRequest(
+                        merchant_order_id=child.id, consumer_user_id=buyer.id,
+                        requested_amount=Decimal("38.00"), reason="旧申请", status="rejected",
+                        created_at=now - timedelta(days=age),
+                    ))
                 case = AfterSaleRequest(
                     merchant_order_id=child.id, consumer_user_id=buyer.id,
                     requested_amount=Decimal("38.00"), reason="测试售后批量预加载验证用例",
-                    kind="refund_only", status="requested",
+                    kind="refund_only", status="approved_pending_refund" if idx == 0 else "requested",
                 )
                 db.add(case)
                 db.flush()
+                if idx == 0:
+                    db.add(RefundRecord(
+                        after_sale_request_id=case.id, consumer_order_id=order.id,
+                        out_refund_no=uuid.uuid4().hex, original_transaction_id=uuid.uuid4().hex,
+                        refund_cents=3800, total_cents=3800, state="succeeded", verified_at=now,
+                    ))
+                    # A newer rejection must not mask an earlier settled refund.
+                    db.add(AfterSaleRequest(
+                        merchant_order_id=child.id, consumer_user_id=buyer.id, requested_amount=Decimal("38.00"),
+                        reason="最近一次申请", status="rejected", created_at=now + timedelta(days=1),
+                    ))
                 db.add(AfterSaleEvent(
                     request_id=case.id, actor_user_id=buyer.id, action="requested", note="提交售后",
                 ))
@@ -136,6 +162,36 @@ def test_order_list_and_feed_batch_snapshots_constant_sql_and_parity():
     rf, qf = _count_queries(lambda: client.post("/api/v1/consumer/orders/feed", headers=headers, json={"limit": 8}))
     assert rf.status_code == 200 and len(rf.json()["items"]) == 8
     assert qf <= 22, f"Expected constant batched feed queries (<=22), got {qf}"
+    loaded = []
+    def on_load(case, context):
+        loaded.append(case.id)
+    event.listen(AfterSaleRequest, "load", on_load)
+    try:
+        compact, qc = _count_queries(lambda: client.post(
+            "/api/v1/consumer/orders/feed?compact=true", headers=headers, json={"limit": 8},
+        ))
+    finally:
+        event.remove(AfterSaleRequest, "load", on_load)
+    expected = copy.deepcopy(rf.json())
+    for order in expected["items"]:
+        for store in order["stores"]:
+            assert len(store["logistics"]) == 13
+            store["logistics"] = store["logistics"][-1:]
+            assert store["logistics"][0]["description"] == "运输节点 11"
+            if store["after_sale"]:
+                store["after_sale"]["events"] = []
+                store["after_sales"][0]["events"] = []
+    assert compact.json() == expected
+    refunded = expected["items"][-1]["stores"][0]
+    assert refunded["after_sale_count"] == 52 and refunded["items"][0]["refundable_quantity"] == 0
+    print(f"compact loaded {len(loaded)} of 205 after-sale records")
+    assert len(loaded) <= 5
+    assert qc < qf and len(compact.content) < len(rf.content)
+    print(f"feed: SQL {qf} -> {qc}, bytes {len(rf.content)} -> {len(compact.content)}")
+    detail = client.get(f"/api/v1/consumer/orders/{order_ids[0]}", headers=headers).json()["stores"][0]
+    assert len(detail["logistics"]) == 13 and detail["after_sale_count"] == 52
+    assert detail["after_sale"]["reason"] == "最近一次申请"
+    assert len(detail["after_sales"][1]["events"]) == 1
 
 
 def test_consumer_maintenance_cleanup_and_subscribe_retry(monkeypatch):
@@ -202,12 +258,70 @@ def test_consumer_maintenance_cleanup_and_subscribe_retry(monkeypatch):
         row = db.get(WechatSubscribeDelivery, ids[6])
         assert row.status == "queued" and row.attempts == 1
 
-    # 2nd and 3rd attempts exhaust MAX_DELIVERY_ATTEMPTS -> failed
-    consumer_maintenance.run_once()
-    consumer_maintenance.run_once()
+    # Immediate manual dispatches must not consume the retry budget.
+    for minutes in (1, 2):
+        consumer_maintenance.run_once()
+        with SessionLocal() as db, db.begin():
+            row = db.get(WechatSubscribeDelivery, ids[6])
+            assert row.attempts == minutes
+            delay = (row.retry_at - datetime.now(timezone.utc)).total_seconds()
+            assert 60 * minutes - 15 < delay <= 60 * minutes + 2
+            row.retry_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        consumer_maintenance.run_once()
     with SessionLocal() as db:
         row = db.get(WechatSubscribeDelivery, ids[6])
         assert row.status == "failed" and row.attempts == wechat_subscribe.MAX_DELIVERY_ATTEMPTS
+        assert row.retry_at is None
+
+
+def test_dispatch_skips_locked_head_and_preserves_unattempted_messages(monkeypatch):
+    settings = wechat_subscribe.get_settings().model_copy(update={
+        "wechat_appid": "wx-test", "wechat_appsecret": SecretStr("fake"),
+    })
+    monkeypatch.setattr(wechat_subscribe, "get_settings", lambda: settings)
+    with SessionLocal() as db:
+        user = User(wechat_openid=f"wx-worker-{uuid.uuid4()}")
+        db.add(user)
+        db.flush()
+        rows = [WechatSubscribeDelivery(
+            event_key=str(uuid.uuid4()), user_id=user.id, scene="order_shipped",
+            template_id="tpl", page="/pages/orders/index", payload={}, status="queued",
+            created_at=datetime.now(timezone.utc) - timedelta(days=10 - i),
+        ) for i in range(3)]
+        db.add_all(rows)
+        db.commit()
+        first, second, third = rows
+        calls = []
+
+        def send(token, *, openid, row):
+            assert not db.in_transaction()
+            calls.append(row.id)
+            return {"errcode": 0}
+
+        monkeypatch.setattr(wechat_subscribe, "_fetch_access_token", lambda *a: "fake-token")
+        monkeypatch.setattr(wechat_subscribe, "_send_subscribe_request", send)
+        with SessionLocal() as other:
+            other.get(WechatSubscribeDelivery, first.id, with_for_update=True)
+            result = wechat_subscribe.dispatch_pending_subscribe_deliveries(db, limit=1)
+            assert result["sent"] == 1 and calls == [second.id]
+
+        def unavailable(*args):
+            assert not db.in_transaction()
+            raise httpx.ConnectError("simulated token outage")
+
+        monkeypatch.setattr(wechat_subscribe, "_fetch_access_token", unavailable)
+        result = wechat_subscribe.dispatch_pending_subscribe_deliveries(db, limit=2)
+        db.refresh(third)
+        assert result["retried"] == 1 and third.attempts == 0
+        monkeypatch.setattr(wechat_subscribe, "_fetch_access_token", lambda *a: "fake-token")
+        result = wechat_subscribe.dispatch_pending_subscribe_deliveries(db, limit=2)
+        assert result["sent"] == 1 and calls == [second.id, third.id]
+        db.refresh(first)
+        assert first.status == "queued" and first.attempts == 1
+        first.retry_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        db.commit()
+        assert wechat_subscribe.dispatch_pending_subscribe_deliveries(db, limit=1)["sent"] == 1
+        assert calls == [second.id, third.id, first.id]
 
 
 def test_request_id_header_generation_and_passthrough():
@@ -298,3 +412,64 @@ def test_wechat_subscribe_token_redis_cache_and_invalidation(monkeypatch):
             assert db.get(WechatSubscribeDelivery, d2_id).status == "sent"
     finally:
         wechat_subscribe._invalidate_access_token(appid)
+
+
+def test_subscribe_uncertain_responses_and_credentials(monkeypatch, caplog):
+    suffix = uuid.uuid4().hex
+    appid, secret, token = "wx-" + suffix, "secret-" + suffix, "token-" + suffix
+    settings = wechat_subscribe.get_settings().model_copy(update={
+        "wechat_appid": appid, "wechat_appsecret": SecretStr(secret),
+    })
+    monkeypatch.setattr(wechat_subscribe, "get_settings", lambda: settings)
+    caplog.set_level(logging.INFO, logger="httpx")
+    logging.getLogger("httpx").info("HTTP Request: GET https://api.weixin.qq.com/cgi-bin/token?secret=%s", secret)
+    with SessionLocal() as db:
+        user = User(wechat_openid="wx-" + suffix)
+        db.add(user)
+        db.flush()
+        delivery = WechatSubscribeDelivery(
+            event_key=suffix, user_id=user.id, scene="order_shipped", template_id="tpl",
+            page="/pages/orders/index", payload={}, status="queued",
+        )
+        db.add(delivery)
+        db.commit()
+
+        def unavailable(url, **kwargs):
+            return httpx.Response(503, request=httpx.Request("GET", url, params=kwargs["params"]))
+
+        monkeypatch.setattr(httpx, "get", unavailable)
+        result = wechat_subscribe.dispatch_pending_subscribe_deliveries(db)
+        assert result["retried"] >= 1
+        db.refresh(delivery)
+        assert delivery.status == "queued" and secret not in delivery.last_error
+        delivery.retry_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        db.commit()
+
+        monkeypatch.setattr(wechat_subscribe, "_fetch_access_token", lambda *a, **kw: token)
+        responses = [(503, {}), (200, {}), (200, []), (200, {"errcode": False}),
+                     (200, {"errcode": 43101, "errmsg": token})]
+        calls = []
+
+        def send(url, **kwargs):
+            assert not db.in_transaction()
+            calls.append(url)
+            status, body = responses[len(calls) - 1]
+            return httpx.Response(status, json=body, request=httpx.Request("POST", url, params=kwargs["params"]))
+
+        monkeypatch.setattr(httpx, "post", send)
+        for index, (_, body) in enumerate(responses):
+            if index:
+                delivery = WechatSubscribeDelivery(
+                    event_key=f"{suffix}:{index}", user_id=user.id, scene="order_shipped",
+                    template_id="tpl", page="/pages/orders/index", payload={}, status="queued",
+                )
+                db.add(delivery)
+                db.commit()
+            result = wechat_subscribe.dispatch_pending_subscribe_deliveries(db)
+            db.refresh(delivery)
+            expected = "failed" if body and body["errcode"] == 43101 else "unconfirmed"
+            assert delivery.status == expected and delivery.sent_at is None
+            assert token not in delivery.last_error and result[expected] == 1
+        assert wechat_subscribe.dispatch_pending_subscribe_deliveries(db)["processed"] == 0
+        assert len(calls) == len(responses)
+        assert token not in caplog.text and secret not in caplog.text

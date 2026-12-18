@@ -2,7 +2,7 @@ import { MAX_PURCHASE_QUANTITY } from './cart'
 
 export type CheckoutEntry =
   | { mode: 'cart'; productIds?: string[] }
-  | { mode: 'direct'; productId: string; quantity: number }
+  | { mode: 'direct'; productId: string; quantity: number; specId?: string }
   | { mode: 'invalid' }
 export type PurchaseEntry = Exclude<CheckoutEntry, { mode: 'invalid' }>
 
@@ -10,7 +10,7 @@ const productIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 export const MAX_CHECKOUT_PRODUCTS = 30
 
 export function parseCheckoutEntry(query?: Record<string, unknown>): CheckoutEntry {
-  const { mode, productId, productIds, quantity } = query ?? {}
+  const { mode, productId, productIds, quantity, specId } = query ?? {}
   if ((mode === undefined || mode === 'cart') && productId === undefined && quantity === undefined) {
     if (productIds === undefined) return { mode: 'cart' }
     if (typeof productIds !== 'string') return { mode: 'invalid' }
@@ -22,11 +22,15 @@ export function parseCheckoutEntry(query?: Record<string, unknown>): CheckoutEnt
     || productIds !== undefined || typeof quantity !== 'string' || !/^\d{1,2}$/.test(quantity)) return { mode: 'invalid' }
   const count = Number(quantity)
   if (count < 1 || count > MAX_PURCHASE_QUANTITY) return { mode: 'invalid' }
-  return { mode: 'direct', productId: productId.toLowerCase(), quantity: count }
+  const validSpec = typeof specId === 'string' && productIdPattern.test(specId) ? specId.toLowerCase() : undefined
+  return { mode: 'direct', productId: productId.toLowerCase(), quantity: count, ...(validSpec ? { specId: validSpec } : {}) }
 }
 
 export function checkoutQuery(entry: PurchaseEntry): string {
-  if (entry.mode === 'direct') return `mode=direct&productId=${encodeURIComponent(entry.productId)}&quantity=${entry.quantity}`
+  if (entry.mode === 'direct') {
+    const specPart = entry.specId ? `&specId=${encodeURIComponent(entry.specId)}` : ''
+    return `mode=direct&productId=${encodeURIComponent(entry.productId)}&quantity=${entry.quantity}${specPart}`
+  }
   return entry.productIds ? 'mode=cart&productIds=' + encodeURIComponent(entry.productIds.join(',')) : 'mode=cart'
 }
 

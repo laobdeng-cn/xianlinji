@@ -19,7 +19,10 @@ class LogisticsEvent(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 class CarrierEvent(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "carrier_events"
-    __table_args__ = (UniqueConstraint("merchant_order_id", "provider_event_id", name="uq_carrier_package_event"),)
+    __table_args__ = (
+        UniqueConstraint("merchant_order_id", "provider_event_id", name="uq_carrier_package_event"),
+        Index("ix_carrier_events_latest", "merchant_order_id", "occurred_at", "id"),
+    )
 
     merchant_order_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("merchant_orders.id", ondelete="RESTRICT"))
     provider_event_id: Mapped[str] = mapped_column(String(128))

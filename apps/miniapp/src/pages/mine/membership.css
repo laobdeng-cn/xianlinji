@@ -82,7 +82,7 @@
   box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
 }
 
-/* 黑金鲜邻集会员主卡 */
+/* 黑金自戎贡耕会员主卡 */
 .member-hero {
   position: relative;
   overflow: hidden;
@@ -599,4 +599,153 @@
   .balance-num {
     font-size: 32px;
   }
+}
+
+/* Private Invite Card */
+.invite-guest-wrap {
+  margin-bottom: 14px;
+}
+.invite-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.quota-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #fff1f2;
+  color: #dc2430;
+  font-size: 12px;
+  font-weight: 700;
+}
+.invite-desc {
+  font-size: 13px;
+  line-height: 1.6;
+  color: #4b5563;
+}
+.invite-code-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #181411;
+  border: 1px solid rgba(232, 195, 130, 0.35);
+}
+.invite-code-val {
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #f5d8a2;
+}
+.invite-code-tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(232, 195, 130, 0.16);
+  color: #f5d8a2;
+}
+.invite-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.invite-btn {
+  margin: 0;
+  height: 42px;
+  line-height: 42px;
+  font-size: 14px;
+}
+.invited-list {
+  padding-top: 10px;
+  border-top: 1px solid #f1f3f5;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.invited-head {
+  font-size: 12px;
+  font-weight: 700;
+  color: #6b7280;
+}
+.invited-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+}
+.invited-name {
+  color: #18181b;
+  font-weight: 600;
+}
+.invited-meta {
+  color: #6b7280;
+  font-size: 12px;
+}
+
+/* 游客态会员页权益预览与获取说明 */
+.invite-guest-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.guest-perks-card {
+  padding: 16px;
+}
+.guest-perks-sub {
+  font-size: 11px;
+  font-weight: 700;
+  color: #9a6b24;
+  background: #fbf3e2;
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+.guest-perks-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.guest-perk-item {
+  padding: 12px;
+  border-radius: 12px;
+  background: #faf9f6;
+  border: 1px solid #f0ece4;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.guest-perk-kicker {
+  font-size: 10px;
+  font-weight: 700;
+  color: #b47b2b;
+  letter-spacing: 0.03em;
+}
+.guest-perk-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: #1c1917;
+}
+.guest-perk-desc {
+  font-size: 11px;
+  line-height: 1.45;
+  color: #6b7280;
+}
+.guest-faq-card {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.guest-faq-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #1f2937;
+}
+.guest-faq-copy {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #6b7280;
 }

@@ -45,7 +45,10 @@ async function call(path: string): Promise<Response> {
   } catch { throw new ApiError(0, '无法连接 FastAPI，检查 127.0.0.1:8000 是否运行') }
   if (!response.ok) {
     const body = await response.json().catch(() => ({})) as {detail?: string}
-    if (response.status === 401) clearPlatformToken()
+    if (response.status === 401) {
+      clearPlatformToken()
+      window.dispatchEvent(new Event('platform-auth-expired'))
+    }
     throw new ApiError(response.status, typeof body.detail === 'string' ? body.detail : '运营统计请求失败')
   }
   return response

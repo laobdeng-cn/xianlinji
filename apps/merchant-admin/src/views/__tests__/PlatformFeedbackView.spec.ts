@@ -65,4 +65,40 @@ describe('PlatformFeedbackView', () => {
     expect(wrapper.get('.success-notice').text()).toContain('处理 3 条，成功 2，待重试 1')
     wrapper.unmount()
   })
+
+  it('shows unconfirmed count and warns not to resend when unconfirmed is non-zero', async () => {
+    api.dispatchSubscribe.mockResolvedValue({
+      processed: 5, sent: 2, retried: 1, failed: 0, skipped_unconfigured: 0, unconfirmed: 2,
+    })
+
+    const wrapper = mount(PlatformFeedbackView)
+    await flushPromises()
+
+    const dispatchBtn = wrapper.findAll('button').find(b => b.text() === '立即派发微信订阅队列')!
+    await dispatchBtn.trigger('click')
+    await flushPromises()
+
+    const text = wrapper.get('.success-notice').text()
+    expect(text).toContain('处理 5 条，成功 2，待重试 1，失败 0，未配置跳过 0，待核查 2。')
+    expect(text).toContain('不要重复发送')
+    wrapper.unmount()
+  })
+
+  it('defaults unconfirmed count to 0 without resend warning for legacy responses', async () => {
+    api.dispatchSubscribe.mockResolvedValue({
+      processed: 3, sent: 2, retried: 1, failed: 0, skipped_unconfigured: 0,
+    })
+
+    const wrapper = mount(PlatformFeedbackView)
+    await flushPromises()
+
+    const dispatchBtn = wrapper.findAll('button').find(b => b.text() === '立即派发微信订阅队列')!
+    await dispatchBtn.trigger('click')
+    await flushPromises()
+
+    const text = wrapper.get('.success-notice').text()
+    expect(text).toContain('处理 3 条，成功 2，待重试 1，失败 0，未配置跳过 0，待核查 0。')
+    expect(text).not.toContain('不要重复发送')
+    wrapper.unmount()
+  })
 })

@@ -17,6 +17,7 @@ from app.models.order import ConsumerOrder, MerchantOrder, OrderItem
 from app.models.logistics import LogisticsEvent
 from app.models.product import Product
 from app.services.after_sales import shipment_blocked_by_after_sale, shipped_or_remaining
+from app.services.order_reconciliation import reconcile_shop_order
 from app.services.consumer_inbox import order_message
 from app.services.order_followup import after_sale_count, after_sale_history, logistics_history
 from app.services.product_trace import pack_batches, packed_batches, published_batches, trace_fields
@@ -78,6 +79,7 @@ def detail(
         "id": row.id, "consumer_order_id": row.consumer_order_id,
         "store_id": row.store_id, "store_name": row.store_name_snapshot,
         "status": row.status, "subtotal_amount": row.subtotal_amount,
+        **({"reconciliation": reconcile_shop_order(db, parent, row, lines)} if history_limit != 1 else {}),
         "delivery_fee": row.delivery_fee, "charge_amount": row.charge_amount,
         "delivery_slot": DeliveryWindowOut.model_validate(row.delivery_slot) if row.delivery_slot else None,
         "created_at": row.created_at,

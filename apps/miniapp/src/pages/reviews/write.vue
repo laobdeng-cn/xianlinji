@@ -155,7 +155,7 @@ async function load() {
     const shop = order.stores.find(store => store.id === storeOrderId.value)
     if (!shop) throw new Error('未找到对应的店铺订单')
     owner.value = profile.id
-    nickname.value = profile.nickname || '鲜邻集用户'
+    nickname.value = profile.nickname || '自戎贡耕用户'
     account.value = currentToken
     targets.value = reviewableItems(order, shop).filter(item => !item.review_submitted).map(item => ({
       id: item.id, orderId: order.id, storeOrderId: shop.id, storeId: shop.store_id, storeName: shop.store_name,

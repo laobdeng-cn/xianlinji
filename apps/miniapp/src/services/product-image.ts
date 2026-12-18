@@ -52,7 +52,7 @@ export async function productImageSource(path: string | null | undefined): Promi
     try {
       return await downloadPreview(url)
     } catch (error) {
-      console.warn('[鲜邻集] 小程序模拟器本地图片下载失败，回退到原始 HTTP 图片地址', error)
+      console.warn('[自戎贡耕] 小程序模拟器本地图片下载失败，回退到原始 HTTP 图片地址', error)
       return url
     }
   }

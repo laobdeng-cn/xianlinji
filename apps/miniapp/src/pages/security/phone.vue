@@ -173,7 +173,7 @@ const codeLabel = computed(() =>
 const steps = computed(() => [
   ...(original.value ? [{ title: '验证当前手机号', hint: '确认是本人操作' }] : []),
   { title: '验证新手机号', hint: '接收并填写短信验证码' },
-  { title: original.value ? '完成换绑' : '完成绑定', hint: '可用新手机号登录鲜邻集' },
+  { title: original.value ? '完成换绑' : '完成绑定', hint: '可用新手机号登录自戎贡耕' },
 ])
 
 const copy = computed(() => {
@@ -202,7 +202,7 @@ const copy = computed(() => {
         action: '返回账号与安全',
       }
     case 'unavailable':
-      return { heading: '手机号', title: '手机号服务暂未开放', subtitle: '当前可通过微信登录鲜邻集。', action: '返回账号与安全' }
+      return { heading: '手机号', title: '手机号服务暂未开放', subtitle: '当前可通过微信登录自戎贡耕。', action: '返回账号与安全' }
     default:
       return {
         heading: change ? '更换手机号' : '绑定手机号',

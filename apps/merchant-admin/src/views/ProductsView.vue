@@ -5,6 +5,7 @@ import { catalogApi, money, type Category } from '../api/catalog'
 import { merchantApi, merchantSession, type MerchantProduct, type MerchantStore, type ProductCreate, type ProductReviewEvent } from '../api/merchant'
 import AppIcon from '../components/AppIcon.vue'
 import ActionConfirmDialog from '../components/ActionConfirmDialog.vue'
+import ProductSpecsModal from '../components/ProductSpecsModal.vue'
 import ProductVisual from '../components/ProductVisual.vue'
 import { GALLERY_LIMIT, IMAGE_ACCEPT, validCatalogImage } from '../utils/catalog-media'
 
@@ -14,6 +15,7 @@ const loading = ref(true)
 const error = ref('')
 const notice = ref('')
 const products = ref<MerchantProduct[]>([])
+const specsProduct = ref<MerchantProduct | null>(null)
 const categories = ref<Category[]>([])
 const stores = ref<MerchantStore[]>([])
 const searchTerm = ref(typeof route.query.q === 'string' ? route.query.q : '')
@@ -324,8 +326,11 @@ onUnmounted(() => { clearGallery(); for (const url of Object.values(imagePreview
           <tbody role="rowgroup">
             <tr v-if="loading || !visible.length" class="list-state-row">
               <td colspan="7">
-                <div v-if="loading" class="workspace-list-state" role="status">
-                  <AppIcon class="list-state-icon is-loading" name="refresh" :size="21" /><strong>正在加载商品…</strong>
+                <div v-if="loading" class="skeleton-stack" role="status" aria-label="正在加载商品">
+                  <div class="skeleton-row" style="height: 46px; width: 100%" />
+                  <div class="skeleton-row" style="height: 46px; width: 95%" />
+                  <div class="skeleton-row" style="height: 46px; width: 92%" />
+                  <div class="skeleton-row" style="height: 46px; width: 86%" />
                 </div>
                 <div v-else class="workspace-list-state">
                   <AppIcon class="list-state-icon" name="package" :size="21" />
@@ -339,7 +344,13 @@ onUnmounted(() => { clearGallery(); for (const url of Object.values(imagePreview
               <td class="product-identification" role="cell">
                 <div class="table-product">
                   <ProductVisual :name="item.name" :image-url="imagePreviews[item.id] || (item.image_url?.startsWith('/api/v1/products/') ? null : item.image_url)" />
-                  <div><strong>{{ item.name }}</strong><small>{{ storeNames.get(item.store_id) }} · {{ item.sku }}</small></div>
+                  <div>
+                    <div class="product-name-line">
+                      <strong>{{ item.name }}</strong>
+                      <span v-if="item.specs && item.specs.length" class="sku-count-badge">{{ item.specs.length }} 规格</span>
+                    </div>
+                    <small>{{ storeNames.get(item.store_id) }} · {{ item.sku }}</small>
+                  </div>
                 </div>
               </td>
               <td class="product-category" role="cell"><span class="category-chip">{{ categoryNames.get(item.category_id) || '未分类' }}</span></td>
@@ -351,6 +362,7 @@ onUnmounted(() => { clearGallery(); for (const url of Object.values(imagePreview
               <td class="product-review" role="cell"><span class="workflow-status" :class="item.review_status">{{ reviewLabels[item.review_status] }}</span><small v-if="item.review_status === 'rejected' && item.review_note" class="review-note">{{ item.review_note }}</small></td>
               <td class="product-actions" role="cell"><div class="row-actions">
                 <button type="button" :disabled="!!busyId || item.review_status === 'pending'" @click="openEdit(item)">编辑</button>
+                <button type="button" :disabled="!!busyId" @click="specsProduct = item">多规格</button>
                 <RouterLink class="text-link" :to="{ name: 'product-batches', params: { id: item.id } }">产地批次</RouterLink>
                 <button type="button" :disabled="!!busyId || item.review_status === 'pending'" @click="handleAction(item)">{{ actionLabel(item) }}</button>
                 <button type="button" class="action-danger" :disabled="!!busyId || item.status === 'on_sale' || item.review_status === 'pending'" @click="remove(item)">删除</button>
@@ -365,6 +377,7 @@ onUnmounted(() => { clearGallery(); for (const url of Object.values(imagePreview
       </footer>
     </section>
 
+    <ProductSpecsModal :product="specsProduct" @close="specsProduct = null" @updated="load" />
     <dialog ref="productDialog" class="product-drawer" aria-labelledby="product-modal-title"
       @cancel="saving && $event.preventDefault()" @close="clearGallery">
       <form class="drawer-form" @submit.prevent="save">
@@ -465,7 +478,10 @@ onUnmounted(() => { clearGallery(); for (const url of Object.values(imagePreview
 .product-filters { margin: 13px 16px; }
 .product-filters .filter-search { flex: 0 1 305px; }
 .reset-filters { white-space: nowrap; }
-.listing-panel .data-table td { padding-block: 9px; }
+.listing-panel .data-table th, .listing-panel .data-table td { padding: 9px 10px; }
+.product-table .row-actions { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.product-name-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.sku-count-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; background: #fff1f2; border: 1px solid #fecdd3; color: #dc2430; font-size: 11px; font-weight: 600; white-space: nowrap; }
 .product-identification .table-product :deep(.product-visual) { width: 42px; height: 42px; border-radius: 7px; }
 .product-identification .table-product :deep(.product-visual span) { font-size: 24px; }
 .product-identification .table-product > div:last-child { min-width: 0; }

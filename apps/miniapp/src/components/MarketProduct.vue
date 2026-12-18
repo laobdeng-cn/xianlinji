@@ -79,8 +79,8 @@ async function add() {
   flex-direction: column;
   min-width: 0;
   overflow: hidden;
-  border: 1px solid #e3e8df;
-  border-radius: 10px;
+  border: 1px solid #ececf0;
+  border-radius: 12px;
   background: #fff;
   box-shadow: none;
 }
@@ -90,7 +90,7 @@ async function add() {
   width: 100%;
   height: auto;
   aspect-ratio: 4 / 3;
-  background: #f6f7f4;
+  background: #f5f5f7;
 }
 .fresh-product--large-photo .fresh-photo { aspect-ratio: 5 / 4; }
 .sold-out {
@@ -151,10 +151,10 @@ async function add() {
 }
 .catalog-tag {
   padding: 1px 6px;
-  border: 1px solid #e3e8df;
+  border: 1px solid #fecdd3;
   border-radius: 4px;
-  background: #f6f7f4;
-  color: #23533a;
+  background: #fff1f2;
+  color: #dc2430;
   font-size: 10px;
   font-weight: 600;
   line-height: 1.35;
@@ -162,7 +162,7 @@ async function add() {
 }
 .catalog-tag.tag-discount {
   background: #fff;
-  color: #ad3e1b;
+  color: #dc2430;
 }
 .fresh-buy {
   display: flex;
@@ -179,7 +179,7 @@ async function add() {
   align-items: baseline;
   gap: 1px;
   white-space: nowrap;
-  color: #ad3e1b;
+  color: #dc2430;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
@@ -226,7 +226,7 @@ async function add() {
   width: 36px;
   height: 36px;
   border-radius: 18px;
-  background: #23533a;
+  background: #dc2430;
   color: #fff;
 }
 .fresh-add--labelled {
@@ -252,10 +252,10 @@ async function add() {
 }
 .fresh-add::after { border: 0; }
 .fresh-add:focus-visible {
-  outline: 2px solid #23533a;
+  outline: 2px solid #dc2430;
   outline-offset: 2px;
 }
-.fresh-product--green-cart .fresh-add-surface { background: #23533a; }
+.fresh-product--green-cart .fresh-add-surface { background: #dc2430; }
 
 .fresh-product--row {
   flex-direction: row;
@@ -263,7 +263,7 @@ async function add() {
   gap: 12px;
   padding: 12px 0;
   border: 0;
-  border-bottom: 1px solid #e3e8df;
+  border-bottom: 1px solid #ececf0;
   border-radius: 0;
   background: transparent;
 }
@@ -411,7 +411,7 @@ async function add() {
   overflow-wrap: anywhere;
 }
 .fresh-product--detailed .fresh-stock--empty {
-  color: #ad3e1b;
+  color: #dc2430;
   font-weight: 600;
 }
 .fresh-product--detailed .fresh-buy {
@@ -454,7 +454,7 @@ async function add() {
   height: 32px;
   padding: 0 10px;
   border-radius: 999px;
-  background: #23533a;
+  background: #dc2430;
   color: #fff;
   font-size: 12px;
   font-weight: 600;
@@ -523,8 +523,8 @@ async function add() {
   }
 }
 .fresh-product--shop {
-  border-color: #edf0eb;
-  box-shadow: 0 2px 8px rgba(28, 61, 34, .06);
+  border-color: #ececf0;
+  box-shadow: 0 2px 8px rgba(24, 24, 27, 0.05);
 }
 .fresh-product--shop .fresh-photo { aspect-ratio: 2.38 / 1; }
 .fresh-product--shop.fresh-product--row .fresh-photo { aspect-ratio: 1; }
@@ -536,20 +536,20 @@ async function add() {
   padding: 1px 6px;
   overflow: hidden;
   border-radius: 12px;
-  background: #1c662de8;
+  background: rgba(24, 24, 27, 0.72);
   color: #fff;
   font-size: 10px;
   line-height: 1.4;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.fresh-product--shop .fresh-value { color: #dc251e; }
+.fresh-product--shop .fresh-value { color: #dc2430; }
 .fresh-product--shop .fresh-name { min-height: auto; font-size: 13px; line-height: 1.25; }
-.fresh-product--shop .fresh-meta { margin-top: 2px; color: #686e66; font-size: 11px; line-height: 1.22; }
+.fresh-product--shop .fresh-meta { margin-top: 2px; color: #6b7280; font-size: 11px; line-height: 1.22; }
 .fresh-product--shop .fresh-buy { min-height: 27px; margin-top: 2px; }
 .fresh-product--shop .fresh-price { font-size: 17px; }
-.fresh-product--shop .fresh-add { width: 33px; min-width: 33px; height: 31px; min-height: 31px; }
-.fresh-product--shop .fresh-add-surface { width: 26px; height: 26px; background: #108329; }
+.fresh-product--shop .fresh-add { width: 36px; min-width: 36px; height: 36px; min-height: 36px; }
+.fresh-product--shop .fresh-add-surface { width: 28px; height: 28px; background: #dc2430; }
 /* Keep the cart control alongside the price without adding height to the grid card. */
 .fresh-product--shop:not(.fresh-product--row) .fresh-copy { position: relative; padding: 4px 7px; }
 .fresh-product--shop:not(.fresh-product--row) .fresh-buy { min-height: 21px; margin-top: 1px; padding-right: 35px; }

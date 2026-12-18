@@ -41,6 +41,7 @@ from app.services.consumer_policies import consent_status, current_query, curren
 from app.services.consumer_security import record_issued_session, record_security_event
 from app.services.fulfillment_followup import record_receipt
 from app.services.payment_flow import is_unattempted_payment
+from app.services.private_membership import require_private_member_access
 
 
 router = APIRouter(prefix="/consumer", tags=["消费者"])
@@ -331,6 +332,7 @@ def delete_address(address_id: uuid.UUID, db: Db, user: Auth):
 
 @router.post("/orders", response_model=OrderOut, status_code=201)
 def place_order(payload: CreateOrderIn, db: Db, user: Auth):
+    require_private_member_access(db, user, action_label="下单购买")
     try:
         order = create_order(db, user.id, payload)
         db.commit()
@@ -345,6 +347,7 @@ def place_order(payload: CreateOrderIn, db: Db, user: Auth):
 
 @router.post("/checkout/quote", response_model=CheckoutQuoteOut)
 def checkout_quote(payload: CheckoutQuoteIn, db: Db, user: Auth, include_delivery_issues: bool = False):
+    require_private_member_access(db, user, action_label="下单结算")
     return create_quote(db, user.id, payload, include_delivery_issues=include_delivery_issues)
 
 
@@ -364,8 +367,12 @@ def my_orders(
 
 
 @router.post("/orders/feed", response_model=OrderFeedOut)
-def my_order_feed(payload: OrderFeedIn, db: Db, user: Auth):
-    return order_feed(db, user.id, payload)
+def my_order_feed(
+    payload: OrderFeedIn, db: Db, user: Auth,
+    compact: Annotated[bool, Query(description="每店仅保留最新物流，省略售后、退货和退款事件明细")] = False,
+):
+    # Older servers ignore this query option but reject unknown JSON fields.
+    return order_feed(db, user.id, payload, compact=compact)
 
 
 @router.get("/orders/counts", response_model=OrderCountsOut)

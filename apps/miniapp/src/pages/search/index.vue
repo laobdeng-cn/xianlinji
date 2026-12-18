@@ -197,11 +197,10 @@
       </view>
 
       <!-- 初次加载中 -->
-      <view v-if="initialLoading" class="result-state loading-state" role="status">
-        <view class="state-circle">
-          <image class="state-svg" src="/static/storefront/icons/search-magnifier-gray.svg" mode="aspectFit" aria-hidden="true" />
-        </view>
-        <text class="empty-title">正在查找相关内容…</text>
+      <view v-if="initialLoading" aria-label="正在查找相关内容" role="status">
+        <view class="skeleton" style="height: 180rpx; border-radius: 14px;" />
+        <view class="skeleton" style="height: 180rpx; border-radius: 14px;" />
+        <view class="skeleton" style="height: 180rpx; border-radius: 14px;" />
       </view>
 
       <!-- 全部加载失败 -->

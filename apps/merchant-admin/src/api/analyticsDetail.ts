@@ -83,7 +83,7 @@ async function get(path:string):Promise<Response>{
   }catch{throw new ApiError(0,'无法连接后端，请确认 FastAPI 已启动')}
   if(!res.ok){
     const detail=await res.json().catch(()=>({})) as {detail?:unknown}
-    if(res.status===401)clearPlatformToken()
+    if(res.status===401){clearPlatformToken();window.dispatchEvent(new Event('platform-auth-expired'))}
     throw new ApiError(res.status,typeof detail.detail==='string'?detail.detail:'经营报表请求失败')
   }
   return res

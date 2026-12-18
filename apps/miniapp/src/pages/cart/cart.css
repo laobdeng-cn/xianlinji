@@ -782,9 +782,19 @@
 }
 
 .rec-more {
-  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  padding: 4rpx 0;
   color: #666666;
   font-size: 24rpx;
+  line-height: 1.2;
+}
+
+.rec-more-ico {
+  font-size: 26rpx;
+  line-height: 1;
+  color: #8a8a90;
 }
 
 .rec-grid {

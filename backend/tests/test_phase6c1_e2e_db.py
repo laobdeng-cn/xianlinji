@@ -8,7 +8,7 @@ import uuid
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -26,7 +26,10 @@ from app.models.order import ConsumerOrder, MerchantOrder
 from app.models.refund import RefundEvent, RefundRecord
 from app.models.user import User
 import test_phase6b_db as phase6b_fixtures
-from test_wechat_trade_bills import APPID, BILL_DAY, MERCHANT_NO, bill_csv, bill_row
+from test_wechat_trade_bills import APPID, MERCHANT_NO, bill_csv, bill_row
+
+# Keep these payments outside the trade and fund reconciliation fixture windows.
+BILL_DAY = date(2026, 9, 10)
 
 
 def safe_test_database() -> bool:
@@ -293,8 +296,8 @@ class Phase6C1EndToEndTests(unittest.TestCase):
         trade = uuid.UUID(oid).hex
         transaction = payment["transaction_id"]
         statement = bill_csv(
-            bill_row(trade=trade, transaction=transaction, pay=created["total_amount"]),
-            bill_row(trade=trade, transaction=transaction, kind="REFUND", pay="0.00", refund=returned["refund"]["amount"],
+            bill_row(BILL_DAY, trade=trade, transaction=transaction, pay=created["total_amount"]),
+            bill_row(BILL_DAY, trade=trade, transaction=transaction, kind="REFUND", pay="0.00", refund=returned["refund"]["amount"],
                      refund_number=refund_no, refund_id=provider.refunds[refund_no]["refund_id"], refund_state="SUCCESS"),
         )
         account = SimpleNamespace(wechat_pay_mchid=MERCHANT_NO, wechat_appid=APPID)

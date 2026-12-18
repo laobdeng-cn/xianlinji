@@ -75,7 +75,7 @@
 
       <!-- 底部退出登录 / 去登录 -->
       <button v-if="signedIn" class="security-card-btn action-gap" @tap="confirmLogout">退出登录</button>
-      <button v-else class="security-primary action-gap" @tap="openLogin">登录鲜邻集</button>
+      <button v-else class="security-primary action-gap" @tap="openLogin">登录自戎贡耕</button>
     </view>
 
     <!-- 底部抽屉：登录设备管理 -->

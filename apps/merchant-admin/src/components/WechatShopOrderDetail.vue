@@ -88,6 +88,6 @@ dd { margin:4px 0 0; font-weight:650; }
 .source div:last-child { min-width:0; }
 table { min-width:480px; }
 code { overflow-wrap:anywhere; }
-.matched { color:var(--green); }
-.warning { color:#8b4f26; }
+.matched { color:var(--success); }
+.warning { color:var(--warning); }
 </style>

@@ -75,7 +75,7 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-  padding: 0 16px calc(26px + env(safe-area-inset-bottom, 0px));
+  padding: 0 16px calc(18px + env(safe-area-inset-bottom, 0px));
   box-sizing: border-box;
 }
 
@@ -84,7 +84,7 @@
   flex-direction: column;
   align-items: center;
   text-align: center;
-  margin-top: 22px;
+  margin-top: 10px;
 }
 
 .purchase-login .brand {
@@ -141,8 +141,8 @@
 }
 
 .login-card {
-  margin-top: 30px;
-  padding: 20px 18px 22px;
+  margin-top: 20px;
+  padding: 18px 18px 20px;
   border-radius: 20px;
   background: #ffffff;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.035);
@@ -566,8 +566,8 @@
 
 .skip-login {
   display: block;
-  margin: 18px auto 0;
-  padding: 8px 16px;
+  margin: 12px auto 0;
+  padding: 6px 16px;
   color: #8c8c8c;
   font-size: 13px;
   font-weight: 400;
@@ -576,7 +576,7 @@
 
 .login-benefits {
   margin-top: auto;
-  padding: 28px 12px 6px;
+  padding: 16px 12px 4px;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;

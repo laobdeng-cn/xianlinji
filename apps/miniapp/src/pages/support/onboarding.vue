@@ -15,7 +15,7 @@
       <view class="onboard-hero">
         <view class="hero-glow" aria-hidden="true" />
         <text class="hero-title">商家入驻指引</text>
-        <text class="hero-lead">加入鲜邻集，在线销售本地优质农产品</text>
+        <text class="hero-lead">加入自戎贡耕，在线销售本地优质农产品</text>
         <view class="hero-tags">
           <text v-for="tag in heroTags" :key="tag" class="hero-tag">{{ tag }}</text>
         </view>
@@ -852,6 +852,8 @@ function contactInWechat() {
   left: 0;
   right: 0;
   bottom: 0;
+  max-width: var(--ui-max-width, 760px);
+  margin-inline: auto;
   display: flex;
   align-items: center;
   gap: 10px;

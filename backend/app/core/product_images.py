@@ -8,10 +8,11 @@ import secrets
 from pathlib import Path
 
 from fastapi import HTTPException, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.core.config import BACKEND_DIR
+from app.core import object_storage
 
 IMAGE_DIR = (
     Path(os.environ["LOCALAPPDATA"]) / "XianLinJi" / "product-images"
@@ -43,10 +44,13 @@ def save_product_image(file: UploadFile, *, directory: Path | None = None) -> st
             data = io.BytesIO()
             normalized.save(data, format="WEBP", quality=85, method=5)
         key = secrets.token_hex(24) + ".webp"
+        payload_bytes = data.getvalue()
+        if directory is None and object_storage.is_s3_enabled():
+            object_storage.put_object(key, payload_bytes, content_type="image/webp")
         target = directory if directory is not None else IMAGE_DIR
         target.mkdir(mode=0o700, parents=True, exist_ok=True)
         with (target / key).open("xb") as stream:
-            stream.write(data.getvalue())
+            stream.write(payload_bytes)
         return key
     except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
         raise HTTPException(status_code=422, detail="图片文件损坏或格式不受支持") from exc
@@ -54,17 +58,26 @@ def save_product_image(file: UploadFile, *, directory: Path | None = None) -> st
         file.file.close()
 
 
-def image_response(key: str) -> FileResponse:
+def image_response(key: str) -> Response:
     if not KEY_PATTERN.fullmatch(key):
         raise HTTPException(status_code=500, detail="商品图片存储编号异常")
+    cdn_url = object_storage.public_cdn_url(key)
+    if cdn_url:
+        return RedirectResponse(url=cdn_url, status_code=307, headers={"Cache-Control": "no-store"})
     path = IMAGE_DIR / key
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="商品图片不存在")
-    return FileResponse(path, media_type="image/webp", headers={
-        "X-Content-Type-Options": "nosniff",
-        # A product can be unpublished at any moment; don't leave stale public photos cached.
-        "Cache-Control": "no-store",
-    })
+    if path.is_file():
+        return FileResponse(path, media_type="image/webp", headers={
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        })
+    if object_storage.is_s3_enabled():
+        remote = object_storage.get_object(key)
+        if remote is not None:
+            return Response(content=remote, media_type="image/webp", headers={
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-store",
+            })
+    raise HTTPException(status_code=404, detail="商品图片不存在")
 
 
 
@@ -78,11 +91,16 @@ def jpeg_preview_response(key: str, *, directory: Path | None = None) -> Respons
     if not KEY_PATTERN.fullmatch(key):
         raise HTTPException(status_code=500, detail="商品图片存储编号异常")
     path = (directory if directory is not None else IMAGE_DIR) / key
+    source_bytes: bytes | None = None
     if not path.is_file():
-        raise HTTPException(status_code=404, detail="商品图片不存在")
+        if directory is None and object_storage.is_s3_enabled():
+            source_bytes = object_storage.get_object(key)
+        if source_bytes is None:
+            raise HTTPException(status_code=404, detail="商品图片不存在")
 
     try:
-        with Image.open(path) as image:
+        img_source = io.BytesIO(source_bytes) if source_bytes is not None else path
+        with Image.open(img_source) as image:
             image.load()
             # Preserve transparency as white rather than making it black.
             if "A" in image.getbands() or "transparency" in image.info:
@@ -110,6 +128,8 @@ def jpeg_preview_response(key: str, *, directory: Path | None = None) -> Respons
 def discard_image(key: str) -> None:
     if not KEY_PATTERN.fullmatch(key):
         return
+    if object_storage.is_s3_enabled():
+        object_storage.delete_object(key)
     try:
         (IMAGE_DIR / key).unlink(missing_ok=True)
     except OSError:

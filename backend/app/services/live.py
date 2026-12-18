@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import TOKEN_ISSUER, jwt_key
 from app.models.after_sales import AfterSaleItem
+from app.models.coupon import CouponCampaign, CouponClaim
 from app.models.live import LiveSession, LiveSessionProduct
 from app.models.order import ConsumerOrder, MerchantOrder, OrderItem
 from app.models.product import Product
@@ -24,6 +25,25 @@ PUBLIC_STATUSES = ("scheduled", "live", "ended")
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def available_live_coupons(store_id: UUID):
+    now = utc_now()
+    claimed = select(func.count()).select_from(CouponClaim).where(
+        CouponClaim.campaign_id == CouponCampaign.id,
+    ).correlate(CouponCampaign).scalar_subquery()
+    return select(CouponCampaign).where(
+        CouponCampaign.starts_at <= now, CouponCampaign.ends_at > now,
+        claimed < CouponCampaign.quantity_limit,
+        (CouponCampaign.scope_type == "all") |
+        ((CouponCampaign.scope_type == "store") & (CouponCampaign.store_id == store_id)),
+    )
+
+
+def active_live_coupon(db: Session, row: LiveSession) -> CouponCampaign | None:
+    if not row.active_coupon_id or row.status == "ended":
+        return None
+    return db.scalar(available_live_coupons(row.store_id).where(CouponCampaign.id == row.active_coupon_id))
 
 
 def public_session_products(statement, session_id: UUID):

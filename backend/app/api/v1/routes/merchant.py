@@ -19,14 +19,14 @@ from app.db.session import get_db
 from app.models.category import Category
 from app.models.inventory_movement import InventoryMovement
 from app.models.merchant import Merchant
-from app.models.product import Product
+from app.models.product import Product, ProductSpec
 from app.models.product_review_event import ProductReviewEvent
 from app.models.store import Store
 from app.models.user import User
-from app.schemas.catalog import Page
+from app.schemas.catalog import Page, ProductSpecOut
 from app.schemas.merchant import (
     InventoryMovementOut, LoginIn, MerchantProductOut, MerchantProfileOut, ProductReviewEventOut,
-    ProductCreateIn, ProductGalleryIn, ProductUpdateIn, StockAdjustIn, TokenOut,
+    ProductCreateIn, ProductGalleryIn, ProductSpecCreateIn, ProductSpecUpdateIn, ProductUpdateIn, StockAdjustIn, TokenOut,
 )
 
 
@@ -390,3 +390,103 @@ def list_inventory_movements(
     ).offset(offset).limit(limit)).all()
     total = db.scalar(select(func.count(InventoryMovement.id)).where(*filters)) or 0
     return {"items": movements, "total": total, "limit": limit, "offset": offset}
+
+
+def _sync_product_from_specs(db: Session, product: Product) -> None:
+    """Keep parent product price (min active spec) & total stock synchronized with its active SKU specs."""
+    active_specs = db.scalars(
+        select(ProductSpec)
+        .where(ProductSpec.product_id == product.id, ProductSpec.is_active.is_(True))
+        .order_by(ProductSpec.is_default.desc(), ProductSpec.sort_order, ProductSpec.created_at)
+    ).all()
+    if not active_specs:
+        return
+    product.price = min(s.price for s in active_specs)
+    product.stock_quantity = sum(s.stock_quantity for s in active_specs)
+    primary = active_specs[0]
+    product.unit = primary.unit
+    product.list_price = primary.list_price
+
+
+@router.get("/products/{product_id}/specs", response_model=list[ProductSpecOut])
+def list_product_specs(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
+    _my_product(db, auth.merchant.id, product_id)
+    return db.scalars(
+        select(ProductSpec)
+        .where(ProductSpec.product_id == product_id)
+        .order_by(ProductSpec.sort_order, ProductSpec.created_at, ProductSpec.id)
+    ).all()
+
+
+@router.post("/products/{product_id}/specs", response_model=ProductSpecOut, status_code=201)
+def create_product_spec(product_id: uuid.UUID, payload: ProductSpecCreateIn, db: DbSession, auth: MerchantAuth):
+    product = _my_product(db, auth.merchant.id, product_id, lock=True)
+    if payload.list_price is not None and payload.list_price < payload.price:
+        raise HTTPException(status_code=422, detail="划线价不能低于销售价")
+    if payload.is_default:
+        for existing in db.scalars(select(ProductSpec).where(ProductSpec.product_id == product.id)):
+            existing.is_default = False
+    spec = ProductSpec(product_id=product.id, **payload.model_dump())
+    db.add(spec)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="该商品下已存在相同规格 SKU 编码") from exc
+    _sync_product_from_specs(db, product)
+    db.commit()
+    db.refresh(spec)
+    return spec
+
+
+@router.patch("/products/{product_id}/specs/{spec_id}", response_model=ProductSpecOut)
+def update_product_spec(
+    product_id: uuid.UUID,
+    spec_id: uuid.UUID,
+    payload: ProductSpecUpdateIn,
+    db: DbSession,
+    auth: MerchantAuth,
+):
+    product = _my_product(db, auth.merchant.id, product_id, lock=True)
+    spec = db.scalar(
+        select(ProductSpec)
+        .where(ProductSpec.id == spec_id, ProductSpec.product_id == product.id)
+        .with_for_update()
+    )
+    if spec is None:
+        raise HTTPException(status_code=404, detail="商品规格不存在")
+    updates = payload.model_dump(exclude_unset=True)
+    next_price = updates.get("price", spec.price)
+    next_list_price = updates.get("list_price", spec.list_price)
+    if next_list_price is not None and next_list_price < next_price:
+        raise HTTPException(status_code=422, detail="划线价不能低于销售价")
+    if updates.get("is_default"):
+        for existing in db.scalars(select(ProductSpec).where(ProductSpec.product_id == product.id, ProductSpec.id != spec.id)):
+            existing.is_default = False
+    for key, value in updates.items():
+        setattr(spec, key, value)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="该商品下已存在相同规格 SKU 编码") from exc
+    _sync_product_from_specs(db, product)
+    db.commit()
+    db.refresh(spec)
+    return spec
+
+
+@router.delete("/products/{product_id}/specs/{spec_id}", status_code=204)
+def delete_product_spec(product_id: uuid.UUID, spec_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
+    product = _my_product(db, auth.merchant.id, product_id, lock=True)
+    spec = db.scalar(
+        select(ProductSpec)
+        .where(ProductSpec.id == spec_id, ProductSpec.product_id == product.id)
+        .with_for_update()
+    )
+    if spec is None:
+        raise HTTPException(status_code=404, detail="商品规格不存在")
+    db.delete(spec)
+    db.flush()
+    _sync_product_from_specs(db, product)
+    db.commit()

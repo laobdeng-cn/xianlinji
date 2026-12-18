@@ -106,7 +106,7 @@ def save_attribution(session_id: UUID, payload: SourceIn, db: Db, auth: Merchant
         binding.live_id == payload.live_id, binding.session_id != session_id,
     ))
     if duplicate is not None:
-        raise HTTPException(409, "这场微信直播已关联到本店的另一场鲜邻集直播")
+        raise HTTPException(409, "这场微信直播已关联到本店的另一场自戎贡耕直播")
     saved = db.get(binding, session_id)
     if saved is None:
         saved = binding(session_id=session_id, store_id=store_id)

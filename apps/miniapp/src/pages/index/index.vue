@@ -4,7 +4,7 @@
     <view class="home-header" :style="{ paddingTop: navTop + 'px' }">
       <view class="home-nav-row" :style="{ minHeight: navHeight + 'px', paddingRight: capsuleSpace + 'px' }">
         <view class="brand-lockup">
-          <text class="brand-title">鲜邻集</text>
+          <text class="brand-title">自戎贡耕</text>
           <image class="brand-leaf" src="/static/storefront/icons/home-leaf-fresh.svg" mode="aspectFit" aria-hidden="true" />
         </view>
         <button class="region-pill" :aria-label="browsePreference ? '选择地区 ' + browseRegion : '选择地区'" @tap="openRegion">
@@ -24,10 +24,10 @@
           <button class="search-submit" @tap="search()">搜索</button>
         </view>
 
-        <view v-if="suggestedSearches.length" class="hot-row" aria-label="热门搜索">
+        <view v-if="shownHotSearches.length" class="hot-row" aria-label="热门搜索">
           <text class="hot-label">热搜</text>
           <view class="hot-pills">
-            <button v-for="term in suggestedSearches.slice(0, 4)" :key="term" class="hot-pill" @tap="search(term)">
+            <button v-for="term in shownHotSearches.slice(0, 4)" :key="term" class="hot-pill" @tap="search(term)">
               {{ term }}
             </button>
           </view>
@@ -47,15 +47,15 @@
           @change="onHeroChange"
         >
           <swiper-item v-for="slide in shownCampaigns" :key="slide.id">
-            <view class="hero-slide" @tap="slide.id === 'regional' ? goCategory() : openCategory(slide.category)">
+            <view class="hero-slide" @tap="openHeroSlide(slide)">
               <image class="hero-img" :src="slide.photo" mode="aspectFill" aria-hidden="true" />
               <view class="hero-wash" aria-hidden="true" />
               <view class="hero-copy">
-                <text class="hero-kicker">时令鲜采</text>
-                <text class="hero-title">{{ slide.headline ? slide.title + ' · ' + slide.headline : slide.title }}</text>
-                <text class="hero-sub">{{ slide.caption }}</text>
+                <text class="hero-kicker">{{ slide.kicker || '时令鲜采' }}</text>
+                <text class="hero-title">{{ slide.linkType ? slide.title : (slide.headline ? slide.title + ' · ' + slide.headline : slide.title) }}</text>
+                <text class="hero-sub">{{ slide.linkType ? (slide.headline || slide.caption) : slide.caption }}</text>
                 <view class="hero-cta">
-                  <text>立即选购</text>
+                  <text>立即查看</text>
                   <view class="cta-chevron" aria-hidden="true" />
                 </view>
               </view>
@@ -71,6 +71,15 @@
           />
         </view>
       </view>
+
+      <!-- 私域会员邀请制入口横幅 -->
+      <button class="private-club-strip" @tap="openPrivateMembership">
+        <view class="private-club-left">
+          <text class="private-club-tag">会员邀请制</text>
+          <text class="private-club-copy">{{ clubBannerCopy }}</text>
+        </view>
+        <text class="private-club-cta">去开通 ›</text>
+      </button>
 
       <!-- 2x5 分类宫格白卡 -->
       <view v-if="regionalCategories.length" class="home-card cat-card" aria-label="地区推荐频道">
@@ -358,7 +367,7 @@ import { onLoad, onPullDownRefresh, onReachBottom, onShow } from '@dcloudio/uni-
 import BottomNav from '@/components/BottomNav.vue'
 import MarketIcon from '@/components/MarketIcon.vue'
 import ProductCover from '@/components/ProductCover.vue'
-import { fetchCategories, fetchProducts, fetchStores, yuan, type Category, type Product, type Store } from '@/services/api'
+import { fetchCategories, fetchHomeConfig, fetchProducts, fetchStores, imageUrl, yuan, type Category, type HomeConfig, type Product, type Store } from '@/services/api'
 import { readBrowseRegion, regionPage, regionParams } from '@/services/browse-region'
 import { fetchRegionalHome, type ConfiguredRegion } from '@/services/market-region'
 import { searchUrl, suggestedSearches } from '@/services/storefront-search'
@@ -426,6 +435,7 @@ const feeds = [
 const heroIndex = ref(0)
 const browsePreference = ref(readBrowseRegion())
 const regionalHome = ref<ConfiguredRegion | null>(null)
+const homeConfig = ref<HomeConfig | null>(null)
 const products = ref<Product[]>([])
 const stores = ref<Store[]>([])
 const categories = ref<Category[]>([])
@@ -445,9 +455,43 @@ let homeLoadSequence = 0
 
 const storeById = computed(() => new Map(stores.value.map(store => [store.id, store])))
 const storeNames = computed(() => new Map(stores.value.map(store => [store.id, store.name])))
-const shownCampaigns = computed(() => regionalHome.value?.banner_title
-  ? [{ id: 'regional', title: regionalHome.value.banner_title, headline: '', caption: regionalHome.value.banner_subtitle || '本地农产',
-    photo: '/static/storefront/strawberry-gallery-banner.jpg', category: shortcuts[0] }, ...campaigns.slice(1)] : campaigns)
+type HeroSlide = {
+  id: string
+  kicker?: string
+  title: string
+  headline: string
+  caption: string
+  photo: string
+  category?: CategoryShortcut
+  linkType?: 'category' | 'product' | 'live' | 'membership' | 'none'
+  linkTarget?: string
+}
+
+const shownHotSearches = computed(() =>
+  homeConfig.value?.hot_searches?.length ? homeConfig.value.hot_searches : suggestedSearches,
+)
+const clubBannerCopy = computed(() =>
+  homeConfig.value?.club_banner_copy || '凭邀请码立即开通 · 解锁直播与下单，赠积分与无门槛礼券',
+)
+const shownCampaigns = computed<HeroSlide[]>(() => {
+  const cmsBanners = homeConfig.value?.banners || []
+  if (cmsBanners.length) {
+    return cmsBanners.map(b => ({
+      id: b.id,
+      kicker: b.kicker || '时令鲜采',
+      title: b.title,
+      headline: b.headline || '',
+      caption: b.caption || '',
+      photo: b.image_url ? (b.image_url.startsWith('/static/') ? b.image_url : imageUrl(b.image_url)) : '/static/storefront/strawberry-gallery-banner.jpg',
+      linkType: b.link_type,
+      linkTarget: b.link_target,
+    }))
+  }
+  return regionalHome.value?.banner_title
+    ? [{ id: 'regional', kicker: '时令鲜采', title: regionalHome.value.banner_title, headline: '', caption: regionalHome.value.banner_subtitle || '本地农产',
+      photo: '/static/storefront/strawberry-gallery-banner.jpg', category: shortcuts[0] }, ...campaigns.slice(1)]
+    : campaigns
+})
 const regionalCategories = computed(() => (regionalHome.value?.category_ids || []).flatMap(id => categories.value.filter(category => category.id === id)))
 const browseRegion = computed(() => {
   const region = browsePreference.value
@@ -575,15 +619,17 @@ async function loadMoreProducts() {
 async function loadHomeContent() {
   const sequence = ++homeLoadSequence
   const region = browsePreference.value
-  const [categoryResult, storeResult, content] = await Promise.allSettled([
+  const [categoryResult, storeResult, content, cmsResult] = await Promise.allSettled([
     fetchCategories(),
     fetchStores({ ...regionParams(region), limit: 12 }),
     region ? fetchRegionalHome(region) : Promise.resolve({ content: null }),
+    fetchHomeConfig(),
   ])
   if (sequence !== homeLoadSequence) return
   if (categoryResult.status === 'fulfilled') categories.value = categoryResult.value
   if (storeResult.status === 'fulfilled') stores.value = storeResult.value.items
   if (content.status === 'fulfilled') regionalHome.value = content.value.content
+  if (cmsResult.status === 'fulfilled') homeConfig.value = cmsResult.value
 }
 
 async function loadLive() {
@@ -618,6 +664,23 @@ async function addPick(product: Product) {
 
 function search(keyword = '') { uni.navigateTo({ url: searchUrl(typeof keyword === 'string' ? keyword : '') }) }
 function openRegion() { uni.navigateTo({ url: regionPage }) }
+function openPrivateMembership() { uni.navigateTo({ url: '/pages/mine/membership' }) }
+
+function openHeroSlide(slide: HeroSlide) {
+  if (slide.linkType) {
+    if (slide.linkType === 'membership') return openPrivateMembership()
+    if (slide.linkType === 'product' && slide.linkTarget) return openProduct(slide.linkTarget)
+    if (slide.linkType === 'live') {
+      return slide.linkTarget
+        ? uni.navigateTo({ url: '/pages/live/detail?id=' + encodeURIComponent(slide.linkTarget) })
+        : goLive()
+    }
+    if (slide.linkType === 'category') return goCategory('', slide.linkTarget || '')
+    return
+  }
+  if (slide.id === 'regional' || !slide.category) return goCategory()
+  openCategory(slide.category)
+}
 
 function goCategory(id = '', query = '') {
   const params = id ? '?categoryId=' + encodeURIComponent(id) : query ? '?keyword=' + encodeURIComponent(query) : ''

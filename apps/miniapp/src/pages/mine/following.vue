@@ -140,7 +140,7 @@
           {{ busy ? '正在加载关注…' : error || (signedIn || previewing ? (kind === 'host' ? '暂无关注的直播' : '暂无关注的店铺') : '登录后查看关注记录') }}
         </text>
         <text v-if="!busy && !error" class="empty-desc">
-          {{ signedIn || previewing ? '关注喜欢的本地农场和直播间，开播和上新不错过。' : '同步你在鲜邻集关注的店铺与直播间。' }}
+          {{ signedIn || previewing ? '关注喜欢的本地农场和直播间，开播和上新不错过。' : '同步你在自戎贡耕关注的店铺与直播间。' }}
         </text>
         <button v-if="error" class="fol-outline empty-btn" @tap="load()">重新加载</button>
         <button v-else-if="!signedIn && !previewing" class="fol-primary empty-btn" @tap="libraryLogin">去登录</button>

@@ -14,6 +14,8 @@ from app.models.order import ConsumerOrder
 from app.models.user import User
 from app.schemas.consumer import PaymentStatusRefreshOut
 from app.services.checkout import snapshot
+from app.services.consumer_points import lock_wallet
+from app.services.coupons import check_first_payment
 from app.services.payment_flow import apply_verified_payment, amount_cents, is_unattempted_payment, log_unknown_notification
 from app.services.payment_status import check_pending_payment, retry_after
 from app.services.shipping_reports import ensure_reportable_payment
@@ -45,6 +47,8 @@ def initiate_wechat_payment(order_id: uuid.UUID, db: Db, user: Auth):
         raise HTTPException(409, "订单已发起过支付或状态已变化，请先进行查单/对账")
     if order.expires_at <= datetime.now(timezone.utc) + timedelta(seconds=90):
         raise HTTPException(409, "订单即将到期，请重新下单")
+    lock_wallet(db, order.user_id)
+    check_first_payment(db, order)
     ensure_reportable_payment(db, order.id)
     try:
         cents = amount_cents(order.total_amount)

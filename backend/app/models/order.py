@@ -110,6 +110,8 @@ class OrderItem(UUIDPrimaryKeyMixin, Base):
 
     merchant_order_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("merchant_orders.id", ondelete="RESTRICT"), nullable=False)
     product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="RESTRICT"), nullable=False)
+    spec_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("product_specs.id", ondelete="SET NULL"), nullable=True)
+    spec_label_snapshot: Mapped[str | None] = mapped_column(String(60), nullable=True)
     live_session_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("live_sessions.id", name="fk_order_items_live_session", ondelete="RESTRICT"),
     )

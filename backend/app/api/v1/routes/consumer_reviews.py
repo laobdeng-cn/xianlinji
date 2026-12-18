@@ -100,7 +100,7 @@ def snapshot(review, line, child, parent, user, *, public):
                       "orderedAt":None if public else parent.created_at, "completedAt":None if public else child.completed_at},
             "score":review.score, "service":review.service, "comment":review.comment, "tags":review.tags,
             "images":[f"/api/v1{image_root}/{line.id}/images/{slot}" for slot in review.image_slots],
-            "anonymous":review.anonymous, "author":"匿名用户" if review.anonymous else (user.nickname or "鲜邻集用户"),
+            "anonymous":review.anonymous, "author":"匿名用户" if review.anonymous else (user.nickname or "自戎贡耕用户"),
             "createdAt":review.created_at, "reply":review.reply, "status":review.status,
             "moderation_note":None if public else review.moderation_note, "version":review.version}
 

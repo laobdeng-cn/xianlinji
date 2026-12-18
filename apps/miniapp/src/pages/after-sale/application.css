@@ -361,6 +361,8 @@
   position: fixed;
   z-index: 20;
   inset: auto 0 0;
+  max-width: var(--ui-max-width, 760px);
+  margin-inline: auto;
   display: flex;
   align-items: center;
   gap: 12px;

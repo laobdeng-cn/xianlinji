@@ -86,6 +86,9 @@ function benefitText(row: Campaign): string {
     const cap = ((row.max_discount_cents ?? 0) / 100).toFixed(2)
     return `满 ¥${min} 享 ${rate} 折（最高减 ¥${cap}）`
   }
+  if (row.minimum_cents === 0) {
+    return `无门槛立减 ¥${(row.discount_cents / 100).toFixed(2)}`
+  }
   return `满 ¥${min} 减 ¥${(row.discount_cents / 100).toFixed(2)}`
 }
 
@@ -129,9 +132,10 @@ async function publish() {
     ends_at: v.end + ':00+08:00',
   }
   message.value = ''
-  if (payload.title.length < 2 || minimum_cents < 2 || !Number.isInteger(payload.quantity_limit)
+  if (payload.title.length < 2 || minimum_cents < 0 || (!isDiscount.value && minimum_cents === 1)
+      || (isDiscount.value && minimum_cents < 2) || !Number.isInteger(payload.quantity_limit)
       || payload.quantity_limit < 1 || !v.start || v.start >= v.end) {
-    error.value = '请核对活动名称、门槛、张数和有效期间。'
+    error.value = '请核对活动名称、门槛（0 表示无门槛）、张数和有效期间。'
     return
   }
   if (isDiscount.value) {
@@ -139,8 +143,8 @@ async function publish() {
       error.value = '折扣券请填写 0.1–9.9 折率及最高减免上限。'
       return
     }
-  } else if (discount_cents < 1 || minimum_cents <= discount_cents) {
-    error.value = '满减金额须大于 0 且小于门槛金额。'
+  } else if (discount_cents < 1 || (minimum_cents > 0 && minimum_cents <= discount_cents)) {
+    error.value = '满减金额须大于 0；填写满额门槛时须小于门槛金额（填 0 为无门槛礼券）。'
     return
   }
   if (scope_type === 'store' && !payload.store_id) { error.value = '请选择适用店铺。'; return }

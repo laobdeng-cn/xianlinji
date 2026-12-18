@@ -85,6 +85,7 @@ class AddressOut(AddressIn):
 class OrderLineIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     product_id: uuid.UUID
+    spec_id: uuid.UUID | None = None
     quantity: int = Field(ge=1, le=99)
 
 
@@ -129,6 +130,8 @@ class OrderItemOut(BaseModel):
     coupon_discount: int = 0
     trace_batches: list[PackedBatchOut] = Field(default_factory=list)
     product_id: uuid.UUID
+    spec_id: uuid.UUID | None = None
+    spec_label: str | None = None
     name: str
     unit: str
     unit_price: Decimal
@@ -207,6 +210,7 @@ class AfterSaleOut(BaseModel):
     kind: Literal["refund_only", "return_refund"] = "refund_only"
     return_address: AfterSaleReturnAddressOut | None = None
     return_waybill: AfterSaleWaybillOut | None = None
+    return_tracking: list[LogisticsEventOut] = Field(default_factory=list)
     reason: str
     requested_amount: Decimal
     scope: Literal["items", "whole_order"]

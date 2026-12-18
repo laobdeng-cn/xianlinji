@@ -23,7 +23,7 @@ defineProps<{ detail: LiveDetail }>()
     <p v-if="!detail.products.length" class="muted">此场次暂无商品。</p>
     <div v-else class="table-scroller">
       <table class="data-table mapping-table">
-        <thead><tr><th scope="col">鲜邻集商品</th><th scope="col">微信小店 AppID</th><th scope="col">商品 ID</th><th scope="col">规格 ID</th><th scope="col">核验结果</th></tr></thead>
+        <thead><tr><th scope="col">自戎贡耕商品</th><th scope="col">微信小店 AppID</th><th scope="col">商品 ID</th><th scope="col">规格 ID</th><th scope="col">核验结果</th></tr></thead>
         <tbody>
           <tr v-for="product in detail.products" :key="product.id">
             <td><strong>{{ product.name }}</strong><small v-if="!product.available">已停止对消费者展示</small></td>
@@ -58,5 +58,5 @@ defineProps<{ detail: LiveDetail }>()
 .mapping-table{min-width:625px}
 .connection-summary{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;color:var(--muted)}
 .connection-summary strong{color:var(--ink)}
-.warning{color:#8b4f26}
+.warning{color:var(--warning)}
 </style>

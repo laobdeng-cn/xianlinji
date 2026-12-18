@@ -1,11 +1,13 @@
 <template>
   <view class="detail-page ui-page">
-    <!-- 顶部悬浮磨砂返回按钮（对齐状态栏与胶囊） -->
-    <view class="float-nav" :style="{ paddingTop: navTop + 'px' }">
+    <!-- 顶部返回导航（顶图悬浮磨砂，滚动后切换为实底白栏防止遮挡正文） -->
+    <view class="float-nav" :class="{ 'float-nav--solid': navSolid }" :style="{ paddingTop: navTop + 'px' }">
       <view class="float-nav-bar" :style="{ height: navHeight + 'px' }">
-        <button class="float-back" aria-label="返回" @tap="back">
-          <view class="back-chevron" aria-hidden="true" />
+        <button class="float-back" :class="{ 'float-back--solid': navSolid }" aria-label="返回" @tap="back">
+          <view class="back-chevron" :class="{ 'back-chevron--solid': navSolid }" aria-hidden="true" />
         </button>
+        <text v-if="navSolid" class="float-nav-title">{{ product?.name || '商品详情' }}</text>
+        <view v-if="navSolid" class="float-nav-spacer" aria-hidden="true" />
       </view>
     </view>
 
@@ -72,18 +74,18 @@
             <view class="price-left">
               <view class="price-main">
                 <text class="price-yen">¥</text>
-                <text class="price-whole">{{ splitPrice(product.price).whole }}</text>
-                <text class="price-frac">{{ splitPrice(product.price).frac }}</text>
+                <text class="price-whole">{{ splitPrice(activePrice).whole }}</text>
+                <text class="price-frac">{{ splitPrice(activePrice).frac }}</text>
               </view>
               <button v-if="hasDiscount" class="price-old" aria-label="查看优惠说明" @tap="showOffer">
-                ¥{{ yuan(product.list_price || '') }}
+                ¥{{ yuan(activeListPrice || '') }}
               </button>
               <text v-if="hasDiscount && stockState === 'available'" class="tag-red">特惠</text>
               <text v-if="stockState === 'sold-out'" class="tag-sold">已售罄</text>
             </view>
 
             <view class="price-right">
-              <text class="stock-text">库存 {{ product.stock_quantity }} {{ unitLabel }}</text>
+              <text class="stock-text">库存 {{ activeStock }} {{ unitLabel }}</text>
               <!-- #ifdef MP-WEIXIN -->
               <button class="share-box" open-type="share" aria-label="分享商品">
                 <image class="share-icon" src="/static/storefront/icons/detail-share-dark.svg" mode="aspectFit" aria-hidden="true" />
@@ -126,6 +128,26 @@
 
           <view class="summary-divider" />
 
+          <!-- 多规格 SKU 选择器 -->
+          <view v-if="activeSpecs.length" class="sku-picker">
+            <view class="sku-picker-head">
+              <text class="sku-picker-title">选择规格</text>
+              <text class="sku-picker-chosen">已选：{{ selectedSpec?.label }}</text>
+            </view>
+            <view class="sku-chips">
+              <button
+                v-for="spec in activeSpecs"
+                :key="spec.id"
+                class="sku-chip"
+                :class="{ 'sku-chip--active': selectedSpec?.id === spec.id, 'sku-chip--sold': spec.stock_quantity <= 0 }"
+                @tap="chooseSpec(spec.id)"
+              >
+                <text class="sku-chip-label">{{ spec.label }}</text>
+                <text class="sku-chip-price">¥{{ yuan(spec.price) }}</text>
+              </button>
+            </view>
+          </view>
+
           <!-- 数量 / 配送 / 保障 3 行 -->
           <view class="info-list">
             <view class="info-row">
@@ -133,7 +155,7 @@
                 <image class="info-icon" src="/static/storefront/icons/detail-bag-dark.svg" mode="aspectFit" aria-hidden="true" />
                 <text class="info-label">数量</text>
               </view>
-              <text class="info-spec">{{ product.unit }}</text>
+              <text class="info-spec">{{ activeUnit }}</text>
               <view v-if="stockState === 'available' || stockState === 'insufficient'" class="stepper" aria-label="购买数量">
                 <button class="step-btn" :disabled="checking || purchasePending || quantity <= 1" aria-label="减少数量" @tap="minus">−</button>
                 <text class="step-val">{{ quantity }}</text>
@@ -147,7 +169,7 @@
                 <image class="info-icon" src="/static/storefront/icons/home-srv-truck.svg" mode="aspectFit" aria-hidden="true" />
                 <text class="info-label">配送</text>
               </view>
-              <text class="info-val">产地直发 · 运费以结算页为准</text>
+              <text class="info-val">{{ shippingPolicyLabel }}</text>
               <view class="chevron-gray" aria-hidden="true" />
             </button>
 
@@ -195,6 +217,32 @@
         </view>
 
         <template v-if="product">
+          <!-- 自戎贡耕 · 产地溯源档案卡 -->
+          <view v-if="trace.length" class="detail-card trace-archive-card" @tap="openSection('origin')">
+            <view class="trace-archive-head">
+              <view class="trace-archive-badge">
+                <text class="trace-archive-dot" aria-hidden="true" />
+                <text class="trace-archive-kicker">自戎贡耕 · 产地溯源档案</text>
+              </view>
+              <text class="trace-archive-verified">平台核验通过</text>
+            </view>
+            <view class="trace-archive-grid">
+              <view class="trace-archive-cell">
+                <text class="trace-archive-label">核心产区</text>
+                <text class="trace-archive-val">{{ trace[0].origin }}</text>
+              </view>
+              <view v-if="trace[0].harvested_on" class="trace-archive-cell">
+                <text class="trace-archive-label">采摘日期</text>
+                <text class="trace-archive-val">{{ trace[0].harvested_on }}</text>
+              </view>
+              <view class="trace-archive-cell trace-archive-cell--wide">
+                <text class="trace-archive-label">溯源批次编号</text>
+                <text class="trace-archive-val trace-mono">{{ trace[0].code }}</text>
+              </view>
+            </view>
+            <text v-if="trace[0].growing" class="trace-archive-story">{{ trace[0].growing }}</text>
+          </view>
+
           <!-- 商品评价白卡 -->
           <view class="detail-card review-card">
             <view class="card-head">
@@ -252,7 +300,7 @@
                 </view>
                 <view class="spec-tr">
                   <text class="spec-th">规格</text>
-                  <text class="spec-td">{{ product.unit }}</text>
+                  <text class="spec-td">{{ selectedSpec ? `${selectedSpec.label}（${activeUnit}）` : activeUnit }}</text>
                 </view>
                 <view v-if="demo" class="spec-tr">
                   <text class="spec-th">保鲜建议</text>
@@ -315,18 +363,10 @@
           <text class="dock-label">{{ favoriteSaved ? '已收藏' : '收藏' }}</text>
         </button>
 
-        <!-- #ifdef MP-WEIXIN -->
-        <button class="dock-icon-btn" open-type="contact" aria-label="联系客服">
+        <button class="dock-icon-btn" aria-label="联系专属会员管家" @tap="conciergeOpen = true">
           <image class="dock-svg" src="/static/storefront/icons/mine-srv-headset.svg" mode="aspectFit" aria-hidden="true" />
-          <text class="dock-label">客服</text>
+          <text class="dock-label">管家</text>
         </button>
-        <!-- #endif -->
-        <!-- #ifndef MP-WEIXIN -->
-        <button class="dock-icon-btn" aria-label="查看售后服务" @tap="openSupport">
-          <image class="dock-svg" src="/static/storefront/icons/mine-srv-headset.svg" mode="aspectFit" aria-hidden="true" />
-          <text class="dock-label">客服</text>
-        </button>
-        <!-- #endif -->
 
         <button class="dock-icon-btn" aria-label="查看购物车" @tap="openCart">
           <view class="dock-cart-wrap">
@@ -369,7 +409,7 @@
           <view v-for="c in productCoupons" :key="c.id" class="coupon-sheet-item">
             <view class="coupon-sheet-left">
               <text class="coupon-sheet-val">{{ c.discount_bps ? (c.discount_bps / 1000).toFixed(1) + '折' : '¥' + (c.discount_cents / 100).toFixed(0) }}</text>
-              <text class="coupon-sheet-min">满 ¥{{ (c.minimum_cents / 100).toFixed(0) }} 可用</text>
+              <text class="coupon-sheet-min">{{ c.minimum_cents === 0 ? '无门槛可用' : '满 ¥' + (c.minimum_cents / 100).toFixed(0) + ' 可用' }}</text>
             </view>
             <view class="coupon-sheet-mid">
               <text class="coupon-sheet-name">{{ c.title }}</text>
@@ -387,15 +427,24 @@
         </scroll-view>
       </view>
     </view>
+
+    <ConciergeSheet
+      :open="conciergeOpen"
+      :name="store?.concierge_name"
+      :wechat="store?.concierge_wechat"
+      :phone="store?.concierge_phone"
+      @close="conciergeOpen = false"
+    />
   </view>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { onLoad, onShareAppMessage, onShareTimeline, onShow } from '@dcloudio/uni-app'
+import { onLoad, onPageScroll, onShareAppMessage, onShareTimeline, onShow } from '@dcloudio/uni-app'
 import ProductCover from '@/components/ProductCover.vue'
+import ConciergeSheet from '@/components/ConciergeSheet.vue'
 import ReviewStars from '@/components/ReviewStars.vue'
-import { CatalogApiError, fetchProduct, fetchStore, imageUrl, requestCatalog, yuan, type Product, type Store } from '@/services/api'
+import { CatalogApiError, fetchProduct, fetchStore, fetchStoreShippingPolicy, imageUrl, requestCatalog, yuan, type Product, type Store, type StoreShippingPolicy } from '@/services/api'
 import { isLoggedIn, type ProductBatchTrace } from '@/services/consumer'
 import { claimCampaign, fetchCampaigns, fetchCouponWallet, type CouponCampaign } from '@/services/platform-coupons'
 import { recordProductVisit, updateVisitedStore } from '@/services/browsing-history'
@@ -410,6 +459,26 @@ import { storefrontCover, storefrontPhotos } from '@/services/storefront-media'
 
 const navTop = ref(0)
 const navHeight = ref(44)
+const navSolid = ref(false)
+onPageScroll(e => {
+  navSolid.value = (e?.scrollTop || 0) > 120
+})
+// #ifdef H5
+function syncH5Scroll(e?: Event) {
+  const targetTop = e?.target && e.target !== document ? Number((e.target as HTMLElement).scrollTop || 0) : 0
+  const top = Math.max(window.scrollY || 0, document.documentElement?.scrollTop || 0, document.body?.scrollTop || 0, targetTop)
+  navSolid.value = top > 120
+}
+onMounted(() => {
+  window.addEventListener('scroll', syncH5Scroll, { passive: true })
+  document.addEventListener('scroll', syncH5Scroll, { passive: true, capture: true })
+  syncH5Scroll()
+})
+onUnmounted(() => {
+  window.removeEventListener('scroll', syncH5Scroll)
+  document.removeEventListener('scroll', syncH5Scroll, { capture: true })
+})
+// #endif
 // #ifdef MP-WEIXIN
 function measureNav() {
   const info = typeof uni.getWindowInfo === 'function' ? uni.getWindowInfo() : uni.getSystemInfoSync()
@@ -444,6 +513,9 @@ const demoGallery = [
 
 const productId = ref('')
 const product = ref<Product | null>(null)
+const selectedSpecId = ref('')
+const shippingPolicy = ref<StoreShippingPolicy | null>(null)
+const conciergeOpen = ref(false)
 const { saved: favoriteSaved, changing: favoriteChanging, refresh: refreshFavorite, toggle: toggleFavorite } = useLibraryToggle('favorite', () => product.value?.id)
 const store = ref<Store | null>(null)
 const trace = ref<ProductBatchTrace[]>([])
@@ -482,21 +554,51 @@ const storeSubtitle = computed(() => {
 })
 const subtitle = computed(() => demo.value ? '自然成熟 · 当日现摘分拣，鲜甜多汁' : product.value?.description || '')
 const originLabel = computed(() => product.value?.origin_place || trace.value[0]?.origin || '')
-const fullSubtitle = computed(() => [product.value?.unit, originLabel.value, subtitle.value].filter(Boolean).join(' · '))
+const fullSubtitle = computed(() => [activeUnit.value, originLabel.value, subtitle.value].filter(Boolean).join(' · '))
 const introduction = computed(() => demo.value
   ? '红颜草莓种植在北碚的山坡上，成熟后分批采摘。果肉细嫩，酸甜清香，收到后冷藏保鲜，建议尽快食用。'
   : product.value?.description)
-const hasDiscount = computed(() => !!product.value?.list_price && Number(product.value.list_price) > Number(product.value.price))
-const savings = computed(() => yuan(Number(product.value?.list_price) - Number(product.value?.price)))
+const activeSpecs = computed(() => (product.value?.specs || []).filter(s => s.is_active))
+const selectedSpec = computed(() => {
+  if (!activeSpecs.value.length) return null
+  return activeSpecs.value.find(s => s.id === selectedSpecId.value)
+    || activeSpecs.value.find(s => s.is_default && s.stock_quantity > 0)
+    || activeSpecs.value.find(s => s.stock_quantity > 0)
+    || activeSpecs.value[0]
+})
+const activePrice = computed(() => selectedSpec.value?.price ?? product.value?.price ?? '0.00')
+const activeListPrice = computed(() => selectedSpec.value ? selectedSpec.value.list_price : product.value?.list_price)
+const activeUnit = computed(() => selectedSpec.value?.unit ?? product.value?.unit ?? '份')
+const activeStock = computed(() => selectedSpec.value ? selectedSpec.value.stock_quantity : (product.value?.stock_quantity ?? 0))
+const shippingPolicyLabel = computed(() => {
+  const pol = shippingPolicy.value
+  if (!pol) return '产地直发 · 满额包邮 / 运费以结算页为准'
+  const parts: string[] = []
+  if (pol.local_enabled) {
+    parts.push(pol.local_free_threshold ? `同城满¥${Number(pol.local_free_threshold).toFixed(0)}包邮` : `同城鲜配¥${Number(pol.local_fee).toFixed(0)}`)
+  }
+  if (pol.express_enabled) {
+    parts.push(pol.express_free_threshold ? `全国冷链满¥${Number(pol.express_free_threshold).toFixed(0)}包邮` : '支持全国冷链直达')
+  }
+  return parts.length ? parts.join(' · ') : '产地直发 · 运费以结算页为准'
+})
+const hasDiscount = computed(() => !!activeListPrice.value && Number(activeListPrice.value) > Number(activePrice.value))
+const savings = computed(() => yuan(Number(activeListPrice.value) - Number(activePrice.value)))
 const unitLabel = computed(() => {
-  const spec = product.value?.unit.trim() || ''
+  const spec = activeUnit.value.trim() || ''
   const packaging = '[盒袋箱包瓶罐份个斤枚颗提件把]'
   return spec.match(new RegExp('/\\s*(' + packaging + ')$'))?.[1]
     || spec.match(new RegExp('^\\d*\\s*(' + packaging + ')(?:$|\\s*[（(])'))?.[1]
     || '件'
 })
-const maxQuantity = computed(() => Math.min(MAX_PURCHASE_QUANTITY, product.value?.stock_quantity ?? 0))
-const stockState = computed(() => productStock(product.value?.stock_quantity ?? 0, quantity.value))
+const maxQuantity = computed(() => Math.min(MAX_PURCHASE_QUANTITY, activeStock.value))
+const stockState = computed(() => productStock(activeStock.value, quantity.value))
+
+function chooseSpec(specId: string) {
+  selectedSpecId.value = specId
+  if (quantity.value > maxQuantity.value && maxQuantity.value > 0) quantity.value = maxQuantity.value
+  cartAddNote.value = ''
+}
 
 function splitPrice(value?: string | number | null) {
   const formatted = yuan(value ?? 0)
@@ -537,6 +639,9 @@ async function load(showSkeleton = true) {
       void fetchStore(current.store_id).then(value => {
         if (product.value?.store_id === value.id) store.value = value
         updateVisitedStore(current.id, visitedAt, value.name)
+      }).catch(() => {})
+      void fetchStoreShippingPolicy(current.store_id).then(pol => {
+        if (product.value?.store_id === current.store_id) shippingPolicy.value = pol
       }).catch(() => {})
     }
     if (product.value?.id === current.id) {
@@ -675,16 +780,23 @@ async function purchase(direct: boolean) {
     const current = await load(false)
     if (!current || stockState.value !== 'available') return
     if (direct) {
-      uni.navigateTo({ url: checkoutUrl({ mode: 'direct', productId: current.id, quantity: quantity.value }) })
+      uni.navigateTo({
+        url: checkoutUrl({
+          mode: 'direct',
+          productId: current.id,
+          quantity: quantity.value,
+          ...(selectedSpec.value ? { specId: selectedSpec.value.id } : {}),
+        }),
+      })
       return
     }
     const existing = getCart().find(item => item.productId === current.id)?.quantity ?? 0
-    if (productStock(current.stock_quantity, existing + quantity.value) === 'insufficient') {
+    if (productStock(activeStock.value, existing + quantity.value) === 'insufficient') {
       cartAddNote.value = '购物车已有 ' + existing + ' ' + unitLabel.value + '，最多可买 ' + maxQuantity.value + ' ' + unitLabel.value + '。'
       uni.showToast({ title: '库存不足，请调整数量', icon: 'none' })
       return
     }
-    if (!await addToCart(current, quantity.value)) {
+    if (!await addToCart(current, quantity.value, selectedSpec.value?.id)) {
       await load(false)
       uni.showToast({ title: '库存不足，请调整数量', icon: 'none' })
       return
@@ -733,11 +845,11 @@ function openReviews() {
 
 // #ifdef MP-WEIXIN
 onShareAppMessage(() => ({
-  title: product.value?.name || '鲜邻集商品',
+  title: product.value?.name || '自戎贡耕商品',
   path: '/pages/product/detail?id=' + encodeURIComponent(productId.value),
 }))
 onShareTimeline(() => ({
-  title: product.value ? `${product.value.name} · ¥${yuan(product.value.price)}` : '鲜邻集当季鲜货',
+  title: product.value ? `${product.value.name} · ¥${yuan(product.value.price)}` : '自戎贡耕当季鲜货',
   query: 'id=' + encodeURIComponent(productId.value),
 }))
 // #endif

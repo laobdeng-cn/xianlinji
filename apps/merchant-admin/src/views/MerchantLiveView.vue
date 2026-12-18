@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
+import ActionConfirmDialog from '../components/ActionConfirmDialog.vue'
 import LiveChannelDetails from '../components/LiveChannelDetails.vue'
 import LiveReplayEditor from '../components/LiveReplayEditor.vue'
 import LiveReplayMetricsPanel from '../components/LiveReplayMetricsPanel.vue'
@@ -8,6 +9,7 @@ import LiveSessionTable from '../components/LiveSessionTable.vue'
 import LiveShopAttribution from '../components/LiveShopAttribution.vue'
 import LiveStudioPanel from '../components/LiveStudioPanel.vue'
 import WechatShopBindingDialog from '../components/WechatShopBindingDialog.vue'
+import { pushToast } from '../utils/toast'
 import { money } from '../api/catalog'
 import { merchantApi, type MerchantStore } from '../api/merchant'
 import {
@@ -30,6 +32,7 @@ const pages = computed(() => Math.max(1, Math.ceil((rows.value?.total || 0) / li
 const current = ref<LiveDetail | null>(null)
 const form = ref<Editor | null>(null)
 const panel = ref<HTMLElement | null>(null)
+const confirmDialog = ref<InstanceType<typeof ActionConfirmDialog> | null>(null)
 const baseline = ref('')
 const busy = ref(false)
 const error = ref('')
@@ -190,6 +193,7 @@ async function save() {
     }
     applyForm(await merchantApi.saveLive(body, current.value?.id))
     notice.value = '直播场次已保存。'
+    pushToast(notice.value, 'success')
     await refresh(1)
   } catch (reason) {
     fail(reason)
@@ -245,7 +249,15 @@ async function attributionUpdated(updated: LiveDetail) {
 
 async function transition(action: LiveAction) {
   if (!current.value || busy.value || dirty.value) return
-  if (action === 'end' && !window.confirm('结束后场次将从进行中列表移除。确定结束场次？')) return
+  if (action === 'end') {
+    const ok = await confirmDialog.value?.ask({
+      title: '结束当前直播场次',
+      description: '结束后该场次将立即从进行中列表移除并停止观众端互动。确定结束场次？',
+      action: '确定结束',
+      destructive: true,
+    })
+    if (!ok) return
+  }
   error.value = ''
   notice.value = ''
   busy.value = true
@@ -253,6 +265,7 @@ async function transition(action: LiveAction) {
     const updated = await merchantApi.liveAction(current.value.id, action)
     applyForm(updated)
     notice.value = '场次状态已更新 · ' + liveStatusLabels[updated.status]
+    pushToast(notice.value, 'success')
     await refresh()
   } catch (reason) {
     fail(reason)
@@ -270,6 +283,7 @@ onMounted(async () => {
 
 <template>
   <div class="page-flow">
+    <ActionConfirmDialog ref="confirmDialog" />
     <header class="page-heading">
       <div><h1>直播带货</h1><p>管理直播场次、视频号入口和商品选品。</p></div>
       <div class="compare-actions">
@@ -459,11 +473,11 @@ onMounted(async () => {
 .product-picker { align-items:end; }.picker-pages { margin-top:8px; }
 .selected-products { padding-left:23px; }
 .selected-products li { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:9px 0; padding:7px 0; border-bottom:1px solid var(--border); }
-.product-names { flex:1; min-width:110px; }.selected-products small { color:#98492e; margin-left:8px; }
+.product-names { flex:1; min-width:110px; }.selected-products small { color:var(--warning); margin-left:8px; }
 .selected-products .feature { display:flex; align-items:center; }
 .selected-products button { padding:5px 9px; }
 .state-actions { border-top:1px solid var(--border); margin-top:14px; padding-top:14px; }
-.live-notice,.binding-badge { color:var(--green); }
+.live-notice,.binding-badge { color:var(--success); }
 .binding-badge { display:block; font-size:12px; margin-top:3px; }
 .channel-settings { margin-top:16px; padding:0 0 12px; border-bottom:1px solid var(--border); }
 .channel-settings>label { max-width:425px; }
@@ -474,6 +488,6 @@ onMounted(async () => {
 .shop-connection h3 { margin:0 0 5px; }
 .connection-copy p { margin:3px 0; font-size:13px; }
 .connection-copy code { margin-left:9px; color:var(--muted); overflow-wrap:anywhere; }
-.shop-warning { color:#8b4f26; }
+.shop-warning { color:var(--warning); }
 .table-heading,.table-footer { padding:14px 16px; margin:0; }.table-footer { justify-content:flex-end; }
 </style>

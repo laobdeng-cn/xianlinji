@@ -5,9 +5,9 @@ from decimal import Decimal
 
 from datetime import datetime
 
-from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, JSON, CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
 from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
@@ -56,6 +56,17 @@ class Product(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     # Soft deletion keeps historical inventory data intact.
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    specs: Mapped[list["ProductSpec"]] = relationship(
+        "ProductSpec",
+        back_populates="product",
+        order_by="ProductSpec.sort_order, ProductSpec.created_at",
+        lazy="selectin",
+        cascade="all, delete-orphan",
+    )
+
+    @property
+    def active_specs(self) -> list["ProductSpec"]:
+        return [spec for spec in (self.specs or []) if spec.is_active]
 
     @property
     def has_image(self) -> bool:
@@ -71,3 +82,29 @@ class Product(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         if self.image_storage_key:
             return [f"/api/v1/products/{self.id}/gallery/{photo_id}" for photo_id in self.image_ids]
         return [self.image_url] if self.image_url else []
+
+
+class ProductSpec(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "product_specs"
+    __table_args__ = (
+        UniqueConstraint("product_id", "sku", name="uq_product_specs_product_sku"),
+        CheckConstraint("price >= 0", name="ck_product_specs_price"),
+        CheckConstraint("list_price IS NULL OR list_price >= 0", name="ck_product_specs_list_price"),
+        CheckConstraint("stock_quantity >= 0", name="ck_product_specs_stock"),
+        Index("ix_product_specs_product_sort", "product_id", "sort_order", "created_at"),
+    )
+
+    product_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False,
+    )
+    label: Mapped[str] = mapped_column(String(60), nullable=False)
+    sku: Mapped[str] = mapped_column(String(64), nullable=False)
+    unit: Mapped[str] = mapped_column(String(32), nullable=False)
+    price: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    list_price: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    stock_quantity: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+
+    product: Mapped[Product] = relationship("Product", back_populates="specs")

@@ -14,7 +14,7 @@
         <view class="brand-badge" aria-hidden="true">
           <image class="brand-sprout" :src="loginArt + 'auth-sprout.svg'" mode="aspectFit" />
         </view>
-        <text class="brand-name">鲜邻集</text>
+        <text class="brand-name">自戎贡耕</text>
         <text class="brand-slogan">本地农产直供 · 更快更近到家</text>
       </view>
 
@@ -104,7 +104,7 @@
             </button>
           </template>
           <template v-else>
-            <text class="panel-hint">使用已绑定的手机号登录鲜邻集</text>
+            <text class="panel-hint">使用已绑定的手机号登录自戎贡耕</text>
             <view class="login-field">
               <image class="field-icon" :src="loginArt + 'auth-phone-outline.svg'" mode="aspectFit" aria-hidden="true" />
               <input
@@ -148,11 +148,11 @@
               <image class="test-avatar-icon" :src="loginArt + 'auth-user-outline.svg'" mode="aspectFit" aria-hidden="true" />
             </view>
             <view class="test-copy">
-              <text class="test-title">{{ remotePreviewTestLogin ? '开发测试登录' : oneClickTestLogin ? '演练消费者' : '本地测试账号' }}</text>
-              <text class="test-note">{{ remotePreviewTestLogin ? '输入临时测试口令，登录演练消费者账号' : oneClickTestLogin ? '体验订单、购物车和收货地址' : '使用本机创建的测试邮箱和密码' }}</text>
+              <text class="test-title">{{ passcodeRequired ? '开发测试登录' : oneClickTestLogin ? '演练消费者' : '本地测试账号' }}</text>
+              <text class="test-note">{{ passcodeRequired ? '输入临时测试口令，登录演练消费者账号' : oneClickTestLogin ? '体验订单、购物车和收货地址' : '使用本机创建的测试邮箱和密码' }}</text>
             </view>
           </view>
-          <view v-if="remotePreviewTestLogin" class="login-field">
+          <view v-if="passcodeRequired" class="login-field">
             <image class="field-icon" :src="loginArt + 'auth-benefit-shield.svg'" mode="aspectFit" aria-hidden="true" />
             <input
               v-model="previewPasscode"
@@ -196,7 +196,7 @@
             </view>
           </template>
           <button class="login-submit" :disabled="!!signingIn" @tap="signIn('test')">
-            <text class="submit-label">{{ signingIn === 'test' ? '正在登录…' : remotePreviewTestLogin ? '确认测试登录' : oneClickTestLogin ? '一键测试登录' : '登录测试账号' }}</text>
+            <text class="submit-label">{{ signingIn === 'test' ? '正在登录…' : passcodeRequired ? '确认测试登录' : oneClickTestLogin ? '一键测试登录' : '登录测试账号' }}</text>
           </button>
           <button class="back-wechat-link" :disabled="!!signingIn" @tap="setMethod('wechat')">返回微信快捷登录</button>
         </view>
@@ -213,11 +213,11 @@
 
       <!-- 本地预览/开发模式快捷入口（仅本地或显式开启的临时测试环境可见，不破坏主卡片双 Tab 视觉） -->
       <view v-if="testLoginAvailable && !confirmingPolicies && method !== 'test'" class="dev-entry">
-        <button v-if="oneClickTestLogin" class="dev-test-pill" :disabled="!!signingIn" @tap="signIn('test')">
+        <button v-if="oneClickTestLogin && !passcodeRequired" class="dev-test-pill" :disabled="!!signingIn" @tap="signIn('test')">
           <image class="dev-test-icon" :src="loginArt + 'auth-user-outline.svg'" mode="aspectFit" aria-hidden="true" />
           <text>{{ signingIn === 'test' ? '正在登录测试账号…' : '一键测试登录（演练消费者）' }}</text>
         </button>
-        <button v-else-if="remotePreviewTestLogin" class="dev-test-pill" :disabled="!!signingIn" @tap="setMethod('test')">
+        <button v-else-if="passcodeRequired || remotePreviewTestLogin" class="dev-test-pill" :disabled="!!signingIn" @tap="setMethod('test')">
           <image class="dev-test-icon" :src="loginArt + 'auth-user-outline.svg'" mode="aspectFit" aria-hidden="true" />
           <text>开发测试登录（口令验证）</text>
         </button>
@@ -298,6 +298,7 @@ const consentError = ref(false)
 const email = ref('')
 const password = ref('')
 const previewPasscode = ref('')
+const passcodeRequired = ref(remotePreviewTestLogin)
 const loginError = ref('')
 const retryMethod = ref<LoginMethod | ''>('')
 const signingIn = ref<LoginMethod | 'policy' | ''>('')
@@ -523,7 +524,8 @@ async function signIn(provider: LoginMethod) {
     loginError.value = '请获取并填写当前手机号的 6 位验证码'
     return
   }
-  if (provider === 'test' && remotePreviewTestLogin && !previewPasscode.value.trim()) {
+  if (provider === 'test' && passcodeRequired.value && !previewPasscode.value.trim()) {
+    method.value = 'test'
     loginError.value = '请输入临时测试口令'
     return
   }
@@ -536,8 +538,8 @@ async function signIn(provider: LoginMethod) {
   try {
     if (provider === 'wechat') await loginWechat()
     else if (provider === 'phone' && challenge) await loginByPhone(phone.value, challenge.id, phoneCode.value)
+    else if (passcodeRequired.value) await loginStorefrontTest(previewPasscode.value.trim())
     else if (oneClickTestLogin) await loginStorefrontTest()
-    else if (remotePreviewTestLogin) await loginStorefrontTest(previewPasscode.value.trim())
     else await loginDeveloper(email.value.trim(), password.value)
     if (!active) return
     password.value = ''
@@ -556,13 +558,21 @@ async function signIn(provider: LoginMethod) {
       return
     }
     const message = reason instanceof Error ? reason.message : ''
+    if (provider === 'test' && oneClickTestLogin && !passcodeRequired.value && (
+      (reason instanceof ConsumerApiError && reason.status === 401) || message.includes('口令')
+    )) {
+      passcodeRequired.value = true
+      method.value = 'test'
+      loginError.value = '已开启口令保护，请输入临时测试口令'
+      return
+    }
     if (provider === 'phone') loginError.value = message || '手机号登录失败，请重试。'
     else if (provider === 'test') loginError.value = message || '测试登录失败，请重试。'
     else if (/\bcancel(?:ed|led)?\b|取消/i.test(message)) loginError.value = '已取消微信登录，可以重新登录。'
     else if (/\b(?:deny|denied)\b|拒绝/i.test(message)) loginError.value = '微信登录未获授权，请重新登录。'
     else if (message.startsWith('请在微信小程序内')) loginError.value = '请在微信小程序内使用微信登录。'
     else loginError.value = '登录失败，请稍后重试。'
-    if (provider !== 'phone') retryMethod.value = provider
+    if (provider === 'wechat') retryMethod.value = provider
   } finally {
     signingIn.value = ''
   }

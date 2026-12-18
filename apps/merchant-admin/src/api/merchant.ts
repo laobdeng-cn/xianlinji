@@ -14,7 +14,7 @@ import {
   type WechatShopProduct, type WechatShopProductPage, type ShopLiveCandidate, type ShopLiveLookup,
 } from './live'
 import { reactive } from 'vue'
-import type { Page, Product, Store } from './catalog'
+import type { Page, Product, ProductSpec, Store } from './catalog'
 import type { MerchantShippingStatus, ShippingProvider } from './shipping'
 import type { ShipmentBatches, TraceBatch } from './productTrace'
 import type { PullShopTrade, ShopOrderDetail, ShopSyncProgress, ShopTradeKind, ShopTradePage, ShopTradeStore } from './wechatShopTrade'
@@ -32,7 +32,14 @@ export interface MerchantStore extends Store {
   uploaded_logo?: boolean
   uploaded_cover?: boolean
 }
-export type StoreProfileUpdate = Pick<Store, 'description' | 'province' | 'city' | 'district' | 'address_line'>
+export type StoreProfileUpdate = Pick<
+  Store,
+  'description' | 'province' | 'city' | 'district' | 'address_line' | 'concierge_name' | 'concierge_wechat' | 'concierge_phone'
+>
+export interface ProductSpecInput {
+  label: string; sku: string; unit: string; price: string; list_price: string | null
+  stock_quantity: number; sort_order: number; is_default: boolean; is_active: boolean
+}
 export type StoreImageKind = 'cover' | 'logo'
 export type QualificationStatus = 'unverified' | 'pending' | 'approved' | 'rejected'
 export interface MerchantProfile { user_id: string; email: string; merchant_id: string; business_name: string; qualification_status: QualificationStatus; stores: MerchantStore[] }
@@ -106,6 +113,10 @@ export interface DeliveryWindow { id: string; starts_at: string; ends_at: string
 export interface DeliverySlot extends DeliveryWindow { capacity: number; enabled: boolean; booked: number }
 export interface DeliveryRule {
   enabled: boolean; province: string; city: string; districts: string[]; fee: string
+  free_shipping_threshold?: string | null
+  express_enabled?: boolean
+  express_fee?: string
+  express_free_threshold?: string | null
 }
 export interface MerchantDelivery { rule: DeliveryRule | null; slots: DeliverySlot[] }
 
@@ -123,6 +134,18 @@ export interface MerchantOrderLine {
   fulfillment_quantity: number
   unit_price: string; line_total: string; live_session_id?: string | null
 }
+export interface MerchantOrderReconciliation {
+  goods_cents: number
+  coupon_cents: number
+  points_cents: number
+  delivery_cents: number
+  charged_cents: number
+  paid_cents: number
+  refunded_cents: number
+  net_cents: number
+  pending_refunds: number
+  needs_review: boolean
+}
 export interface MerchantOrder {
   id: string; consumer_order_id: string; store_id: string; store_name: string
   status: string; subtotal_amount: string; created_at: string
@@ -136,6 +159,7 @@ export interface MerchantOrder {
   recipient: { name: string; phone: string; address: string; buyer_note: string | null } | null
   logistics: LogisticsMilestone[]; after_sale: AfterSaleRequest | null
   after_sales: AfterSaleRequest[]; after_sale_count: number; shipment_blocked: boolean
+  reconciliation?: MerchantOrderReconciliation | null
   items: MerchantOrderLine[]
 }
 export const orderStatuses = {
@@ -282,6 +306,13 @@ export const merchantApi = {
   },
   adjustStock: (id: string, data: { request_id: string; delta: number; reason: string }) => request<Movement>(`/products/${id}/inventory`, { method: 'POST', body: JSON.stringify(data) }),
   movements: (id: string) => request<Page<Movement>>(`/products/${id}/inventory?limit=30`),
+  productSpecs: (productId: string) => request<ProductSpec[]>(`/products/${productId}/specs`),
+  createProductSpec: (productId: string, data: ProductSpecInput) =>
+    request<ProductSpec>(`/products/${productId}/specs`, { method: 'POST', body: JSON.stringify(data) }),
+  updateProductSpec: (productId: string, specId: string, data: Partial<ProductSpecInput>) =>
+    request<ProductSpec>(`/products/${productId}/specs/${specId}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteProductSpec: (productId: string, specId: string) =>
+    request<void>(`/products/${productId}/specs/${specId}`, { method: 'DELETE' }),
   orders: (params: { limit?: number; offset?: number; status?: OrderFilter; q?: string; liveSessionId?: string } = {}) => {
     const query = new URLSearchParams({ limit: String(params.limit ?? 100), offset: String(params.offset ?? 0) })
     if (params.status) query.set('status', params.status)

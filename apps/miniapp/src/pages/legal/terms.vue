@@ -71,13 +71,13 @@ onShow(() => { signedIn.value = isLoggedIn() })
 </script>
 
 <style scoped>
-.terms-page { --ui-header-background: #f9fcfa; min-height: 100vh; background: #f3f7f5; color: #151d18; }
-.terms-content { position: relative; padding: 0 var(--ui-gutter) calc(18px + var(--ui-safe-bottom)); }
-.document-card { padding: var(--ui-card-pad); border-radius: 18px; background: #fff; box-shadow: 0 5px 18px #20443008; }
-.document-title { display: block; color: #141e17; font-size: clamp(21px, 5.8vw, 30px); font-weight: 850; line-height: 1.25; }
-.document-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 8px; color: #56645d; font-size: 12px; }
-.privacy-link { display: flex; align-items: center; gap: 4px; min-height: 36px; margin: 2px 0 0; padding: 0; border: 0; background: transparent; color: #21662a; font-size: 14px; line-height: 1.4; font-weight: 750; text-align: left; }
+.terms-page { --ui-header-background: #f5f5f7; min-height: 100vh; background: #f5f5f7; color: #18181b; }
+.terms-content { position: relative; padding: 8px var(--ui-gutter) calc(18px + var(--ui-safe-bottom)); }
+.document-card { padding: var(--ui-card-pad); border-radius: 16px; border: 1px solid #ececf0; background: #fff; box-shadow: 0 2px 10px rgba(24, 24, 27, 0.04); }
+.document-title { display: block; color: #18181b; font-size: clamp(20px, 5.4vw, 28px); font-weight: 800; line-height: 1.25; }
+.document-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 8px; color: #6b7280; font-size: 12px; }
+.privacy-link { display: flex; align-items: center; gap: 4px; min-height: 44px; margin: 4px 0 0; padding: 0; border: 0; background: transparent; color: #dc2430; font-size: 14px; line-height: 1.4; font-weight: 700; text-align: left; }
 .privacy-link::after { border: 0; }
 .document-body { display: block; margin-top: 16px; font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
-.document-state { display: block; margin: 14px 0; color: #526457; }
+.document-state { display: block; margin: 14px 0; color: #6b7280; }
 </style>

@@ -35,10 +35,10 @@ async function submit() {
 
 <template>
   <main class="login-page merchant-login">
-    <section class="merchant-login-visual" aria-label="鲜邻集商家中心">
+    <section class="merchant-login-visual" aria-label="自戎贡耕商家中心">
       <div class="merchant-login-brand">
         <span class="brand-icon"><AppIcon name="basket" :size="20" /></span>
-        <strong>鲜邻集</strong>
+        <strong>自戎贡耕</strong>
       </div>
       <div class="merchant-login-intro">
         <span class="merchant-login-badge">本地农产品电商 · 产地直供</span>
@@ -57,7 +57,7 @@ async function submit() {
         <div class="form-brand">
           <span class="brand-icon"><AppIcon name="basket" :size="20" /></span>
           <div>
-            <strong>鲜邻集</strong>
+            <strong>自戎贡耕</strong>
             <small>商家中心</small>
           </div>
         </div>

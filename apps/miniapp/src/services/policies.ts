@@ -13,5 +13,5 @@ export function openNativePrivacy() {
     return
   }
   // #endif
-  showPrivacyNotice('请在微信小程序内查看鲜邻集的隐私保护指引。')
+  showPrivacyNotice('请在微信小程序内查看自戎贡耕的隐私保护指引。')
 }

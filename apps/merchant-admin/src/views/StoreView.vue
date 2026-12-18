@@ -16,7 +16,10 @@ const error = ref('')
 const notice = ref('')
 const pictures = ref<Partial<Record<StoreImageKind, string>>>({})
 const queued = ref<Partial<Record<StoreImageKind, { file: File; url: string }>>>({})
-const form = ref<StoreProfileUpdate>({ description: '', province: '', city: '', district: '', address_line: '' })
+const form = ref<StoreProfileUpdate>({
+  description: '', province: '', city: '', district: '', address_line: '',
+  concierge_name: '', concierge_wechat: '', concierge_phone: '',
+})
 const isPublic = computed(() => selected.value?.status === 'active' && merchantSession.profile?.qualification_status === 'approved')
 let previewSequence = 0
 
@@ -55,8 +58,8 @@ watch(selectedId, () => {
   notice.value = ''
   const store = selected.value
   if (!store) return
-  const { description, province, city, district, address_line } = store
-  form.value = { description, province, city, district, address_line }
+  const { description, province, city, district, address_line, concierge_name, concierge_wechat, concierge_phone } = store
+  form.value = { description, province, city, district, address_line, concierge_name: concierge_name ?? '', concierge_wechat: concierge_wechat ?? '', concierge_phone: concierge_phone ?? '' }
   void loadPictures(store)
 })
 
@@ -192,6 +195,9 @@ onUnmounted(() => {
             <label class="form-field"><span>区县</span><input v-model="form.district" maxlength="80" placeholder="如 渝北区" /></label>
             <label class="form-field"><span>农场地址</span><input v-model="form.address_line" maxlength="255" placeholder="填写可公开展示的经营地址" /></label>
             <label class="form-field form-field--wide"><span>农场故事</span><textarea v-model="form.description" rows="6" maxlength="5000" placeholder="介绍农场、主要农产和种植特点" /></label>
+            <label class="form-field"><span>专属会员管家称呼</span><input v-model="form.concierge_name" maxlength="60" placeholder="如 自戎贡耕 · 专属会员管家" /></label>
+            <label class="form-field"><span>专属管家微信号（一键复制）</span><input v-model="form.concierge_wechat" maxlength="64" placeholder="如 ZRGG_VIP_01" /></label>
+            <label class="form-field"><span>专属管家热线</span><input v-model="form.concierge_phone" maxlength="32" placeholder="如 400-880-2026" /></label>
           </div>
           <div class="farm-form-actions">
             <RouterLink class="text-link" to="/delivery-settings">管理配送范围</RouterLink>

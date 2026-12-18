@@ -12,7 +12,7 @@
       <view class="nearby-hero-copy">
         <view class="nearby-brand">
           <MarketIcon name="leaf" :size="28" />
-          <text>鲜邻集</text>
+          <text>自戎贡耕</text>
         </view>
         <text class="nearby-title">本地农场</text>
         <text class="nearby-caption">产地直达 · 新鲜安心</text>
@@ -129,7 +129,7 @@
         </button>
       </view>
     </view>
-    <BottomNav current="nearby" />
+    <BottomNav current="home" home-style :cart-badge="cartItems" />
   </view>
 </template>
 
@@ -143,6 +143,7 @@ import MarketProduct from '@/components/MarketProduct.vue'
 import StoreMedia from '@/components/StoreMedia.vue'
 import { fetchProducts, fetchStores, type Product, type Store } from '@/services/api'
 import { readBrowseRegion, regionLabel, regionPage, type BrowseRegion } from '@/services/browse-region'
+import { cartCount } from '@/services/cart'
 import { storefrontCover } from '@/services/storefront-media'
 
 const STORE_PAGE_SIZE = 20
@@ -162,6 +163,7 @@ const loading = ref(true)
 const loadingMore = ref(false)
 const error = ref('')
 const total = ref(0)
+const cartItems = ref(0)
 
 let requestId = 0
 let lastSavedRegionKey = ''
@@ -292,6 +294,7 @@ onLoad(() => {
 })
 
 onShow(() => {
+  cartItems.value = cartCount()
   const current = readBrowseRegion()
   const nextKey = regionKey(current)
   if (regionConfirmed || nextKey !== lastSavedRegionKey) {
@@ -317,8 +320,8 @@ onPullDownRefresh(async () => {
 /* Page shell — do not set padding-bottom so .ui-tab-page reserves BottomNav */
 .nearby-page {
   min-height: 100%;
-  background: #f6faf4;
-  color: #182a1e;
+  background: #f5f5f7;
+  color: #18181b;
   box-sizing: border-box;
 }
 
@@ -328,7 +331,7 @@ onPullDownRefresh(async () => {
   width: 100%;
   height: 144px;
   overflow: hidden;
-  background: linear-gradient(135deg, #e7f3e0 0%, #cce5be 58%, #9ec889 100%);
+  background: linear-gradient(135deg, #fff1f2 0%, #ffe4e6 58%, #fecdd3 100%);
 }
 .nearby-hero-photo {
   position: absolute;
@@ -353,10 +356,10 @@ onPullDownRefresh(async () => {
   pointer-events: none;
   background: linear-gradient(
     90deg,
-    rgba(255, 255, 255, 0.92) 0%,
-    rgba(246, 252, 242, 0.84) 38%,
-    rgba(246, 252, 242, 0.42) 64%,
-    rgba(246, 252, 242, 0) 88%
+    rgba(255, 255, 255, 0.94) 0%,
+    rgba(255, 255, 255, 0.84) 38%,
+    rgba(255, 255, 255, 0.42) 64%,
+    rgba(255, 255, 255, 0) 88%
   );
 }
 .nearby-hero-copy {
@@ -374,7 +377,7 @@ onPullDownRefresh(async () => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: #1f7a30;
+  color: #dc2430;
   font-size: 13px;
   font-weight: 700;
   line-height: 1.2;
@@ -383,7 +386,7 @@ onPullDownRefresh(async () => {
 .nearby-title {
   display: block;
   margin-top: 4px;
-  color: #156d24;
+  color: #18181b;
   font-size: 24px;
   font-weight: 800;
   line-height: 1.18;
@@ -393,34 +396,32 @@ onPullDownRefresh(async () => {
 .nearby-caption {
   display: block;
   margin-top: 6px;
-  color: #256832;
+  color: #52525b;
   font-size: 12px;
   font-weight: 600;
   line-height: 1.35;
 }
 
-/* Main white-to-pale-green content surface overlapping bottom of hero */
 .farm-list {
   position: relative;
   z-index: 2;
   margin-top: -12px;
   padding: 12px var(--ui-gutter, 12px) 16px;
   border-radius: 16px 16px 0 0;
-  background: linear-gradient(180deg, #ffffff 0%, #f8fbf6 96px, #f5f9f2 100%);
+  background: #f5f5f7;
   box-sizing: border-box;
 }
 
-/* Region strip: green pin, wrapping region copy (no clipping), right switch CTA */
 .farm-region {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 44px;
   padding: 8px 10px 8px 12px;
-  border: 1px solid #e1edd9;
+  border: 1px solid #ececf0;
   border-radius: 12px;
-  background: #f1f7ee;
-  box-shadow: 0 2px 8px rgba(24, 62, 34, 0.04);
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(24, 24, 27, 0.04);
   box-sizing: border-box;
 }
 .farm-region-icon {
@@ -430,7 +431,7 @@ onPullDownRefresh(async () => {
   justify-content: center;
   width: 20px;
   height: 20px;
-  color: #169830;
+  color: #dc2430;
 }
 .farm-region-copy {
   flex: 1;
@@ -442,7 +443,7 @@ onPullDownRefresh(async () => {
 }
 .farm-region-label {
   flex: none;
-  color: #637467;
+  color: #6b7280;
   font-size: 12px;
   font-weight: 500;
   line-height: 1.4;
@@ -450,7 +451,7 @@ onPullDownRefresh(async () => {
 }
 .farm-region-value {
   min-width: 0;
-  color: #16261b;
+  color: #18181b;
   font-size: 13px;
   font-weight: 700;
   line-height: 1.4;
@@ -464,13 +465,13 @@ onPullDownRefresh(async () => {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: 32px;
+  min-height: 36px;
   margin: 6px 0 0;
-  padding: 4px 10px;
-  border: 1px solid #d6e6cf;
+  padding: 4px 12px;
+  border: 1px solid #fecdd3;
   border-radius: 999px;
   background: #ffffff;
-  color: #1c6e2f;
+  color: #dc2430;
   font-size: 12px;
   font-weight: 600;
   line-height: 1.25;
@@ -491,7 +492,7 @@ onPullDownRefresh(async () => {
   border-left: 1px solid #dbe7d6;
   border-radius: 0;
   background: transparent;
-  color: #158d2e;
+  color: #dc2430;
   font-size: 13px;
   font-weight: 700;
   line-height: 1.3;
@@ -552,7 +553,7 @@ onPullDownRefresh(async () => {
   padding: 0 14px;
   border: 0;
   border-radius: 10px;
-  background: #189130;
+  background: #dc2430;
   color: #ffffff;
   font-size: 13px;
   font-weight: 700;
@@ -594,7 +595,7 @@ onPullDownRefresh(async () => {
   flex-direction: column;
   gap: 10px;
   padding: 12px;
-  border: 1px solid #e3ece0;
+  border: 1px solid #ececf0;
   border-radius: 16px;
   background: #ffffff;
   box-shadow: 0 3px 12px rgba(24, 62, 34, 0.05);
@@ -650,8 +651,8 @@ onPullDownRefresh(async () => {
   gap: 3px;
   padding: 2px 6px;
   border-radius: 999px;
-  background: #edf4e4;
-  color: #216134;
+  background: #fff1f2;
+  color: #dc2430;
   font-size: 11px;
   font-weight: 600;
   line-height: 1.2;
@@ -690,7 +691,7 @@ onPullDownRefresh(async () => {
   padding: 4px 0 4px 6px;
   border: 0;
   background: transparent;
-  color: #158d2e;
+  color: #dc2430;
   font-size: 12px;
   font-weight: 700;
   line-height: 1.3;
@@ -741,7 +742,7 @@ onPullDownRefresh(async () => {
   border: 0;
   border-radius: 999px;
   background: transparent;
-  color: #158d2e;
+  color: #dc2430;
   font-size: 14px;
   font-weight: 700;
   line-height: 1.3;
@@ -755,7 +756,7 @@ onPullDownRefresh(async () => {
   width: 100%;
   min-height: var(--ui-tap, 44px);
   margin-top: 2px;
-  border: 1px solid #dfebd8;
+  border: 1px solid #ececf0;
   border-radius: 14px;
   background: #ffffff;
   box-sizing: border-box;
@@ -763,7 +764,7 @@ onPullDownRefresh(async () => {
 .farm-list-action.farm-more {
   width: 100%;
   padding: 0 16px;
-  border: 1px solid #dfebd8;
+  border: 1px solid #ececf0;
   border-radius: 14px;
   background: #ffffff;
 }
@@ -817,7 +818,7 @@ onPullDownRefresh(async () => {
   padding: 0 6px;
   border: 2px solid #ffffff;
   border-radius: 999px;
-  background: #189130;
+  background: #dc2430;
   color: #ffffff;
   font-size: 13px;
   font-weight: 800;
@@ -854,7 +855,7 @@ onPullDownRefresh(async () => {
   padding: 0 24px;
   border: 0;
   border-radius: 999px;
-  background: #14962b;
+  background: #dc2430;
   color: #ffffff;
   font-size: 16px;
   font-weight: 700;
@@ -864,7 +865,7 @@ onPullDownRefresh(async () => {
   cursor: pointer;
 }
 .farm-primary:active {
-  background: #107d23;
+  background: #b91c1c;
 }
 
 /* Silent pale gray skeleton cards (no animation) */

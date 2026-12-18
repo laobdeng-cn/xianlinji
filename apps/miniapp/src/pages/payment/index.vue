@@ -434,7 +434,7 @@ const displayStores = computed<DisplayStore[]>(() => {
     return stores.value.map(store => ({
       id: store.id,
       store_id: store.store_id,
-      store_name: store.store_name || '鲜邻集优选官方店',
+      store_name: store.store_name || '自戎贡耕优选官方店',
       items: store.items.map(item => ({
         id: item.id,
         product_id: item.product_id,
@@ -449,11 +449,11 @@ const displayStores = computed<DisplayStore[]>(() => {
   return [{
     id: 'fallback',
     store_id: '',
-    store_name: '鲜邻集优选官方店',
+    store_name: '自戎贡耕优选官方店',
     items: [{
       id: order.value.id,
       product_id: '',
-      name: '鲜邻集订单商品',
+      name: '自戎贡耕订单商品',
       unit: '标准规格',
       unit_price: order.value.total_amount,
       quantity: 1,
@@ -579,7 +579,7 @@ function makeDemo(
       {
         id: 'demo-store-order-1',
         store_id: 'pilot-farm',
-        store_name: '鲜邻集优选官方旗舰店',
+        store_name: '自戎贡耕优选官方旗舰店',
         status: orderStatus,
         subtotal_amount: '98.00',
         coupon_discount: 3000,

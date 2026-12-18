@@ -257,7 +257,13 @@ onMounted(()=>{
 
       <p v-if="error" class="error" role="alert">{{error}}</p>
       <p v-if="report && !loading && !canExportOverview" class="hint">更新数据后可导出当前筛选范围的全平台每日 CSV。</p>
-      <div v-if="loading && !report" class="empty-message">正在统计订单、库存和售后数据…</div>
+      <div v-if="loading && !report" class="panel" style="padding: 18px;" role="status" aria-label="正在统计订单、库存和售后数据">
+        <div class="skeleton-stack">
+          <div class="skeleton-row" style="height: 72px; width: 100%" />
+          <div class="skeleton-row" style="height: 180px; width: 100%" />
+          <div class="skeleton-row" style="height: 96px; width: 92%" />
+        </div>
+      </div>
       <template v-if="report">
         <div class="report-meta">
           <span><strong>{{report.window.start}}</strong> — <strong>{{report.window.end}}</strong> · 北京时间</span>

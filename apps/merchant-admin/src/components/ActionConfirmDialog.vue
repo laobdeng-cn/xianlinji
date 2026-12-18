@@ -62,5 +62,5 @@ defineExpose({ ask })
 h2 { margin:0; font-size:19px; }
 p { font-size:14px; color:#666666; line-height:1.7; margin:12px 0 20px; }
 footer { display:flex; flex-wrap:wrap; gap:9px; justify-content:flex-end; }
-.confirm-dialog .destructive { background:#873e2e; border-color:#873e2e; }
+.confirm-dialog .destructive { background:var(--danger, #dc2430); border-color:var(--danger, #dc2430); }
 </style>

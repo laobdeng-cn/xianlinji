@@ -27,7 +27,7 @@
   background: transparent;
 }
 
-/* 顶部悬浮返回按钮 */
+/* 顶部悬浮返回按钮（滚动后平滑切为白底顶栏，避免遮挡内容） */
 .float-nav {
   position: fixed;
   top: 0;
@@ -37,16 +37,28 @@
   max-width: 760px;
   margin: 0 auto;
   pointer-events: none;
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.float-nav--solid {
+  pointer-events: auto;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid #ededf0;
+  box-shadow: 0 4rpx 14rpx rgba(0, 0, 0, 0.04);
 }
 
 .float-nav-bar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
   padding: 0 24rpx;
 }
 
 .float-back {
   pointer-events: auto;
+  flex: none;
   width: 64rpx;
   height: 64rpx;
   padding: 0;
@@ -56,6 +68,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: background-color 0.2s ease;
+}
+
+.float-back--solid {
+  background: transparent;
 }
 
 .back-chevron {
@@ -65,6 +82,28 @@
   border-bottom: 3.5rpx solid #ffffff;
   transform: rotate(45deg);
   margin-left: 6rpx;
+}
+
+.back-chevron--solid {
+  border-color: #1f1f24;
+}
+
+.float-nav-title {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #1a1a1a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.float-nav-spacer {
+  flex: none;
+  width: 64rpx;
+  height: 64rpx;
 }
 
 /* 1:1 全宽主图轮播 */
@@ -1137,4 +1176,140 @@
 .coupon-claim-btn.is-claimed {
   background: #f1f2f5;
   color: #8c8c8c;
+}
+
+/* Phase 2: Multi-SKU Spec Picker & Traceability Archive */
+.sku-picker {
+  margin: 12px 0 6px;
+}
+.sku-picker-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.sku-picker-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #18181b;
+}
+.sku-picker-chosen {
+  font-size: 12px;
+  color: #dc2430;
+  font-weight: 600;
+}
+.sku-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sku-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1px solid #e5e7eb;
+  background: #f9fafb;
+  color: #374151;
+  font-size: 12px;
+  line-height: 1.25;
+}
+.sku-chip--active {
+  border-color: #dc2430;
+  background: #fff1f2;
+  color: #dc2430;
+}
+.sku-chip--sold {
+  opacity: 0.45;
+}
+.sku-chip-label {
+  font-weight: 600;
+}
+.sku-chip-price {
+  font-weight: 700;
+}
+.trace-archive-card {
+  background: linear-gradient(155deg, #1b1714 0%, #272019 100%);
+  border: 1px solid rgba(232, 195, 130, 0.34);
+  color: #f8f1e5;
+  padding: 14px 15px;
+}
+.trace-archive-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.trace-archive-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.trace-archive-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #e8c382;
+}
+.trace-archive-kicker {
+  font-size: 12px;
+  font-weight: 700;
+  color: #f5d8a2;
+  letter-spacing: 0.04em;
+}
+.trace-archive-verified {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(21, 128, 61, 0.24);
+  color: #86efac;
+}
+.trace-archive-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  margin-bottom: 8px;
+}
+.trace-archive-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.trace-archive-cell--wide {
+  grid-column: 1 / -1;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+.trace-archive-label {
+  font-size: 11px;
+  color: rgba(248, 241, 229, 0.62);
+}
+.trace-archive-val {
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff8ed;
+  line-height: 1.35;
+}
+.trace-mono {
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: #f5d8a2;
+  white-space: nowrap;
+}
+.trace-archive-story {
+  display: block;
+  font-size: 12px;
+  line-height: 1.55;
+  color: rgba(248, 241, 229, 0.8);
 }

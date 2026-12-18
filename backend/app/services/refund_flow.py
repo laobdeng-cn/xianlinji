@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.after_sales import AfterSaleRequest
-from app.models.order import ConsumerOrder
+from app.models.order import ConsumerOrder, MerchantOrder
 from app.models.refund import RefundEvent, RefundRecord
 from app.services.affiliate import reverse_refunded_commission
 from app.services.affiliate_settlement import lock_child_promoters
@@ -39,7 +39,7 @@ def refund_snapshot(db: Session, row: RefundRecord | None) -> dict | None:
         "verified_at": row.verified_at,
         "events": [{"id": e.id, "source": e.source, "action": e.action,
                     "created_at": e.created_at} for e in events],
-        "funds_settled": row.state == "succeeded",
+        "funds_settled": row.state == "succeeded" and row.verified_at is not None,
     }
 
 
@@ -64,7 +64,15 @@ def apply_refund_evidence(db: Session, record: RefundRecord, order: ConsumerOrde
         return False
     state = data.get("refund_status" if source == "callback" else "status")
     amount = data.get("amount")
-    if (state not in PROVIDER_STATES
+    claim = db.get(AfterSaleRequest, record.after_sale_request_id)
+    child = db.get(MerchantOrder, claim.merchant_order_id) if claim else None
+    if (not isinstance(state, str) or state not in PROVIDER_STATES
+            or order.status != "paid" or not order.paid_at
+            or record.consumer_order_id != order.id or child is None or child.consumer_order_id != order.id
+            or record.original_transaction_id != order.wx_transaction_id
+            or record.total_cents != order.total_amount * 100
+            or record.refund_cents != claim.requested_amount * 100
+            or claim.requested_amount > child.charge_amount
             or data.get("out_refund_no") != record.out_refund_no
             or data.get("transaction_id") != record.original_transaction_id
             or data.get("out_trade_no") != order.id.hex
@@ -97,23 +105,21 @@ def apply_refund_evidence(db: Session, record: RefundRecord, order: ConsumerOrde
         record.wx_accepted_at = provider_time(data.get("create_time"))
     if (source == "query" and record.state == target
             and record.wx_refund_id == wx_refund_id
+            and (target != "succeeded" or record.verified_at is not None)
             and record.exception_code is None):
         # Polling the same verified status must not inflate the audit trail.
         # Provider callback event IDs are still logged individually.
         return True
     record.wx_refund_id = wx_refund_id
     record.state = target
-    if target == "succeeded":
-        if record.verified_at is None:
-            record.verified_at = datetime.now(timezone.utc)
-            claim = db.get(AfterSaleRequest, record.after_sale_request_id)
-            if claim is not None:
-                lock_child_promoters(db, claim.merchant_order_id)
-                reverse_refunded_commission(db, order.id, record.after_sale_request_id, record.refund_cents)
-                db.flush()
-                reconcile_refund_points(db, order, claim)
-                sale_message(db, order, claim, "settled", "退款已完成", f"支付渠道已确认退款 ¥{claim.requested_amount}。")
-                enqueue_shipping_report(db, order)
+    if target == "succeeded" and record.verified_at is None:
+        record.verified_at = datetime.now(timezone.utc)
+        lock_child_promoters(db, claim.merchant_order_id)
+        reverse_refunded_commission(db, order.id, record.after_sale_request_id, record.refund_cents)
+        db.flush()
+        reconcile_refund_points(db, order, claim)
+        sale_message(db, order, claim, "settled", "退款已完成", f"支付渠道已确认退款 ¥{claim.requested_amount}。")
+        enqueue_shipping_report(db, order)
     record.exception_code = None
     add_refund_event(db, record, source, target, actor, event_id)
     return True

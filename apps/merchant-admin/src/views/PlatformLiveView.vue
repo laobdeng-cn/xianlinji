@@ -58,7 +58,7 @@ async function open(id: string) {
   <div class="page-flow platform-live">
     <header class="page-heading">
       <div><RouterLink to="/platform-review" class="text-link">‹ 平台审核中心</RouterLink><h1>直播场次报表</h1>
-      <p>查看每场直播的鲜邻集站内成交及已归因的微信小店成交。</p></div>
+      <p>查看每场直播的自戎贡耕站内成交及已归因的微信小店成交。</p></div>
       <div v-if="platformSession.token" class="compare-actions">
         <RouterLink class="text-link" to="/platform-live/shop-comparison">跨场次对比</RouterLink>
         <button type="button" class="outline-button" :disabled="busy" @click="load()">刷新</button>

@@ -1,0 +1,16 @@
+services:
+  api:
+    environment:
+      XIANLINJI_STOREFRONT_PREVIEW_PASSCODE: "${PREVIEW_PASSCODE:-}"
+      CONSUMER_ONBOARDING_ENABLED: "true"
+      CONSUMER_MEMBERSHIP_OPEN_ENABLED: "true"
+      CONSUMER_POINTS_ENABLED: "true"
+    volumes:
+      - ../backend/app/scripts/storefront_test_login.py:/srv/xianlinji/app/scripts/storefront_test_login.py:ro
+  mediamtx:
+    environment:
+      MTX_WEBRTCADDITIONALHOSTS: "127.0.0.1,${LAN_HOST_IP:-127.0.0.1}"
+    ports: !override
+      - "127.0.0.1:${PILOT_RTMP_PORT:-1935}:1935"
+      - "0.0.0.0:${PILOT_WEBRTC_PORT:-8189}:8189/udp"
+      - "0.0.0.0:${PILOT_WEBRTC_PORT:-8189}:8189/tcp"

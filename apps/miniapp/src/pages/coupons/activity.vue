@@ -372,11 +372,11 @@ onShow(() => {
 })
 // #ifdef MP-WEIXIN
 onShareAppMessage(() => ({
-  title: coupon.value ? `鲜邻集领券 · ${coupon.value.title}` : '鲜邻集优惠券活动',
+  title: coupon.value ? `自戎贡耕领券 · ${coupon.value.title}` : '自戎贡耕优惠券活动',
   path: '/pages/coupons/activity?id=' + encodeURIComponent(couponId.value),
 }))
 onShareTimeline(() => ({
-  title: coupon.value ? `鲜邻集领券 · ${coupon.value.title}` : '鲜邻集优惠券活动',
+  title: coupon.value ? `自戎贡耕领券 · ${coupon.value.title}` : '自戎贡耕优惠券活动',
   query: 'id=' + encodeURIComponent(couponId.value),
 }))
 // #endif

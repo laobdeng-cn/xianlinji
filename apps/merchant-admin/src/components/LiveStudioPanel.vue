@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import Hls from 'hls.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import ActionConfirmDialog from './ActionConfirmDialog.vue'
 import { money } from '../api/catalog'
 import {
   liveStreamModeLabels,
   type LiveCommentItem,
   type LiveCouponOption,
   type LiveDetail,
+  type LivePlaybackDescriptor,
   type MerchantRoomState,
 } from '../api/live'
 import { merchantApi } from '../api/merchant'
+import { pushToast } from '../utils/toast'
 
 const props = defineProps<{ detail: LiveDetail }>()
 const emit = defineEmits<{ featuredChanged: [productId: string | null] }>()
@@ -30,16 +32,48 @@ const localCamEl = ref<HTMLVideoElement | null>(null)
 const broadcasting = ref(false)
 const broadcastError = ref('')
 const copiedKey = ref('')
+const confirmDialog = ref<InstanceType<typeof ActionConfirmDialog> | null>(null)
+
+const WS_HEARTBEAT_MS = 20000
+const WS_RECONNECT_BASE_MS = 1000
+const WS_RECONNECT_MAX_MS = 15000
+
+interface LivePublicRoomSnapshot {
+  session_id?: string
+  status?: MerchantRoomState['status']
+  stream_mode?: MerchantRoomState['stream_mode']
+  stream_online?: boolean
+  playback?: LivePlaybackDescriptor | null
+  viewer_count?: number
+  like_count?: number
+  featured_product_id?: string | null
+  active_coupon?: LiveCouponOption | null
+  pinned_comment?: LiveCommentItem | null
+  comments?: LiveCommentItem[]
+}
 
 let ws: WebSocket | null = null
 let wsHeartbeat: number | undefined
-let hls: Hls | null = null
+let wsReconnectTimer: number | undefined
+let wsReconnectAttempts = 0
+let wsSeq = 0
+let wsManuallyClosed = false
+let roomLoadSeq = 0
+let actionSeq = 0
+let unmounted = false
+let hls: { destroy: () => void } | null = null
+let hlsSeq = 0
 let peerConn: RTCPeerConnection | null = null
 let localStream: MediaStream | null = null
 
 const hlsUrl = computed(() => state.value?.playback.hls_url || state.value?.stream_config.hls_url || null)
 const streamOnline = computed(() => Boolean(state.value?.stream_online || broadcasting.value))
 const mutedSet = computed(() => new Set(state.value?.muted_user_ids ?? []))
+const wsStatusLabel = computed(() => {
+  if (props.detail.status === 'draft') return '预告发布后连接'
+  if (props.detail.status === 'ended') return '实时通道已关闭'
+  return wsConnected.value ? '实时通道已连' : '实时通道重连中'
+})
 
 function couponLabel(c: LiveCouponOption): string {
   const min = (c.minimum_cents / 100).toFixed(0)
@@ -61,57 +95,217 @@ async function copyText(text: string, label: string) {
   }
 }
 
-function attachPreview() {
+function safePlay(video: HTMLVideoElement) {
+  try {
+    const result = video.play?.()
+    if (result && typeof result.catch === 'function') {
+      void result.catch(() => {})
+    }
+  } catch {
+    // Ignore autoplay restrictions
+  }
+}
+
+async function attachPreview() {
+  if (broadcasting.value) return
   destroyHls()
   const video = previewEl.value
   const src = hlsUrl.value
-  if (!video || !src || !state.value?.stream_online || broadcasting.value) return
-  if (Hls.isSupported()) {
-    hls = new Hls({ lowLatencyMode: true, liveSyncDurationCount: 2 })
-    hls.loadSource(src)
-    hls.attachMedia(video)
-    hls.on(Hls.Events.MANIFEST_PARSED, () => { void video.play().catch(() => {}) })
-  } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-    video.src = src
-    void video.play().catch(() => {})
+  const sessionId = props.detail.id
+  if (!video || !src || !state.value?.stream_online) return
+  const seq = ++hlsSeq
+  try {
+    const { default: Hls } = await import('hls.js/light')
+    if (unmounted || seq !== hlsSeq || props.detail.id !== sessionId || broadcasting.value) return
+    if (Hls.isSupported()) {
+      const instance = new Hls({ lowLatencyMode: true, liveSyncDurationCount: 2 })
+      hls = instance
+      instance.loadSource(src)
+      instance.attachMedia(video)
+      instance.on(Hls.Events.MANIFEST_PARSED, () => { safePlay(video) })
+    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.src = src
+      safePlay(video)
+    }
+  } catch {
+    if (unmounted || seq !== hlsSeq || props.detail.id !== sessionId || broadcasting.value) return
+    if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.src = src
+      safePlay(video)
+    }
   }
 }
 
 function destroyHls() {
+  hlsSeq += 1
   if (hls) {
     hls.destroy()
     hls = null
   }
 }
 
-function closeWs() {
-  if (wsHeartbeat) clearInterval(wsHeartbeat)
-  wsHeartbeat = undefined
+function clearWsHeartbeat() {
+  if (wsHeartbeat !== undefined) {
+    window.clearInterval(wsHeartbeat)
+    wsHeartbeat = undefined
+  }
+}
+
+function clearWsReconnectTimer() {
+  if (wsReconnectTimer !== undefined) {
+    window.clearTimeout(wsReconnectTimer)
+    wsReconnectTimer = undefined
+  }
+}
+
+function isWsAllowedStatus(status?: string): boolean {
+  return status !== 'draft' && status !== 'ended'
+}
+
+function shouldReconnectOnClose(ev?: CloseEvent): boolean {
+  if (!ev) return true
+  if (ev.wasClean === false) return true
+  return ev.code === 0
+    || ev.code === 1001
+    || ev.code === 1005
+    || ev.code === 1006
+    || ev.code === 1011
+    || ev.code === 1012
+    || ev.code === 1013
+}
+
+function closeWs(manual = true) {
+  wsSeq += 1
+  if (manual) {
+    wsManuallyClosed = true
+    wsReconnectAttempts = 0
+  }
+  clearWsReconnectTimer()
+  clearWsHeartbeat()
   if (ws) {
-    ws.onclose = null
-    ws.close()
+    const oldWs = ws
     ws = null
+    oldWs.onopen = null
+    oldWs.onmessage = null
+    oldWs.onerror = null
+    oldWs.onclose = null
+    oldWs.close()
   }
   wsConnected.value = false
 }
 
-function connectWs() {
-  closeWs()
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  const url = `${proto}//${window.location.host}/api/v1/live/sessions/${encodeURIComponent(props.detail.id)}/ws`
-  try {
-    ws = new WebSocket(url)
-    ws.onopen = () => {
-      wsConnected.value = true
-      wsHeartbeat = window.setInterval(() => {
-        if (ws?.readyState === WebSocket.OPEN) ws.send('ping')
-      }, 20000)
+function scheduleWsReconnect(sessionId: string, seq: number) {
+  if (unmounted || wsManuallyClosed || seq !== wsSeq || props.detail.id !== sessionId || !isWsAllowedStatus(props.detail.status)) return
+  clearWsReconnectTimer()
+  const delay = Math.min(WS_RECONNECT_BASE_MS * 2 ** wsReconnectAttempts, WS_RECONNECT_MAX_MS)
+  wsReconnectAttempts += 1
+  wsReconnectTimer = window.setTimeout(() => {
+    wsReconnectTimer = undefined
+    if (unmounted || wsManuallyClosed || seq !== wsSeq || props.detail.id !== sessionId || !isWsAllowedStatus(props.detail.status)) return
+    connectWs(sessionId, { resetBackoff: false })
+  }, delay)
+}
+
+function applyPublicSnapshot(snapshot: LivePublicRoomSnapshot) {
+  if (!state.value) return
+  if (snapshot.session_id && snapshot.session_id !== props.detail.id) return
+
+  const prevOnline = state.value.stream_online
+  const prevHlsUrl = hlsUrl.value
+
+  if (snapshot.status) {
+    state.value.status = snapshot.status
+  }
+  if (snapshot.stream_mode) {
+    state.value.stream_mode = snapshot.stream_mode
+  }
+  if (typeof snapshot.viewer_count === 'number') {
+    state.value.viewer_count = snapshot.viewer_count
+  }
+  if (typeof snapshot.like_count === 'number') {
+    state.value.like_count = snapshot.like_count
+  }
+  if (Array.isArray(snapshot.comments)) {
+    state.value.comments = [...snapshot.comments]
+  }
+  if ('pinned_comment' in snapshot) {
+    state.value.pinned_comment = snapshot.pinned_comment ?? null
+  }
+  if ('featured_product_id' in snapshot) {
+    const nextFeatured = snapshot.featured_product_id ?? null
+    const changed = state.value.featured_product_id !== nextFeatured
+    state.value.featured_product_id = nextFeatured
+    if (changed) emit('featuredChanged', nextFeatured)
+  }
+  if ('active_coupon' in snapshot) {
+    const prevCouponId = state.value.active_coupon?.id ?? null
+    const nextCoupon = snapshot.active_coupon ?? null
+    state.value.active_coupon = nextCoupon
+    if (nextCoupon) {
+      selectedCouponId.value = nextCoupon.id
+    } else if (prevCouponId !== null) {
+      selectedCouponId.value = ''
     }
-    ws.onmessage = (ev) => {
+  }
+  if (snapshot.playback) {
+    state.value.playback = snapshot.playback
+    state.value.stream_online = typeof snapshot.stream_online === 'boolean'
+      ? snapshot.stream_online
+      : Boolean(snapshot.playback.stream_online)
+  } else if (typeof snapshot.stream_online === 'boolean') {
+    state.value.stream_online = snapshot.stream_online
+    state.value.playback = {
+      ...state.value.playback,
+      stream_online: snapshot.stream_online,
+    }
+  }
+
+  const nextOnline = state.value.stream_online
+  const nextHlsUrl = hlsUrl.value
+  if (!broadcasting.value && (prevOnline !== nextOnline || prevHlsUrl !== nextHlsUrl)) {
+    if (nextOnline) {
+      void nextTick(attachPreview)
+    } else {
+      destroyHls()
+    }
+  }
+}
+
+function connectWs(sessionId = props.detail.id, options: { resetBackoff?: boolean } = {}) {
+  if (unmounted || props.detail.id !== sessionId) return
+  if (!isWsAllowedStatus(props.detail.status)) {
+    closeWs()
+    return
+  }
+  closeWs(false)
+  wsManuallyClosed = false
+  if (options.resetBackoff) {
+    wsReconnectAttempts = 0
+  }
+  const seq = wsSeq
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+  const url = `${proto}//${window.location.host}/api/v1/live/sessions/${encodeURIComponent(sessionId)}/ws`
+  try {
+    const socket = new WebSocket(url)
+    ws = socket
+    socket.onopen = () => {
+      if (unmounted || socket !== ws || seq !== wsSeq || props.detail.id !== sessionId) return
+      wsConnected.value = true
+      wsReconnectAttempts = 0
+      clearWsHeartbeat()
+      wsHeartbeat = window.setInterval(() => {
+        const openState = typeof WebSocket !== 'undefined' && typeof WebSocket.OPEN === 'number' ? WebSocket.OPEN : 1
+        if (socket === ws && socket.readyState === openState) socket.send('ping')
+      }, WS_HEARTBEAT_MS)
+    }
+    socket.onmessage = (ev) => {
+      if (unmounted || socket !== ws || seq !== wsSeq || props.detail.id !== sessionId) return
       try {
         const msg = JSON.parse(ev.data)
         if (!state.value) return
-        if (msg.type === 'viewer_count') {
+        if (msg.type === 'init' && msg.state && typeof msg.state === 'object') {
+          applyPublicSnapshot(msg.state as LivePublicRoomSnapshot)
+        } else if (msg.type === 'viewer_count') {
           state.value.viewer_count = msg.viewer_count
         } else if (msg.type === 'like') {
           state.value.like_count = msg.like_count
@@ -131,38 +325,68 @@ function connectWs() {
         } else if (msg.type === 'stream_state' && msg.playback) {
           state.value.stream_online = Boolean(msg.playback.stream_online)
           state.value.playback = msg.playback
-          void nextTick(attachPreview)
+          if (!broadcasting.value) {
+            if (state.value.stream_online) {
+              void nextTick(attachPreview)
+            } else {
+              destroyHls()
+            }
+          }
         }
       } catch {
         // Ignore malformed frames
       }
     }
-    ws.onclose = () => {
+    socket.onerror = () => {
+      if (unmounted || socket !== ws || seq !== wsSeq) return
       wsConnected.value = false
     }
+    socket.onclose = (ev) => {
+      if (socket !== ws || seq !== wsSeq) return
+      ws = null
+      clearWsHeartbeat()
+      wsConnected.value = false
+      if (unmounted || wsManuallyClosed || props.detail.id !== sessionId) return
+      if (shouldReconnectOnClose(ev)) {
+        scheduleWsReconnect(sessionId, seq)
+      }
+    }
   } catch {
+    ws = null
+    clearWsHeartbeat()
     wsConnected.value = false
+    if (!unmounted && !wsManuallyClosed && seq === wsSeq && props.detail.id === sessionId) {
+      scheduleWsReconnect(sessionId, seq)
+    }
   }
 }
 
 async function loadRoom() {
+  const sessionId = props.detail.id
+  const seq = ++roomLoadSeq
   loading.value = true
   error.value = ''
   try {
-    const data = await merchantApi.liveRoomState(props.detail.id)
+    const data = await merchantApi.liveRoomState(sessionId)
+    if (unmounted || seq !== roomLoadSeq || props.detail.id !== sessionId) return
     state.value = data
     selectedCouponId.value = data.active_coupon?.id ?? ''
-    connectWs()
+    connectWs(sessionId, { resetBackoff: true })
     await nextTick()
-    attachPreview()
+    if (unmounted || seq !== roomLoadSeq || props.detail.id !== sessionId) return
+    void attachPreview()
   } catch (reason) {
+    if (unmounted || seq !== roomLoadSeq || props.detail.id !== sessionId) return
     error.value = reason instanceof Error ? reason.message : '无法加载直播中控台'
   } finally {
-    loading.value = false
+    if (!unmounted && seq === roomLoadSeq) {
+      loading.value = false
+    }
   }
 }
 
 async function startBrowserBroadcast() {
+  const sessionId = props.detail.id
   const whipUrl = state.value?.stream_config.whip_url
   if (!whipUrl) return
   broadcastError.value = ''
@@ -170,18 +394,31 @@ async function startBrowserBroadcast() {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('当前浏览器不支持摄像头采集，请使用 localhost / HTTPS 或 OBS 推流。')
     }
-    localStream = await navigator.mediaDevices.getUserMedia({ video: { width: 720, height: 1280 }, audio: true })
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 720, height: 1280 }, audio: true })
+    if (unmounted || props.detail.id !== sessionId) {
+      for (const track of stream.getTracks()) track.stop()
+      return
+    }
+    localStream = stream
     broadcasting.value = true
     destroyHls()
     await nextTick()
+    if (unmounted || props.detail.id !== sessionId || localStream !== stream) {
+      stopBrowserBroadcast()
+      return
+    }
     if (localCamEl.value) {
       localCamEl.value.srcObject = localStream
-      void localCamEl.value.play().catch(() => {})
+      safePlay(localCamEl.value)
     }
     const pc = new RTCPeerConnection()
     peerConn = pc
     for (const track of localStream.getTracks()) pc.addTrack(track, localStream)
     const offer = await pc.createOffer()
+    if (unmounted || props.detail.id !== sessionId || peerConn !== pc) {
+      pc.close()
+      return
+    }
     await pc.setLocalDescription(offer)
     await new Promise<void>(resolve => {
       if (pc.iceGatheringState === 'complete') return resolve()
@@ -194,16 +431,30 @@ async function startBrowserBroadcast() {
       pc.addEventListener('icegatheringstatechange', done)
       setTimeout(resolve, 1500)
     })
+    if (unmounted || props.detail.id !== sessionId || peerConn !== pc) {
+      pc.close()
+      return
+    }
     const res = await fetch(whipUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/sdp' },
       body: pc.localDescription?.sdp || offer.sdp || '',
     })
+    if (unmounted || props.detail.id !== sessionId || peerConn !== pc) {
+      pc.close()
+      return
+    }
     if (!res.ok) throw new Error(`推流服务返回 ${res.status}，请确认 MediaMTX 已启动`)
     const answerSdp = await res.text()
+    if (unmounted || props.detail.id !== sessionId || peerConn !== pc) {
+      pc.close()
+      return
+    }
     await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp })
+    if (unmounted || props.detail.id !== sessionId || peerConn !== pc) return
     feedback.value = '浏览器摄像头已开始推流（WebRTC WHIP）。'
   } catch (reason) {
+    if (unmounted || props.detail.id !== sessionId) return
     stopBrowserBroadcast()
     broadcastError.value = reason instanceof Error ? reason.message : '摄像头推流启动失败'
   }
@@ -218,110 +469,178 @@ function stopBrowserBroadcast() {
     for (const track of localStream.getTracks()) track.stop()
     localStream = null
   }
+  if (localCamEl.value) {
+    localCamEl.value.srcObject = null
+  }
   broadcasting.value = false
 }
 
 async function rotateKey() {
-  if (!window.confirm('重置推流密钥将断开当前推流，确认重置？')) return
+  const sessionId = props.detail.id
+  const ok = await confirmDialog.value?.ask({
+    title: '重置直播推流密钥',
+    description: '重置后当前正在进行的 OBS / FFmpeg / 浏览器推流将被立即断开，需要重新填写新密钥。确认重置？',
+    action: '确认重置',
+    destructive: true,
+  })
+  if (!ok || unmounted || props.detail.id !== sessionId) return
+  const seq = ++actionSeq
   actionBusy.value = true
   error.value = ''
   try {
-    const cfg = await merchantApi.rotateLiveStreamKey(props.detail.id)
+    const cfg = await merchantApi.rotateLiveStreamKey(sessionId)
+    if (unmounted || props.detail.id !== sessionId || seq !== actionSeq) return
     if (state.value) state.value.stream_config = cfg
     feedback.value = '推流密钥已更新。'
+    pushToast(feedback.value, 'success')
   } catch (reason) {
+    if (unmounted || props.detail.id !== sessionId || seq !== actionSeq) return
     error.value = reason instanceof Error ? reason.message : '重置失败'
   } finally {
-    actionBusy.value = false
+    if (!unmounted && seq === actionSeq) actionBusy.value = false
   }
 }
 
 async function pinProduct(productId: string | null) {
+  const sessionId = props.detail.id
+  const seq = ++actionSeq
   actionBusy.value = true
   error.value = ''
   try {
-    await merchantApi.setLiveFeaturedProduct(props.detail.id, productId)
+    await merchantApi.setLiveFeaturedProduct(sessionId, productId)
+    if (unmounted || props.detail.id !== sessionId || seq !== actionSeq) return
     if (state.value) state.value.featured_product_id = productId
     emit('featuredChanged', productId)
     feedback.value = productId ? '已实时切换观众端「正在讲解」商品卡。' : '已取消讲解商品卡。'
+    pushToast(feedback.value, 'success')
   } catch (reason) {
+    if (unmounted || props.detail.id !== sessionId || seq !== actionSeq) return
     error.value = reason instanceof Error ? reason.message : '切换讲解商品失败'
   } finally {
-    actionBusy.value = false
+    if (!unmounted && seq === actionSeq) actionBusy.value = false
   }
 }
 
 async function pushCoupon(clear = false) {
+  const sessionId = props.detail.id
+  const seq = ++actionSeq
   actionBusy.value = true
   error.value = ''
   try {
     const targetId = clear ? null : (selectedCouponId.value || null)
-    const res = await merchantApi.pushLiveCoupon(props.detail.id, targetId)
+    const res = await merchantApi.pushLiveCoupon(sessionId, targetId)
+    if (unmounted || props.detail.id !== sessionId || seq !== actionSeq) return
     if (state.value) state.value.active_coupon = res.active_coupon
     if (clear) selectedCouponId.value = ''
     feedback.value = res.active_coupon ? `已向直播间推送优惠券：${res.active_coupon.title}` : '已撤回直播间优惠券弹窗。'
+    pushToast(feedback.value, 'success')
   } catch (reason) {
+    if (unmounted || props.detail.id !== sessionId || seq !== actionSeq) return
     error.value = reason instanceof Error ? reason.message : '推送优惠券失败'
   } finally {
-    actionBusy.value = false
+    if (!unmounted && seq === actionSeq) actionBusy.value = false
   }
 }
 
 async function sendHostComment() {
   const text = commentText.value.trim()
   if (!text) return
+  const sessionId = props.detail.id
+  const seq = ++actionSeq
   actionBusy.value = true
   error.value = ''
   try {
-    await merchantApi.postLiveHostComment(props.detail.id, text, pinComment.value)
+    await merchantApi.postLiveHostComment(sessionId, text, pinComment.value)
+    if (unmounted || props.detail.id !== sessionId || seq !== actionSeq) return
     commentText.value = ''
     pinComment.value = false
   } catch (reason) {
+    if (unmounted || props.detail.id !== sessionId || seq !== actionSeq) return
     error.value = reason instanceof Error ? reason.message : '发送弹幕失败'
   } finally {
-    actionBusy.value = false
+    if (!unmounted && seq === actionSeq) actionBusy.value = false
   }
 }
 
 async function removeComment(comment: LiveCommentItem) {
+  const sessionId = props.detail.id
+  const seq = ++actionSeq
   actionBusy.value = true
   try {
-    await merchantApi.deleteLiveComment(props.detail.id, comment.id)
+    await merchantApi.deleteLiveComment(sessionId, comment.id)
+    if (unmounted || props.detail.id !== sessionId || seq !== actionSeq) return
   } catch (reason) {
+    if (unmounted || props.detail.id !== sessionId || seq !== actionSeq) return
     error.value = reason instanceof Error ? reason.message : '删除失败'
   } finally {
-    actionBusy.value = false
+    if (!unmounted && seq === actionSeq) actionBusy.value = false
   }
 }
 
 async function toggleMute(userId: string) {
   if (!state.value) return
+  const sessionId = props.detail.id
+  const seq = ++actionSeq
+  const wasMuted = mutedSet.value.has(userId)
   actionBusy.value = true
   try {
-    if (mutedSet.value.has(userId)) {
-      await merchantApi.unmuteLiveViewer(props.detail.id, userId)
+    if (wasMuted) {
+      await merchantApi.unmuteLiveViewer(sessionId, userId)
+      if (unmounted || props.detail.id !== sessionId || seq !== actionSeq || !state.value) return
       state.value.muted_user_ids = state.value.muted_user_ids.filter(id => id !== userId)
       feedback.value = '已解除该观众禁言。'
     } else {
-      await merchantApi.muteLiveViewer(props.detail.id, userId)
-      state.value.muted_user_ids = [...state.value.muted_user_ids, userId]
+      await merchantApi.muteLiveViewer(sessionId, userId)
+      if (unmounted || props.detail.id !== sessionId || seq !== actionSeq || !state.value) return
+      if (!state.value.muted_user_ids.includes(userId)) {
+        state.value.muted_user_ids = [...state.value.muted_user_ids, userId]
+      }
       feedback.value = '已在本场禁言该观众。'
     }
   } catch (reason) {
+    if (unmounted || props.detail.id !== sessionId || seq !== actionSeq) return
     error.value = reason instanceof Error ? reason.message : '禁言操作失败'
   } finally {
-    actionBusy.value = false
+    if (!unmounted && seq === actionSeq) actionBusy.value = false
   }
 }
 
 watch(() => props.detail.id, () => {
+  roomLoadSeq += 1
+  actionSeq += 1
+  actionBusy.value = false
   stopBrowserBroadcast()
   destroyHls()
+  closeWs()
+  state.value = null
+  error.value = ''
+  feedback.value = ''
+  broadcastError.value = ''
+  selectedCouponId.value = ''
+  commentText.value = ''
+  pinComment.value = false
   void loadRoom()
 })
 
+watch(
+  () => [props.detail.id, props.detail.status] as const,
+  ([id, status], [prevId, prevStatus]) => {
+    if (id !== prevId || status === prevStatus) return
+    if (!isWsAllowedStatus(status)) {
+      closeWs()
+      return
+    }
+    if (!isWsAllowedStatus(prevStatus) && state.value && !unmounted) {
+      connectWs(id, { resetBackoff: true })
+    }
+  },
+)
+
 onMounted(() => { void loadRoom() })
 onBeforeUnmount(() => {
+  unmounted = true
+  roomLoadSeq += 1
+  actionSeq += 1
   stopBrowserBroadcast()
   destroyHls()
   closeWs()
@@ -330,12 +649,13 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="studio-wrap" aria-label="直播中控台">
+    <ActionConfirmDialog ref="confirmDialog" />
     <header class="studio-head">
       <div class="studio-title-row">
         <span class="stream-dot" :class="{ online: streamOnline }" />
         <strong>直播中控台</strong>
         <span class="mode-tag">{{ liveStreamModeLabels[state?.stream_mode || detail.stream_mode || 'self_hosted'] }}</span>
-        <span class="ws-pill" :class="{ ok: wsConnected }">{{ wsConnected ? '实时通道已连' : '实时通道重连中' }}</span>
+        <span class="ws-pill" :class="{ ok: wsConnected }">{{ wsStatusLabel }}</span>
       </div>
       <div class="studio-stats">
         <span>在线 <strong>{{ state?.viewer_count ?? 0 }}</strong></span>

@@ -35,7 +35,46 @@ def post_event(db: Session, user_id: UUID, kind: str, ref: UUID, delta: int, ord
 
 def active_member(db: Session, user_id: UUID, now: datetime) -> bool:
     record = db.get(ConsumerMembership, user_id)
-    return bool(record and record.expires_at > now)
+    return bool(record and record.status == "active" and record.expires_at > now)
+
+
+def award_bonus_points(
+    db: Session,
+    user_id: UUID,
+    points: int,
+    *,
+    source_kind: str,
+    reference_id: UUID,
+    now: datetime | None = None,
+) -> int:
+    """Grant non-order bonus points (e.g. invite welcome / referral reward) idempotently."""
+    if points <= 0:
+        return 0
+    now = now or datetime.now(timezone.utc)
+    lock_wallet(db, user_id)
+    existing = db.scalar(
+        select(PointGrant.id).where(
+            PointGrant.user_id == user_id,
+            PointGrant.source_kind == source_kind,
+            PointGrant.source_ref_id == reference_id,
+        )
+    )
+    if existing is not None:
+        return 0
+    expires = now + timedelta(days=get_settings().consumer_points_expiry_days)
+    db.add(PointGrant(
+        user_id=user_id,
+        merchant_order_id=None,
+        source_kind=source_kind,
+        source_ref_id=reference_id,
+        issued=points,
+        reversed=0,
+        forfeited=0,
+        remaining=points,
+        expires_at=expires,
+    ))
+    post_event(db, user_id, source_kind, reference_id, points, None)
+    return points
 
 
 def point_balance(db: Session, user_id: UUID, now: datetime) -> int:
@@ -55,16 +94,25 @@ def expire_points(db: Session, user_id: UUID, now: datetime):
         grant.remaining = 0
 
 
-def checkout_points(db: Session, user_id: UUID, groups: dict, requested: int, now: datetime) -> tuple[int, dict[UUID, int], bool]:
+def coupon_points_stackable() -> bool:
+    settings = get_settings()
+    return settings.consumer_points_enabled and settings.consumer_coupon_points_stack_enabled
+
+
+def checkout_points(db: Session, user_id: UUID, groups: dict, requested: int, now: datetime,
+                    coupon_lines: dict[UUID, int]) -> tuple[int, dict[UUID, int], bool]:
     settings = get_settings()
     eligible = settings.consumer_points_enabled and active_member(db, user_id, now)
     if not eligible and not requested:
         return 0, {}, False
-    lines = sorted(((product.id, int(product.price * 100), quantity) for group in groups.values()
-                    for product, quantity in group.lines), key=lambda row: row[0])
-    # Leave at least 1 fen for each non-free unit so even the smallest partial refund can be verified.
-    room = sum(max(0, unit - 1) * quantity for _, unit, quantity in lines)
-    goods = sum(unit * quantity for _, unit, quantity in lines)
+    # Apply coupons first. Keep fractional per-unit discounts at line precision.
+    lines = sorted(
+        (product.id, int((group.line_price(product) if hasattr(group, "line_price") else product.price) * 100) * qty - coupon_lines.get(product.id, 0), qty)
+        for group in groups.values() for product, qty in group.lines
+    )
+    # Leave at least 1 fen per non-free unit for partial refunds.
+    room = sum(max(0, net - qty) for _, net, qty in lines)
+    goods = sum(net for _, net, _ in lines)
     cap = min(room, goods // 10, settings.consumer_points_order_cap, point_balance(db, user_id, now)) if eligible else 0
     if requested > cap:
         raise CheckoutError(409, "points_unavailable", "积分余额或可抵扣额度已变化，请重新报价")
@@ -72,8 +120,8 @@ def checkout_points(db: Session, user_id: UUID, groups: dict, requested: int, no
         return cap, {}, eligible
     cumulative = allocated = 0
     allocation = {}
-    for product_id, unit, quantity in lines:
-        cumulative += max(0, unit - 1) * quantity
+    for product_id, net, quantity in lines:
+        cumulative += max(0, net - quantity)
         target = requested * cumulative // room
         allocation[product_id] = target - allocated
         allocated = target
@@ -172,5 +220,16 @@ def reconcile_refund_points(db: Session, order: ConsumerOrder, claim: AfterSaleR
         post_event(db, order.user_id, "refund_reversal", claim.id, -debit, order.id)
 
 
-def refund_line_points(item: OrderItem, already_refunded: int, quantity: int) -> int:
-    return item.points_discount * (already_refunded + quantity) // item.quantity - item.points_discount * already_refunded // item.quantity
+def refund_line_discounts(item: OrderItem, already_refunded: int, quantity: int) -> tuple[int, int]:
+    """Return (combined discount in fen, points to restore) for this slice.
+
+    Round the combined discount once so two remainders cannot consume the
+    last unit's entire price. Split that prefix proportionally, making both
+    components monotone and independent of how the buyer groups returns.
+    """
+    total = item.points_discount + item.coupon_discount
+    if not total:
+        return 0, 0
+    before = total * already_refunded // item.quantity
+    after = total * (already_refunded + quantity) // item.quantity
+    return after - before, after * item.points_discount // total - before * item.points_discount // total

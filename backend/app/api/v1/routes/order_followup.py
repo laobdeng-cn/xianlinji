@@ -21,8 +21,7 @@ from app.services.affiliate_settlement import lock_child_promoters
 from app.services.after_sales import MAX_REFUNDS_PER_PAYMENT, ZERO, confirmed_refund, full_refund, open_case, refunded_items, shipment_blocked_by_after_sale
 from app.services.carrier_tracking import refresh_carrier, refresh_return_carrier
 from app.services.consumer_inbox import sale_message
-from app.services.consumer_points import cash_for_points, refund_line_points
-from app.services.coupons import refund_line_coupon
+from app.services.consumer_points import cash_for_points, refund_line_discounts
 from app.services.order_followup import (
     after_sale_count, after_sale_history, after_sale_snapshot, return_tracking_view, tracking_view,
 )
@@ -162,10 +161,9 @@ def request_after_sale(child_id: uuid.UUID, payload: AfterSaleIn, db: Db, buyer:
             prior = refunded.get(item_id, 0)
             if quantity > item.quantity - prior:
                 raise HTTPException(409, "有商品超出剩余可退数量，请刷新订单")
-            points = refund_line_points(item, prior, quantity)
+            discount, points = refund_line_discounts(item, prior, quantity)
             points_return += points
-            coupon = refund_line_coupon(item, prior, quantity)
-            lines.append(AfterSaleItem(order_item_id=item_id, quantity=quantity, amount=item.unit_price * quantity - cash_for_points(points + coupon)))
+            lines.append(AfterSaleItem(order_item_id=item_id, quantity=quantity, amount=item.unit_price * quantity - cash_for_points(discount)))
         total = sum((line.amount for line in lines), ZERO)
         if total <= 0 or total > child.subtotal_amount:
             raise HTTPException(409, "所选商品没有有效的可退金额")

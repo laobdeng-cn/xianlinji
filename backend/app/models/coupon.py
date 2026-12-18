@@ -14,9 +14,9 @@ class CouponCampaign(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "coupon_campaigns"
     __table_args__ = (
         CheckConstraint(
-            "quantity_limit > 0 AND minimum_cents > 1 AND ends_at > starts_at AND ("
-            "(discount_bps IS NULL AND discount_cents > 0 AND minimum_cents > discount_cents AND max_discount_cents IS NULL) OR "
-            "(discount_bps BETWEEN 100 AND 9900 AND discount_cents = 0 AND max_discount_cents > 0))",
+            "quantity_limit > 0 AND minimum_cents >= 0 AND ends_at > starts_at AND ("
+            "(discount_bps IS NULL AND discount_cents > 0 AND max_discount_cents IS NULL AND (minimum_cents = 0 OR (minimum_cents > 1 AND minimum_cents > discount_cents))) OR "
+            "(discount_bps BETWEEN 100 AND 9900 AND discount_cents = 0 AND max_discount_cents > 0 AND minimum_cents > 1))",
             name="ck_coupon_campaign_rules",
         ),
         CheckConstraint("coupon_kind IN ('reduction','discount','new','shop')", name="ck_coupon_campaign_kind"),

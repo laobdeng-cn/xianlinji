@@ -26,6 +26,8 @@ export interface OrderItem {
   coupon_discount?: number
   trace_batches?: (ProductBatchTrace & { quantity: number })[]
   product_id: string
+  spec_id?: string | null
+  spec_label?: string | null
   name: string
   unit: string
   unit_price: string
@@ -63,21 +65,24 @@ export interface AfterSaleRequest {
 export interface DeliveryWindow { id: string; starts_at: string; ends_at: string }
 export type CheckoutDeliveryIssue = 'address_out_of_range' | 'slot_unavailable' | 'no_slots' | 'delivery_paused'
 export interface StoreQuote {
-  store_id: string; store_name: string; mode: 'local' | 'legacy'
+  store_id: string; store_name: string; mode: 'local' | 'legacy' | 'express'
   subtotal_amount: string; delivery_fee: string; slots: DeliveryWindow[]
+  free_shipping_threshold?: string | null
+  free_shipping_applied?: boolean
   points_discount?: number
   selected_slot_id: string | null
   delivery_issue?: CheckoutDeliveryIssue | null
-  lines?: { product_id: string; name: string; unit_price: string }[]
+  lines?: { product_id: string; spec_id?: string | null; spec_label?: string | null; name: string; unit_price: string }[]
 }
 export interface CheckoutQuote {
   stores: StoreQuote[]; goods_amount: string; delivery_amount: string | null; total_amount: string | null
   quote_token: string | null; expires_at: string | null
   points_limit?: number; points_applied?: number
   coupon_discount?: number; coupon_id?: string | null
+  coupon_points_stackable?: boolean
 }
 export interface CheckoutDraft {
-  address_id: string; items: { product_id: string; quantity: number }[]
+  address_id: string; items: { product_id: string; spec_id?: string | null; quantity: number }[]
   delivery_slots?: Record<string, string>
   points_to_use?: number
   coupon_id?: string
@@ -351,10 +356,11 @@ export interface OrderFeedPage {
   counts: Record<OrderFilter, number>
   next_before_order_id: string | null
 }
+// 仅订单列表使用 compact 模式（通过查询参数传递以兼容拒绝多余正文字段的既有后端，仅返回每店最新一条物流并省略售后/退货/退款历史事件）；订单详情仍通过 fetchOrder 请求完整记录。
 export function fetchOrderFeed(body: {
   filter: OrderFilter; q: string; limit: number; before_order_id?: string; reviewed_item_ids: string[]
 }) {
-  return request<OrderFeedPage>('POST', '/api/v1/consumer/orders/feed', body)
+  return request<OrderFeedPage>('POST', '/api/v1/consumer/orders/feed?compact=true', body)
 }
 export function fetchOrderCounts() {
   return request<Record<'pending_payment' | 'shipped', number>>('GET', '/api/v1/consumer/orders/counts')

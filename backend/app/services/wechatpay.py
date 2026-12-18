@@ -149,7 +149,7 @@ class WechatPay(WechatPayV3Client):
         if not 0 < total_cents <= 999999999999:
             raise GatewayError("Invalid amount")
         payload = {
-            "appid": self.appid, "mchid": self.mchid, "description": "鲜邻集农产品",
+            "appid": self.appid, "mchid": self.mchid, "description": "自戎贡耕农产品",
             "out_trade_no": out_trade_no,
             "time_expire": expires_at.astimezone(timezone.utc).isoformat(timespec="seconds"),
             "notify_url": self.notify_url,
@@ -186,7 +186,7 @@ class WechatPay(WechatPayV3Client):
             raise HTTPException(503, "退款结果回调必须是独立的公开 HTTPS /api/v1/payments/wechat/refund-notify")
         return self.request("POST", "/v3/refund/domestic/refunds", {
             "transaction_id": transaction_id, "out_refund_no": out_refund_no,
-            "reason": "鲜邻集售后申请",
+            "reason": "自戎贡耕售后申请",
             "notify_url": notify_url,
             "amount": {"refund": refund_cents, "total": total_cents, "currency": "CNY"},
         })

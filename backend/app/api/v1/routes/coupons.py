@@ -31,15 +31,11 @@ CouponKind = Literal["reduction", "discount", "new", "shop"]
 ScopeType = Literal["all", "store", "category"]
 
 
-class CampaignIn(BaseModel):
+class CampaignTerms(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     request_id: UUID
     title: str = Field(min_length=2, max_length=80)
-    coupon_kind: CouponKind = "reduction"
-    scope_type: ScopeType = "all"
-    store_id: UUID | None = None
-    category_id: UUID | None = None
-    minimum_cents: int = Field(gt=1, le=10_000_000, strict=True)
+    minimum_cents: int = Field(ge=0, le=10_000_000, strict=True)
     discount_cents: int = Field(default=0, ge=0, le=1_000_000, strict=True)
     discount_bps: int | None = Field(default=None, ge=100, le=9900, strict=True)
     max_discount_cents: int | None = Field(default=None, gt=0, le=1_000_000, strict=True)
@@ -53,11 +49,23 @@ class CampaignIn(BaseModel):
         if self.starts_at >= self.ends_at:
             raise ValueError("请核对活动时间及满减金额")
         if self.discount_bps is not None:
-            if self.discount_cents != 0 or self.max_discount_cents is None:
-                raise ValueError("折扣券请填写折扣比例和最高减免上限，且满减金额须为 0")
+            if self.discount_cents != 0 or self.max_discount_cents is None or self.minimum_cents <= 1:
+                raise ValueError("折扣券请填写满额门槛、折扣比例和最高减免上限，且满减金额须为 0")
         else:
-            if self.discount_cents <= 0 or self.minimum_cents <= self.discount_cents or self.max_discount_cents is not None:
+            valid_fixed = (self.minimum_cents == 0) or (self.minimum_cents > 1 and self.minimum_cents > self.discount_cents)
+            if self.discount_cents <= 0 or not valid_fixed or self.max_discount_cents is not None:
                 raise ValueError("请核对活动时间及满减金额")
+        return self
+
+
+class CampaignIn(CampaignTerms):
+    coupon_kind: CouponKind = "reduction"
+    scope_type: ScopeType = "all"
+    store_id: UUID | None = None
+    category_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def validate_scope(self):
         if self.coupon_kind == "discount" and self.discount_bps is None:
             raise ValueError("折扣券必须指定折扣比例")
         if self.coupon_kind == "shop" and (self.scope_type != "store" or self.store_id is None):
@@ -73,19 +81,8 @@ class CampaignIn(BaseModel):
         return self
 
 
-class MerchantCampaignIn(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    request_id: UUID
+class MerchantCampaignIn(CampaignTerms):
     store_id: UUID
-    title: str = Field(min_length=2, max_length=80)
-    minimum_cents: int = Field(gt=1, le=10_000_000, strict=True)
-    discount_cents: int = Field(default=0, ge=0, le=1_000_000, strict=True)
-    discount_bps: int | None = Field(default=None, ge=100, le=9900, strict=True)
-    max_discount_cents: int | None = Field(default=None, gt=0, le=1_000_000, strict=True)
-    new_user_only: bool = False
-    quantity_limit: int = Field(gt=0, le=100_000, strict=True)
-    starts_at: AwareDatetime
-    ends_at: AwareDatetime
 
 
 def _scope_names(db: Session, rows: list[CouponCampaign]) -> tuple[dict[UUID, str], dict[UUID, str]]:
@@ -257,19 +254,5 @@ def publish_merchant_campaign(payload: MerchantCampaignIn, db: Db, auth: Merchan
     store = db.scalar(select(Store).where(Store.id == payload.store_id, Store.merchant_id == auth.merchant.id))
     if store is None:
         raise HTTPException(404, "店铺不存在或无权操作")
-    campaign_payload = CampaignIn(
-        request_id=payload.request_id,
-        title=payload.title,
-        coupon_kind="shop",
-        scope_type="store",
-        store_id=store.id,
-        minimum_cents=payload.minimum_cents,
-        discount_cents=payload.discount_cents,
-        discount_bps=payload.discount_bps,
-        max_discount_cents=payload.max_discount_cents,
-        new_user_only=payload.new_user_only,
-        quantity_limit=payload.quantity_limit,
-        starts_at=payload.starts_at,
-        ends_at=payload.ends_at,
-    )
+    campaign_payload = CampaignIn(**payload.model_dump(), coupon_kind="shop", scope_type="store")
     return _persist_campaign(db, campaign_payload)

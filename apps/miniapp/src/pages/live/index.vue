@@ -103,9 +103,13 @@
           </view>
         </view>
 
+        <view v-else-if="busy && !error" aria-label="正在加载精选场次" role="status">
+          <view class="skeleton" style="height: 360rpx; border-radius: 16px;" />
+          <view class="skeleton" style="height: 220rpx; border-radius: 16px;" />
+        </view>
         <view v-else-if="!error" class="hall-card stage-empty">
           <image class="empty-cam" src="/static/storefront/icons/live-cam-red.svg" mode="aspectFit" aria-hidden="true" />
-          <text class="empty-text">{{ busy ? '正在加载精选场次…' : '该分类暂无精选专场' }}</text>
+          <text class="empty-text">该分类暂无精选专场</text>
         </view>
 
         <!-- 2. 精选直播好物 三列白卡 -->
@@ -318,9 +322,13 @@
         </view>
       </view>
 
+      <view v-else-if="busy && !error" aria-label="正在加载直播场次" role="status">
+        <view class="skeleton" style="height: 420rpx; border-radius: 16px;" />
+        <view class="skeleton" style="height: 220rpx; border-radius: 16px;" />
+      </view>
       <view v-else-if="!error" class="hall-card stage-empty">
         <image class="empty-cam" src="/static/storefront/icons/live-cam-red.svg" mode="aspectFit" aria-hidden="true" />
-        <text class="empty-text">{{ busy ? '正在加载直播场次…' : '该分类暂无直播场次' }}</text>
+        <text class="empty-text">该分类暂无直播场次</text>
       </view>
 
       <view v-if="error" class="hall-card hall-error" role="status">
@@ -867,7 +875,7 @@ onShareAppMessage(() => {
   const room = selected.value
   return room && !room.sample
     ? { title: room.title, path: roomUrl(room.id) }
-    : { title: '鲜邻集 · 本地农产直播', path: '/pages/live/index' }
+    : { title: '自戎贡耕 · 本地农产直播', path: '/pages/live/index' }
 })
 // #endif
 

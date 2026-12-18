@@ -12,7 +12,16 @@ defineEmits<{ select: [id: string] }>()
     <table class="data-table live-table">
       <thead><tr><th scope="col">场次 / 店铺</th><th scope="col">状态</th><th scope="col">站内下单</th><th scope="col">站内已支付</th><th scope="col">站内成交</th><th scope="col">站内退款</th><th scope="col">小店归因成交</th><th scope="col">操作</th></tr></thead>
       <tbody>
-        <tr v-if="!items.length"><td colspan="8" class="table-empty">{{ busy ? '正在读取场次…' : '暂无符合条件的直播场次' }}</td></tr>
+        <tr v-if="!items.length && busy">
+          <td colspan="8" class="table-empty">
+            <div class="skeleton-stack" role="status" aria-label="正在读取场次">
+              <div class="skeleton-row" style="height: 38px; width: 100%" />
+              <div class="skeleton-row" style="height: 38px; width: 92%" />
+              <div class="skeleton-row" style="height: 38px; width: 85%" />
+            </div>
+          </td>
+        </tr>
+        <tr v-else-if="!items.length"><td colspan="8" class="table-empty">暂无符合条件的直播场次</td></tr>
         <tr v-for="row in items" :key="row.id">
           <td><strong>{{ row.title }}</strong><small>{{ row.store_name }} · {{ liveDate(row.started_at || row.scheduled_at) }}</small></td>
           <td><span class="live-state" :class="row.status">{{ liveStatusLabels[row.status] }}</span></td>
@@ -41,8 +50,10 @@ defineEmits<{ select: [id: string] }>()
 .live-table { min-width:810px; }
 .live-table td { font-variant-numeric:tabular-nums; }
 .live-table small { display:block; color:var(--muted); margin-top:4px; }
-.live-state { padding:4px 8px; border-radius:7px; color:#dc2430; background:#f8f8fa; font-size:12px; white-space:nowrap; }
-.live-state.live { color:#9a452c; background:#f9e7db; }
+.live-state { padding:4px 8px; border-radius:7px; color:#475569; background:#f1f5f9; font-size:12px; white-space:nowrap; font-weight:600; }
+.live-state.live { color:#dc2430; background:#fff2f3; }
+.live-state.scheduled { color:#1d4ed8; background:#eff6ff; }
+.live-state.ended { color:#64748b; background:#f8fafc; }
 .live-actions { display:flex; gap:8px; align-items:center; white-space:nowrap; }
 .live-actions button { padding:6px 9px; }
 </style>

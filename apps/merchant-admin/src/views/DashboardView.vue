@@ -122,8 +122,17 @@ onMounted(load)
                 <td><span class="workflow-status" :class="order.status">{{ orderStatusLabel(order.status) }}</span></td>
                 <td><RouterLink class="order-action" :to="'/orders/' + order.id" :aria-label="'查看订单 ' + order.id.slice(0, 8)">查看详情</RouterLink></td>
               </tr>
-              <tr v-if="!orders.length">
-                <td colspan="6" class="table-empty">{{ loading ? '正在加载…' : counts ? '暂无店铺订单' : '暂未读取到订单' }}</td>
+              <tr v-if="!orders.length && loading">
+                <td colspan="6" class="table-empty">
+                  <div class="skeleton-stack" role="status" aria-label="正在加载最近订单">
+                    <div class="skeleton-row" style="height: 36px; width: 100%" />
+                    <div class="skeleton-row" style="height: 36px; width: 92%" />
+                    <div class="skeleton-row" style="height: 36px; width: 84%" />
+                  </div>
+                </td>
+              </tr>
+              <tr v-else-if="!orders.length">
+                <td colspan="6" class="table-empty">{{ counts ? '暂无店铺订单' : '暂未读取到订单' }}</td>
               </tr>
             </tbody>
           </table>

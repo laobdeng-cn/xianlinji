@@ -415,8 +415,8 @@ onShareAppMessage(options => {
   const productId = options.target?.dataset?.productId
   const product = items.value.find(item => item.product_id === productId && item.ref)
   return product
-    ? { title: product.name + ' · 鲜邻集', path: path(product) }
-    : { title: '鲜邻集', path: '/pages/index/index' }
+    ? { title: product.name + ' · 自戎贡耕', path: path(product) }
+    : { title: '自戎贡耕', path: '/pages/index/index' }
 })
 // #endif
 

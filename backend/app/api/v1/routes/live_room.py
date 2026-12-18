@@ -2,27 +2,29 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 from typing import Annotated, Literal
 from uuid import UUID
 
+from anyio import CancelScope
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.consumer_auth import get_current_consumer
+from app.core.consumer_auth import get_current_consumer, get_optional_consumer, resolve_consumer_from_token_str
 from app.core.security import MerchantIdentity, get_current_merchant
 from app.db.session import SessionLocal, get_db
 from app.models.coupon import CouponCampaign
-from app.models.live import LiveComment, LiveRoomMute, LiveSession, LiveSessionProduct
+from app.models.live import LiveComment, LiveRoomMute, LiveSession
 from app.models.merchant import Merchant
 from app.models.product import Product
 from app.models.store import Store
 from app.models.user import User
 from app.services.catalog import public_store_conditions
-from app.services.live import PUBLIC_STATUSES, public_session_products, utc_now
+from app.services.live import PUBLIC_STATUSES, active_live_coupon, available_live_coupons, public_session_products, utc_now
 from app.services.live_room import (
     ensure_stream_key,
     extract_query_token,
@@ -36,12 +38,14 @@ from app.services.live_room import (
     serialize_featured_product,
     verify_stream_publish_token,
 )
+from app.services.private_membership import is_active_member, require_private_member_access
 from app.services.wechat_shop_pilot import public_gate
 
 router = APIRouter(tags=["直播间实时互动与推流"])
 Db = Annotated[Session, Depends(get_db)]
 MerchantAuth = Annotated[MerchantIdentity, Depends(get_current_merchant)]
 Consumer = Annotated[User, Depends(get_current_consumer)]
+OptionalConsumer = Annotated[User | None, Depends(get_optional_consumer)]
 
 
 class CommentIn(BaseModel):
@@ -70,14 +74,14 @@ class PushCouponIn(BaseModel):
 
 class MediaAuthIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    user: str = ""
-    password: str = ""
-    ip: str = ""
-    action: str = ""
-    path: str = ""
-    protocol: str = ""
-    id: str = ""
-    query: str = ""
+    user: str | None = ""
+    password: str | None = ""
+    ip: str | None = ""
+    action: str | None = ""
+    path: str | None = ""
+    protocol: str | None = ""
+    id: str | None = ""
+    query: str | None = ""
 
 
 class MediaEventIn(BaseModel):
@@ -146,11 +150,10 @@ def _build_room_state(db: Session, row: LiveSession, store_name: str, *, viewer_
         .order_by(LiveComment.created_at.desc())
         .limit(1)
     )
-    featured_product = db.get(Product, row.featured_product_id) if row.featured_product_id else None
-    now = utc_now()
-    active_coupon = db.get(CouponCampaign, row.active_coupon_id) if row.active_coupon_id else None
-    if active_coupon is not None and active_coupon.ends_at <= now:
-        active_coupon = None
+    featured_product = db.scalar(public_session_products(select(Product), row.id).where(
+        Product.id == row.featured_product_id,
+    )) if row.featured_product_id else None
+    active_coupon = active_live_coupon(db, row)
     muted = False
     if viewer_user_id is not None:
         muted = db.get(LiveRoomMute, (row.id, viewer_user_id)) is not None
@@ -164,7 +167,7 @@ def _build_room_state(db: Session, row: LiveSession, store_name: str, *, viewer_
         "playback": playback_descriptor(row),
         "viewer_count": live_room_broker.viewer_count(row.id),
         "like_count": int(row.like_count or 0),
-        "featured_product_id": str(row.featured_product_id) if row.featured_product_id else None,
+        "featured_product_id": str(featured_product.id) if featured_product else None,
         "featured_product": serialize_featured_product(featured_product),
         "active_coupon": serialize_coupon(active_coupon),
         "pinned_comment": serialize_comment(pinned) if pinned else None,
@@ -174,14 +177,16 @@ def _build_room_state(db: Session, row: LiveSession, store_name: str, *, viewer_
 
 
 @router.get("/live/sessions/{session_id}/room-state")
-def get_public_room_state(session_id: UUID, db: Db, response: Response):
+def get_public_room_state(session_id: UUID, db: Db, response: Response, viewer: OptionalConsumer = None):
     response.headers["Cache-Control"] = "no-store"
+    require_private_member_access(db, viewer, action_label="观看直播")
     row, store_name = _public_session(db, session_id)
-    return _build_room_state(db, row, store_name)
+    return _build_room_state(db, row, store_name, viewer_user_id=viewer.id if viewer else None)
 
 
 @router.post("/live/sessions/{session_id}/comments", status_code=201)
 def post_consumer_comment(session_id: UUID, payload: CommentIn, db: Db, consumer: Consumer):
+    require_private_member_access(db, consumer, action_label="参与直播互动")
     row, _ = _public_session(db, session_id)
     if row.status == "ended":
         raise HTTPException(409, "直播已结束，暂不可发送弹幕")
@@ -206,7 +211,8 @@ def post_consumer_comment(session_id: UUID, payload: CommentIn, db: Db, consumer
 
 
 @router.post("/live/sessions/{session_id}/like")
-def like_live_session(session_id: UUID, payload: LikeIn, db: Db):
+def like_live_session(session_id: UUID, payload: LikeIn, db: Db, viewer: OptionalConsumer = None):
+    require_private_member_access(db, viewer, action_label="参与直播互动")
     row, _ = _public_session(db, session_id)
     if row.status == "ended":
         raise HTTPException(409, "直播已结束")
@@ -222,35 +228,57 @@ def like_live_session(session_id: UUID, payload: LikeIn, db: Db):
     return {"session_id": str(row.id), "like_count": total}
 
 
+def _room_state_snapshot(session_id: UUID) -> dict:
+    with SessionLocal() as db:
+        row, name = _public_session(db, session_id)
+        return _build_room_state(db, row, name)
+
+
+def _initial_room_state(session_id: UUID, raw_token: str | None = None) -> dict:
+    with SessionLocal() as db:
+        viewer = resolve_consumer_from_token_str(db, raw_token) if raw_token else None
+        if get_settings().private_membership_gate_enabled:
+            if viewer is None or not is_active_member(db, viewer.id):
+                raise HTTPException(403, "membership_required")
+        row, name = _public_session(db, session_id)
+        return _build_room_state(db, row, name, viewer_user_id=viewer.id if viewer else None)
+
+
 @router.websocket("/live/sessions/{session_id}/ws")
 async def live_room_websocket(websocket: WebSocket, session_id: UUID):
-    with SessionLocal() as db:
-        row = db.execute(
-            select(LiveSession, Store.name)
-            .join(Store, LiveSession.store_id == Store.id)
-            .where(LiveSession.id == session_id)
-        ).one_or_none()
-        if row is None:
-            await websocket.close(code=4404)
-            return
-        session_row, store_name = row
-        initial_state = _build_room_state(db, session_row, store_name)
-
-    viewer_count = await live_room_broker.connect(session_id, websocket)
-    initial_state["viewer_count"] = viewer_count
+    raw_token = websocket.query_params.get("token")
     try:
-        await websocket.send_json({"type": "init", "state": initial_state})
-        await live_room_broker.broadcast_viewer_count(session_id, exclude=websocket)
+        initial_state = await asyncio.to_thread(_initial_room_state, session_id, raw_token)
+    except HTTPException as exc:
+        await websocket.close(code=4403 if exc.status_code in (401, 403) else 4404)
+        return
+
+    async def receive(queue: asyncio.Queue[str]):
         while True:
-            text = await websocket.receive_text()
-            if text == "ping":
-                await websocket.send_text('{"type":"pong"}')
-    except WebSocketDisconnect:
-        pass
-    except Exception:
+            if await websocket.receive_text() == "ping":
+                await queue.put('{"type":"pong"}')
+
+    async def send(queue: asyncio.Queue[str]):
+        while True:
+            await asyncio.wait_for(websocket.send_text(await queue.get()), timeout=10)
+
+    tasks = []
+    try:
+        count, queue = await live_room_broker.connect(session_id, websocket, snapshot=_room_state_snapshot)
+        initial_state["viewer_count"] = count
+        await websocket.send_json({"type": "init", "state": initial_state})
+        tasks = [asyncio.create_task(receive(queue)), asyncio.create_task(send(queue))]
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    except (WebSocketDisconnect, OSError, asyncio.TimeoutError):
         pass
     finally:
-        await live_room_broker.disconnect(session_id, websocket)
+        with CancelScope(shield=True):
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await live_room_broker.disconnect(session_id, websocket)
 
 
 @router.get("/merchant/live/sessions/{session_id}/stream-config")
@@ -281,16 +309,8 @@ def get_merchant_room_state(session_id: UUID, db: Db, auth: MerchantAuth, respon
     response.headers["Cache-Control"] = "no-store"
     row, store_name = _owned_session(db, auth.merchant.id, session_id)
     state = _build_room_state(db, row, store_name)
-    now = utc_now()
     coupons = db.scalars(
-        select(CouponCampaign)
-        .where(
-            CouponCampaign.ends_at > now,
-            or_(
-                and_(CouponCampaign.scope_type == "store", CouponCampaign.store_id == row.store_id),
-                CouponCampaign.scope_type == "all",
-            ),
-        )
+        available_live_coupons(row.store_id)
         .order_by(CouponCampaign.created_at.desc())
         .limit(30)
     ).all()
@@ -313,17 +333,9 @@ def set_featured_product(session_id: UUID, payload: FeaturedProductIn, db: Db, a
         raise HTTPException(409, "场次已结束")
     product: Product | None = None
     if payload.product_id is not None:
-        mounted = db.scalar(
-            select(LiveSessionProduct.product_id).where(
-                LiveSessionProduct.session_id == row.id,
-                LiveSessionProduct.product_id == payload.product_id,
-            )
-        )
-        if mounted is None:
-            raise HTTPException(422, "只能讲解当前场次已挂载的商品")
         product = db.scalar(public_session_products(select(Product), row.id).where(Product.id == payload.product_id))
         if product is None:
-            product = db.get(Product, payload.product_id)
+            raise HTTPException(422, "只能讲解当前场次已挂载且可售的商品")
     row.featured_product_id = payload.product_id
     db.commit()
     serialized = serialize_featured_product(product)
@@ -349,11 +361,11 @@ def push_live_coupon(session_id: UUID, payload: PushCouponIn, db: Db, auth: Merc
         raise HTTPException(409, "场次已结束")
     campaign: CouponCampaign | None = None
     if payload.coupon_id is not None:
-        campaign = db.get(CouponCampaign, payload.coupon_id)
-        if campaign is None or campaign.ends_at <= utc_now():
-            raise HTTPException(422, "优惠券活动不存在或已过期")
-        if campaign.scope_type == "store" and campaign.store_id != row.store_id:
+        campaign = db.get(CouponCampaign, payload.coupon_id, with_for_update=True)
+        if campaign and campaign.scope_type == "store" and campaign.store_id != row.store_id:
             raise HTTPException(403, "只能推送本店或全平台优惠券")
+        if not campaign or not db.scalar(available_live_coupons(row.store_id).where(CouponCampaign.id == payload.coupon_id)):
+            raise HTTPException(422, "优惠券活动当前不可领取或不适用于直播间")
     row.active_coupon_id = payload.coupon_id
     db.commit()
     serialized = serialize_coupon(campaign)
@@ -435,11 +447,11 @@ def media_server_auth(
     x_live_media_secret: Annotated[str | None, Header(alias="X-Live-Media-Secret")] = None,
 ):
     _verify_media_secret(x_live_media_secret)
-    stream_key = extract_stream_key_from_path(payload.path)
+    stream_key = extract_stream_key_from_path(payload.path or "")
     if not stream_key:
         raise HTTPException(401, "missing stream key")
     row = db.scalar(select(LiveSession).where(LiveSession.stream_key == stream_key))
-    if row is None:
+    if row is None or row.stream_mode != "self_hosted":
         raise HTTPException(401, "unknown stream")
     if payload.action in ("read", "playback"):
         if row.status == "ended":
@@ -448,7 +460,7 @@ def media_server_auth(
     if payload.action == "publish":
         if row.status == "ended":
             raise HTTPException(401, "session ended")
-        token = extract_query_token(payload.query) or payload.password or payload.user
+        token = extract_query_token(payload.query or "") or payload.password or payload.user
         if not verify_stream_publish_token(stream_key, token):
             raise HTTPException(401, "invalid publish token")
         return {"ok": True}
@@ -465,9 +477,11 @@ def media_server_event(
     stream_key = extract_stream_key_from_path(payload.path)
     if not stream_key:
         raise HTTPException(404, "stream not found")
-    row = db.scalar(select(LiveSession).where(LiveSession.stream_key == stream_key))
+    row = db.scalar(select(LiveSession).where(LiveSession.stream_key == stream_key).with_for_update())
     if row is None:
         raise HTTPException(404, "stream not found")
+    if row.status == "ended" or row.stream_mode != "self_hosted":
+        return {"ok": True, "session_id": str(row.id), "stream_online": False}
     row.stream_online = payload.event == "ready"
     db.commit()
     descriptor = playback_descriptor(row)

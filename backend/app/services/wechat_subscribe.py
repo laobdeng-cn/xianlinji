@@ -1,12 +1,13 @@
 """WeChat Mini Program subscribe message quota management and fail-closed delivery queue."""
 
+import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 import httpx
 from redis.exceptions import RedisError
-from sqlalchemy import select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -14,6 +15,7 @@ from app.core.cache import redis_client
 from app.core.config import get_settings
 from app.models.consumer_message import WechatSubscribeAuthorization, WechatSubscribeDelivery
 from app.models.user import User
+from app.services.live_notifications import still_following_live
 
 SubscribeScene = Literal["order_shipped", "refund_updated", "live_started"]
 SUBSCRIBE_SCENES: tuple[SubscribeScene, ...] = ("order_shipped", "refund_updated", "live_started")
@@ -26,35 +28,29 @@ TOKEN_EXPIRED_ERRCODES = {40001, 42001}
 
 def record_subscribe_grants(db: Session, user_id: uuid.UUID, grants: list[dict]) -> list[WechatSubscribeAuthorization]:
     now = datetime.now(timezone.utc)
+    # A template can occur more than once in a single consent response.
+    unique = {}
     for item in grants:
-        scene = item["scene"]
-        template_id = item["template_id"]
-        delta = 1 if item.get("accepted", True) else 0
-        existing = db.scalar(
-            select(WechatSubscribeAuthorization)
-            .where(
-                WechatSubscribeAuthorization.user_id == user_id,
-                WechatSubscribeAuthorization.scene == scene,
-                WechatSubscribeAuthorization.template_id == template_id,
+        key = (item["scene"], item["template_id"])
+        unique[key] = unique.get(key, True) and item.get("accepted", True)
+    for (scene, template_id), accepted in sorted(unique.items()):
+        delta = int(accepted)
+        db.execute(
+            insert(WechatSubscribeAuthorization)
+            .values(user_id=user_id, scene=scene, template_id=template_id, remaining_count=delta, updated_at=now)
+            .on_conflict_do_update(
+                constraint="uq_wx_subscribe_user_scene_tpl",
+                set_={
+                    "remaining_count": func.least(MAX_QUOTA, WechatSubscribeAuthorization.remaining_count + delta),
+                    "updated_at": now,
+                },
             )
-            .with_for_update()
         )
-        if existing is None:
-            db.add(WechatSubscribeAuthorization(
-                user_id=user_id,
-                scene=scene,
-                template_id=template_id,
-                remaining_count=delta,
-                updated_at=now,
-            ))
-        else:
-            existing.remaining_count = min(MAX_QUOTA, existing.remaining_count + delta)
-            existing.updated_at = now
-    db.flush()
     return list(db.scalars(
         select(WechatSubscribeAuthorization)
         .where(WechatSubscribeAuthorization.user_id == user_id)
         .order_by(WechatSubscribeAuthorization.scene, WechatSubscribeAuthorization.template_id)
+        .execution_options(populate_existing=True)
     ).all())
 
 
@@ -77,6 +73,7 @@ def enqueue_subscribe_delivery(
         .order_by(WechatSubscribeAuthorization.updated_at.desc())
         .limit(1)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if auth is None:
         return False
@@ -95,8 +92,13 @@ def enqueue_subscribe_delivery(
         .on_conflict_do_nothing(index_elements=[WechatSubscribeDelivery.event_key])
     )
     if result.rowcount:
-        auth.remaining_count -= 1
-        auth.updated_at = datetime.now(timezone.utc)
+        # SessionLocal has autoflush disabled. Consume the locked grant now
+        # so another event in the same transaction cannot reuse it.
+        db.execute(
+            update(WechatSubscribeAuthorization)
+            .where(WechatSubscribeAuthorization.id == auth.id)
+            .values(remaining_count=auth.remaining_count - 1, updated_at=datetime.now(timezone.utc))
+        )
         return True
     return False
 
@@ -110,6 +112,15 @@ def _invalidate_access_token(appid: str) -> None:
         redis_client.delete(_token_cache_key(appid))
     except RedisError:
         pass
+
+
+class _WeChatLogFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        # HTTPX logs query strings (including credentials) at INFO.
+        return "api.weixin.qq.com/cgi-bin/" not in record.getMessage()
+
+
+logging.getLogger("httpx").addFilter(_WeChatLogFilter())
 
 
 def _fetch_access_token(appid: str, secret: str, *, force_refresh: bool = False) -> str:
@@ -130,9 +141,9 @@ def _fetch_access_token(appid: str, secret: str, *, force_refresh: bool = False)
     response.raise_for_status()
     payload = response.json()
     token = payload.get("access_token") if isinstance(payload, dict) else None
-    if not token:
-        raise ValueError(f"wechat token error: {payload.get('errmsg', 'unknown') if isinstance(payload, dict) else 'invalid'}")
-    token_str = str(token)
+    if not isinstance(token, str) or not token.strip():
+        raise ValueError("invalid_wechat_token_response")
+    token_str = token
     raw_expires = payload.get("expires_in", 7200) if isinstance(payload, dict) else 7200
     try:
         ttl = max(60, min(int(raw_expires) - 300, TOKEN_CACHE_MAX_TTL))
@@ -159,70 +170,99 @@ def _send_subscribe_request(access_token: str, *, openid: str, row: WechatSubscr
     )
     response.raise_for_status()
     body = response.json()
-    return body if isinstance(body, dict) else {"errcode": -1, "errmsg": "invalid_response"}
+    if not isinstance(body, dict) or type(body.get("errcode")) is not int:
+        raise ValueError("invalid_wechat_send_response")
+    return body
+
+
+def _retry_or_fail(row: WechatSubscribeDelivery, reason: str) -> None:
+    row.status = "failed" if row.attempts >= MAX_DELIVERY_ATTEMPTS else "queued"
+    if row.status == "queued":
+        row.retry_at = func.now() + timedelta(minutes=2 ** (row.attempts - 1))
+    row.last_error = reason
 
 
 def dispatch_pending_subscribe_deliveries(db: Session, *, limit: int = 50) -> dict[str, int]:
-    rows = list(db.scalars(
-        select(WechatSubscribeDelivery)
-        .where(WechatSubscribeDelivery.status == "queued")
-        .order_by(WechatSubscribeDelivery.created_at)
-        .limit(limit)
-        .with_for_update(skip_locked=True)
-    ).all())
-    counts = {"processed": len(rows), "sent": 0, "retried": 0, "failed": 0, "skipped_unconfigured": 0}
-    if not rows:
-        return counts
+    counts = dict(processed=0, sent=0, retried=0, failed=0, skipped_unconfigured=0, unconfirmed=0)
     settings = get_settings()
     secret = settings.wechat_appsecret.get_secret_value() if settings.wechat_appsecret else ""
-    configured = bool(settings.wechat_appid and secret)
-    access_token: str | None = None
-    if configured:
-        try:
-            access_token = _fetch_access_token(settings.wechat_appid, secret)
-        except (httpx.HTTPError, ValueError) as exc:
-            for row in rows:
-                row.attempts += 1
-                row.last_error = str(exc)[:300]
-                if row.attempts >= MAX_DELIVERY_ATTEMPTS:
-                    row.status = "failed"
-                    counts["failed"] += 1
-                else:
-                    counts["retried"] += 1
-            db.commit()
-            return counts
-
-    now = datetime.now(timezone.utc)
-    for row in rows:
+    access_token = None
+    delivery = WechatSubscribeDelivery
+    # Skip locks before applying the limit. Pin the due time for this pass so
+    # even a very slow batch can't pick up its own retries.
+    cutoff = db.scalar(select(func.clock_timestamp()))
+    claim = (
+        select(delivery)
+        .where(delivery.status == "queued", or_(delivery.retry_at.is_(None), delivery.retry_at <= cutoff))
+        .order_by(delivery.created_at, delivery.id)
+        .with_for_update(skip_locked=True)
+        .limit(1)
+        .execution_options(populate_existing=True)
+    )
+    for _ in range(limit):
+        row = db.scalar(claim)
+        if row is None:
+            break
+        counts["processed"] += 1
         row.attempts += 1
+        row.retry_at = None
         user = db.get(User, row.user_id)
         openid = user.wechat_openid if user and user.is_active else None
-        if not configured or not openid or openid.startswith(("dev:", "preview:")):
+        if row.scene == "live_started" and not still_following_live(db, row):
+            # Only queued rows are eligible here. No delivery has been attempted
+            # successfully or ambiguously, so the grant can safely be returned.
+            auth = WechatSubscribeAuthorization
+            db.execute(update(auth).where(
+                auth.user_id == row.user_id, auth.scene == row.scene, auth.template_id == row.template_id,
+            ).values(remaining_count=func.least(MAX_QUOTA, auth.remaining_count + 1)))
+            row.status = "failed"
+            row.last_error = "live_notification_no_longer_applicable"
+        elif not settings.wechat_appid or not secret or not openid or openid.startswith(("dev:", "preview:")):
             row.status = "skipped_unconfigured"
             row.last_error = "wechat_credentials_or_openid_unavailable"
-            counts["skipped_unconfigured"] += 1
-            continue
-        try:
-            body = _send_subscribe_request(access_token or "", openid=openid, row=row)
-            if body.get("errcode") in TOKEN_EXPIRED_ERRCODES and settings.wechat_appid:
-                _invalidate_access_token(settings.wechat_appid)
-                access_token = _fetch_access_token(settings.wechat_appid, secret, force_refresh=True)
-                body = _send_subscribe_request(access_token, openid=openid, row=row)
-            if body.get("errcode", 0) == 0:
-                row.status = "sent"
-                row.sent_at = now
-                row.last_error = None
-                counts["sent"] += 1
-            else:
-                row.status = "failed"
-                row.last_error = str(body.get("errmsg", "wechat_send_rejected"))[:300]
-                counts["failed"] += 1
-        except (httpx.HTTPError, ValueError) as exc:
-            row.last_error = str(exc)[:300]
-            if row.attempts >= MAX_DELIVERY_ATTEMPTS:
-                row.status = "failed"
-                counts["failed"] += 1
-            else:
-                counts["retried"] += 1
-    db.commit()
+        else:
+            # Persist before external I/O. A crashed worker cannot silently resend.
+            row.status = "unconfirmed"
+            row.last_error = "wechat_delivery_unconfirmed"
+            db.commit()
+            for attempt in range(2):
+                if not access_token:
+                    try:
+                        if attempt:
+                            access_token = _fetch_access_token(settings.wechat_appid, secret, force_refresh=True)
+                        else:
+                            access_token = _fetch_access_token(settings.wechat_appid, secret)
+                    except (httpx.HTTPError, ValueError):
+                        _retry_or_fail(row, "wechat_token_unavailable")
+                        break
+                try:
+                    body = _send_subscribe_request(access_token, openid=openid, row=row)
+                except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+                    _retry_or_fail(row, "wechat_connection_unavailable")
+                    break
+                except (httpx.HTTPError, ValueError):
+                    # The provider may already have delivered this message.
+                    break
+                code = body["errcode"]
+                if code in TOKEN_EXPIRED_ERRCODES:
+                    _invalidate_access_token(settings.wechat_appid)
+                    access_token = None
+                    if not attempt:
+                        continue
+                    _retry_or_fail(row, "wechat_token_unavailable")
+                    break
+                if code == 0:
+                    row.status = "sent"
+                    row.sent_at = datetime.now(timezone.utc)
+                    row.last_error = None
+                else:
+                    row.status = "failed"
+                    row.last_error = f"wechat_send_rejected:{code}"[:300]
+                break
+        counts["retried" if row.status == "queued" else row.status] += 1
+        # Token failures affect the whole app. Preserve unattempted messages.
+        stop = row.last_error == "wechat_token_unavailable"
+        db.commit()
+        if stop:
+            break
     return counts

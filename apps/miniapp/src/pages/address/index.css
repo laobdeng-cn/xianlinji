@@ -344,6 +344,8 @@
   right: 0;
   bottom: 0;
   left: 0;
+  max-width: var(--ui-max-width, 760px);
+  margin-inline: auto;
   z-index: 25;
   padding: 10px var(--addr-inset) calc(12px + env(safe-area-inset-bottom, 0px));
   background: #ffffff;

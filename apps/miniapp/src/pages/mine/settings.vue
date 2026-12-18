@@ -31,7 +31,7 @@
             </text>
           </view>
           <text v-if="profileError" class="identity-detail error" role="status">{{ profileError }}</text>
-          <text v-else class="identity-detail">{{ signedIn ? '鲜邻集消费者账号' : '登录后查看账户和订单' }}</text>
+          <text v-else class="identity-detail">{{ signedIn ? '自戎贡耕消费者账号' : '登录后查看账户和订单' }}</text>
         </view>
         <button class="profile-pill" @tap="openProfile">
           <text class="profile-pill-text">{{ signedIn ? '个人资料' : '去登录' }}</text>
@@ -114,10 +114,10 @@
         </view>
       </view>
 
-      <!-- 底部退出登录 / 登录鲜邻集 -->
+      <!-- 底部退出登录 / 登录自戎贡耕 -->
       <view class="settings-footer">
         <button class="sign-out" :class="{ primary: !signedIn }" @tap="signedIn ? confirmLogout() : openLogin()">
-          <text class="sign-out-text">{{ signedIn ? '退出登录' : '登录鲜邻集' }}</text>
+          <text class="sign-out-text">{{ signedIn ? '退出登录' : '登录自戎贡耕' }}</text>
         </button>
       </view>
     </view>
@@ -193,7 +193,7 @@ const sections: { key: string; title: string; items: SettingRow[] }[] = [
     key: 'support',
     title: '关于与支持',
     items: [
-      { key: 'about', label: '关于鲜邻集', icon: 'set-info.svg' },
+      { key: 'about', label: '关于自戎贡耕', icon: 'set-info.svg' },
       { key: 'feedback', label: '意见反馈', icon: 'profile-bio-dark.svg' },
       { key: 'contact', label: '联系客服', icon: 'set-headset.svg' },
       { key: 'privacy', label: '隐私政策', icon: 'set-shield.svg' },
@@ -224,7 +224,7 @@ const messagePrefs = ref<MessagePreferences>()
 const savingMessages = ref(false)
 let requestVersion = 0
 
-const displayName = computed(() => signedIn.value ? profile.value?.nickname || '鲜邻集用户' : '登录鲜邻集')
+const displayName = computed(() => signedIn.value ? profile.value?.nickname || '自戎贡耕用户' : '登录自戎贡耕')
 const dark = computed(() => preferences.value.theme === 'dark'
   || (preferences.value.theme === 'system' && systemDark.value))
 
@@ -369,7 +369,7 @@ function openItem(key: SettingKey) {
   if (key === 'font') return choosePreference('font', fontOptions)
   if (key === 'theme') return choosePreference('theme', themeOptions)
   if (key === 'privacy' || key === 'terms') return openPolicy(key)
-  if (key === 'about') return notice('关于鲜邻集', ['鲜邻集 · 本地农产与直播带货', versionLabel.value].filter(Boolean).join('\n'))
+  if (key === 'about') return notice('关于自戎贡耕', ['自戎贡耕 · 本地农产与直播带货', versionLabel.value].filter(Boolean).join('\n'))
   if (nativeOpenType(key)) return
   const content = notices[key]
   const row = rows.find(item => item.key === key)

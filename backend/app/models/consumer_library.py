@@ -14,6 +14,7 @@ class ConsumerLibraryEntry(Base):
     __table_args__ = (
         CheckConstraint("kind IN ('favorite','store_follow','live_follow','history')", name="ck_consumer_library_kind"),
         Index("ix_consumer_library_recent", "user_id", "kind", "saved_at", "target_id"),
+        Index("ix_library_target_user_kind", "target_id", "user_id", "kind"),
     )
 
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)

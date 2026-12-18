@@ -246,13 +246,13 @@ onUnmounted(() => {
 <template>
   <div class="review-page" :class="{ 'review-signin': !platformSession.token }">
     <aside v-if="!platformSession.token" class="review-login-visual">
-      <RouterLink to="/login" class="review-logo"><span class="review-brand-mark"><AppIcon name="basket" :size="20" /></span>鲜邻集</RouterLink>
+      <RouterLink to="/login" class="review-logo"><span class="review-brand-mark"><AppIcon name="basket" :size="20" /></span>自戎贡耕</RouterLink>
       <strong>平台运营与审核</strong>
       <p>平台审核 · 运营监控 · 资金对账</p>
     </aside>
     <main class="review-container">
       <div v-if="!platformSession.token" class="review-login">
-        <div class="platform-login-brand"><span class="review-brand-mark"><AppIcon name="basket" :size="20" /></span><div><strong>鲜邻集</strong><small>平台运营中心</small></div></div>
+        <div class="platform-login-brand"><span class="review-brand-mark"><AppIcon name="basket" :size="20" /></span><div><strong>自戎贡耕</strong><small>平台运营中心</small></div></div>
         <h1>平台审核员登录</h1>
         <p>资质与商品审核使用独立审核员账号，与商家登录互不相通。</p>
         <form class="review-login-fields" @submit.prevent="login">

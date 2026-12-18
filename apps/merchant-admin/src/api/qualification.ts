@@ -94,6 +94,7 @@ export interface SubscribeDispatchResult {
   retried?: number
   failed: number
   skipped_unconfigured: number
+  unconfirmed?: number
 }
 
 const ADMIN_KEY = 'xianlinji.platform.access'

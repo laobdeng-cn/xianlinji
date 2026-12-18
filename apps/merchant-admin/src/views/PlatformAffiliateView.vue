@@ -147,10 +147,10 @@ onMounted(() => load())
 
 .platform-promotion { max-width:1380px; margin:auto; padding:28px clamp(14px,4vw,48px); }
 .affiliate-toolbar { display:flex; gap:12px; align-items:center; padding:15px 18px; flex-wrap:wrap; }
-.affiliate-toolbar button[aria-pressed="true"] { background:#f8f8fa; color:var(--green); border-color:#f7c6ca; }
+.affiliate-toolbar button[aria-pressed="true"] { background:var(--brand-soft); color:var(--brand); border-color:var(--brand-border); }
 .affiliate-toolbar select,.review-affiliate select,.review-affiliate textarea { padding:8px 10px; border:1px solid var(--border); border-radius:8px; color:var(--ink); background:#fff; }
 .header-tools { padding:0; }
-.affiliate-notice { color:var(--green); }.profiles-table { min-width:700px; }
+.affiliate-notice { color:var(--success); }.profiles-table { min-width:700px; }
 .profiles-table small { display:block; font-size:12px; color:var(--muted); margin-top:4px; overflow-wrap:anywhere; }
 .page-tools { justify-content:space-between; border-top:1px solid var(--border); color:var(--muted); }
 .review-affiliate { padding:20px; display:grid; gap:12px; max-width:650px; }

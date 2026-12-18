@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import ActionConfirmDialog from '../components/ActionConfirmDialog.vue'
 import AppIcon from '../components/AppIcon.vue'
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { merchantApi, merchantSession } from '../api/merchant'
+import { pushToast } from '../utils/toast'
 import {
   qualificationApi, type DocumentType, type QualificationApplication,
   type QualificationForm, type QualificationState,
@@ -13,6 +15,7 @@ const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
+const confirmDialog = ref<InstanceType<typeof ActionConfirmDialog> | null>(null)
 const form = ref<QualificationForm>({ entity_type: 'farmer', legal_name: '', registration_number: null, contact_name: '', contact_phone: '', business_address: '' })
 const current = computed(() => state.value?.applications[0] ?? null)
 const canStart = computed(() => !current.value || current.value.status === 'rejected')
@@ -57,17 +60,29 @@ async function upload(type: DocumentType, event: Event) {
 }
 
 async function removeDocument(application: QualificationApplication, documentId: string) {
-  if (!window.confirm('确定移除这份证明材料吗？')) return
+  const ok = await confirmDialog.value?.ask({
+    title: '移除证明材料',
+    description: '确定移除这份已上传的资质证明材料吗？移除后需重新上传。',
+    action: '确认移除',
+    destructive: true,
+  })
+  if (!ok) return
   busy.value = true; error.value = ''
-  try { await qualificationApi.removeDocument(application.id, documentId); await load() }
+  try { await qualificationApi.removeDocument(application.id, documentId); pushToast('已移除证明材料', 'success'); await load() }
   catch (reason) { error.value = reason instanceof Error ? reason.message : '删除失败' }
   finally { busy.value = false }
 }
 
 async function submit() {
-  if (!current.value || !window.confirm('确认提交资质审核？提交后将无法修改本次材料。')) return
+  if (!current.value) return
+  const ok = await confirmDialog.value?.ask({
+    title: '提交资质审核',
+    description: '提交后将进入平台审核队列，审核期间无法修改本次材料。确认提交？',
+    action: '确认提交',
+  })
+  if (!ok) return
   busy.value = true; error.value = ''; notice.value = ''
-  try { await qualificationApi.submit(current.value.id); notice.value = '申请已提交，等待平台审核。'; await load() }
+  try { await qualificationApi.submit(current.value.id); notice.value = '申请已提交，等待平台审核。'; pushToast(notice.value, 'success'); await load() }
   catch (reason) { error.value = reason instanceof Error ? reason.message : '提交失败' }
   finally { busy.value = false }
 }
@@ -84,6 +99,7 @@ onMounted(load)
 
 <template>
   <div class="page-flow qualification-page">
+    <ActionConfirmDialog ref="confirmDialog" />
     <div class="page-heading"><div><h1>商家资质认证</h1><p>提交真实经营主体资料，由独立平台审核员人工审核。</p></div></div>
     <div class="qualification-banner" :class="{ verified: state?.qualification_status === 'approved' }">
       <span class="qualification-emblem"><AppIcon :name="state?.qualification_status === 'approved' ? 'check' : 'shield'" :size="25" /></span>

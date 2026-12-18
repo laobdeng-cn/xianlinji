@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.core import product_images
 from app.core.security import MerchantIdentity, get_current_merchant
 from app.db.session import get_db
+from app.models.delivery import DeliveryRule
 from app.models.merchant import Merchant
 from app.models.store import Store
 from app.schemas.catalog import Page, StoreOut
@@ -66,6 +67,37 @@ def get_store(store_id: uuid.UUID, db: DbSession):
     if store is None:
         raise HTTPException(status_code=404, detail="店铺不存在或尚未营业")
     return store
+
+
+@router.get("/{store_id}/shipping-policy")
+def get_store_shipping_policy(store_id: uuid.UUID, db: DbSession):
+    get_store(store_id, db)
+    rule = db.get(DeliveryRule, store_id)
+    if rule is None:
+        return {
+            "store_id": str(store_id),
+            "local_enabled": False,
+            "local_province": None,
+            "local_city": None,
+            "local_districts": [],
+            "local_fee": "0.00",
+            "local_free_threshold": None,
+            "express_enabled": True,
+            "express_fee": "0.00",
+            "express_free_threshold": None,
+        }
+    return {
+        "store_id": str(store_id),
+        "local_enabled": bool(rule.enabled),
+        "local_province": rule.province,
+        "local_city": rule.city,
+        "local_districts": rule.districts,
+        "local_fee": f"{rule.fee:.2f}",
+        "local_free_threshold": f"{rule.free_shipping_threshold:.2f}" if rule.free_shipping_threshold is not None else None,
+        "express_enabled": bool(rule.express_enabled),
+        "express_fee": f"{rule.express_fee:.2f}",
+        "express_free_threshold": f"{rule.express_free_threshold:.2f}" if rule.express_free_threshold is not None else None,
+    }
 
 
 @router.get("/{store_id}/images/{kind}")

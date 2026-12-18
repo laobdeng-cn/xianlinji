@@ -7,7 +7,7 @@
         <text class="numeral">{{ coupon.amount || coupon.rate }}</text>
         <text v-if="coupon.rate" class="currency currency--unit">折</text>
       </view>
-      <text class="ticket-threshold">{{ coupon.cap ? '最高减 ¥' + coupon.cap : '满' + coupon.threshold + '可用' }}</text>
+      <text class="ticket-threshold">{{ coupon.cap ? '最高减 ¥' + coupon.cap : coupon.threshold <= 0 ? '无门槛可用' : '满' + coupon.threshold + '可用' }}</text>
       <view class="stub-notch stub-notch--top" aria-hidden="true" />
       <view class="stub-notch stub-notch--bottom" aria-hidden="true" />
     </view>

@@ -23,7 +23,15 @@ const reviewNote=ref(''), shippingError=ref(''), saleError=ref('')
 const returnAddress = ref({ recipient:'', phone:'', detail:'' })
 const inspectionNote = ref('')
 const shipmentBlocked = computed(() => !!order.value?.shipment_blocked)
+const reconciliation = computed(() => order.value?.reconciliation ?? null)
 const pickedBatches = ref<ShipmentBatches>({})
+function centsMoney(cents: number, isDeduction = false): string {
+  const value = Math.round(cents)
+  const negative = value < 0 || (isDeduction && value > 0)
+  const abs = Math.abs(value)
+  const amount = `${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, '0')}`
+  return `${negative ? '-' : ''}${money(amount)}`
+}
 const traceLines = computed(() => order.value?.items.filter(item => item.fulfillment_quantity > 0 && item.available_batches?.length) || [])
 function updateBatch(lineId: string, batchId: string, event: Event) {
   const qty = Number((event.target as HTMLInputElement).value)
@@ -202,7 +210,29 @@ onMounted(load)
             <small v-for="batch in item.trace_batches" :key="batch.id">发货批次 {{ batch.code }} · {{ batch.quantity }} 件 · {{ batch.origin }}</small></div>
           <strong>{{ money(item.line_total) }}</strong>
         </div>
-        <dl class="amounts">
+        <section v-if="reconciliation" class="reconciliation" aria-label="本店收退款核对摘要">
+          <h3>本店收退款核对摘要</h3>
+          <dl class="amounts reconciliation-amounts">
+            <div><dt>原价商品总额</dt><dd>{{ centsMoney(reconciliation.goods_cents) }}</dd></div>
+            <div><dt>优惠券抵扣</dt><dd>{{ centsMoney(reconciliation.coupon_cents, true) }}</dd></div>
+            <div><dt>积分抵扣</dt><dd>{{ centsMoney(reconciliation.points_cents, true) }}</dd></div>
+            <div><dt>配送费</dt><dd>{{ centsMoney(reconciliation.delivery_cents) }}</dd></div>
+            <div class="reconciliation-charged"><dt>本店应付</dt><dd>{{ centsMoney(reconciliation.charged_cents) }}</dd></div>
+            <div class="reconciliation-split"><dt>已收</dt><dd>{{ centsMoney(reconciliation.paid_cents) }}</dd></div>
+            <div><dt>已核实退款</dt><dd>{{ centsMoney(reconciliation.refunded_cents, true) }}</dd></div>
+            <div v-if="reconciliation.pending_refunds > 0" class="reconciliation-pending">
+              <dt>待核实退款</dt><dd>{{ reconciliation.pending_refunds }} 笔</dd>
+            </div>
+            <div class="total" :class="{ negative: reconciliation.net_cents < 0 }">
+              <dt>收款净额</dt><dd>{{ centsMoney(reconciliation.net_cents) }}</dd>
+            </div>
+          </dl>
+          <p v-if="reconciliation.needs_review" class="shipment-sync paused reconciliation-alert" role="status">
+            账有差异需核对：请核对本店收款与已核实退款记录。
+          </p>
+          <p class="hint reconciliation-note">仅汇总本店收款与已核实退款，非商家结算划款。</p>
+        </section>
+        <dl v-else class="amounts">
           <div v-if="order.delivery_slot"><dt>商品金额</dt><dd>{{ money(order.subtotal_amount) }}</dd></div>
           <div v-if="order.delivery_slot"><dt>配送费</dt><dd>{{ money(order.delivery_fee) }}</dd></div>
           <div class="total"><dt>应付金额</dt><dd>{{ money(order.charge_amount) }}</dd></div>
@@ -385,6 +415,17 @@ onMounted(load)
 .amounts dd,.sale-facts dd { margin:0; }
 .total { font-weight:800; color:var(--ink); background:#f4f6fc; border-radius:7px; padding:9px 10px; align-items:center; }
 .total dd { font-size:18px; font-variant-numeric:tabular-nums; }
+.reconciliation { margin:12px 0; }
+.reconciliation h3 { margin:0 0 8px; }
+.reconciliation-amounts { margin:0; }
+.reconciliation-amounts > div { flex-wrap:wrap; }
+.reconciliation-amounts dd { font-variant-numeric:tabular-nums; white-space:nowrap; }
+.reconciliation-amounts > .reconciliation-charged { color:var(--ink); font-weight:700; }
+.reconciliation-amounts > .reconciliation-split { border-top:1px dashed var(--border); padding-top:8px; margin-top:10px; }
+.reconciliation-amounts > .reconciliation-pending { color:#774d24; font-weight:600; }
+.reconciliation-amounts > .total.negative dd { color:#dc2430; }
+.shipment-sync.reconciliation-alert { margin:10px 0 8px; }
+.reconciliation-note { margin:8px 0 0; }
 .hint,.identifiers { font-size:12px; line-height:1.65; color:var(--muted); }
 .identifiers summary { cursor:pointer; color:var(--merchant-accent); }
 .identifiers p { overflow-wrap:anywhere; margin:6px 0 0; }

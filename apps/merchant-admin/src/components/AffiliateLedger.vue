@@ -33,7 +33,7 @@ const formatDate = new Intl.DateTimeFormat('zh-CN', {
 
 <style scoped>
 .ledger-summary { display:flex; align-items:center; gap:16px; padding:18px; color:var(--ink); }
-.ledger-summary strong { font-size:22px; color:var(--green); font-variant-numeric:tabular-nums; }
+.ledger-summary strong { font-size:22px; color:var(--brand); font-variant-numeric:tabular-nums; }
 .affiliate-ledger { min-width:750px; }
 .affiliate-ledger td { overflow-wrap:anywhere; }
 .affiliate-ledger small { display:block; color:var(--muted); margin-top:3px; }

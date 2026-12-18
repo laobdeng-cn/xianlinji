@@ -34,6 +34,50 @@ export interface Store {
   address_line: string | null
   latitude: string | null
   longitude: string | null
+  concierge_name?: string | null
+  concierge_wechat?: string | null
+  concierge_phone?: string | null
+}
+export interface ProductSpec {
+  id: string
+  label: string
+  sku: string
+  unit: string
+  price: string
+  list_price: string | null
+  stock_quantity: number
+  sort_order: number
+  is_default: boolean
+  is_active: boolean
+}
+export interface StoreShippingPolicy {
+  store_id: string
+  local_enabled: boolean
+  local_province: string | null
+  local_city: string | null
+  local_districts: string[]
+  local_fee: string
+  local_free_threshold: string | null
+  express_enabled: boolean
+  express_fee: string
+  express_free_threshold: string | null
+}
+export interface HomeBannerItem {
+  id: string
+  kicker: string
+  title: string
+  headline: string
+  caption: string
+  image_url: string | null
+  link_type: 'category' | 'product' | 'live' | 'membership' | 'none'
+  link_target: string
+  sort_order: number
+}
+export interface HomeConfig {
+  banners: HomeBannerItem[]
+  hot_searches: string[]
+  club_banner_copy: string
+  private_gate_enabled: boolean
 }
 export interface Product {
   id: string
@@ -48,6 +92,7 @@ export interface Product {
   origin_place: string | null
   image_url: string | null
   image_urls?: string[]
+  specs?: ProductSpec[]
 }
 export interface Page<T> {
   items: T[]
@@ -102,6 +147,12 @@ export function fetchStores(params: { city?: string; district?: string; q?: stri
 }
 export function fetchStore(id: string) {
   return requestCatalog<Store>(`/api/v1/stores/${encodeURIComponent(id)}`)
+}
+export function fetchStoreShippingPolicy(id: string) {
+  return requestCatalog<StoreShippingPolicy>(`/api/v1/stores/${encodeURIComponent(id)}/shipping-policy`)
+}
+export function fetchHomeConfig() {
+  return requestCatalog<HomeConfig>('/api/v1/storefront/home-config')
 }
 export type ProductSort = 'price_asc' | 'price_desc'
 

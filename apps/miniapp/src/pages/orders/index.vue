@@ -52,14 +52,15 @@
     </view>
 
     <view class="order-feed">
-      <view v-if="loading" class="state-panel" role="status">
-        <image class="state-icon" src="/static/storefront/icons/mine-ord-pay.svg" mode="aspectFit" aria-hidden="true" />
-        <text class="state-title">正在加载订单…</text>
+      <view v-if="loading" aria-label="正在加载订单" role="status">
+        <view class="skeleton" style="height: 220rpx; border-radius: 14px;" />
+        <view class="skeleton" style="height: 220rpx; border-radius: 14px;" />
+        <view class="skeleton" style="height: 220rpx; border-radius: 14px;" />
       </view>
       <view v-else-if="needsLogin" class="state-panel">
         <image class="state-icon" src="/static/storefront/icons/mine-ord-pay.svg" mode="aspectFit" aria-hidden="true" />
         <text class="state-title">登录后查看订单</text>
-        <text class="state-description">登录鲜邻集账号，查看实时订单与物流进度</text>
+        <text class="state-description">登录自戎贡耕账号，查看实时订单与物流进度</text>
         <view class="state-actions">
           <button class="panel-button primary" @tap="openLogin">去登录</button>
         </view>

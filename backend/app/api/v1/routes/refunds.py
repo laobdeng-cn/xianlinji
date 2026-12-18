@@ -161,15 +161,22 @@ def submit_refund(request_id: uuid.UUID, db: Db, admin: Admin):
         raise HTTPException(409, "退款金额无效") from exc
     now = datetime.now(timezone.utc)
     # The parent lock serializes submissions across all stores sharing the payment.
-    count, reserved, latest = db.execute(select(
+    count, reserved, child_reserved, latest = db.execute(select(
         func.count(RefundRecord.id),
         func.sum(RefundRecord.refund_cents).filter(RefundRecord.state != "closed"),
+        func.sum(RefundRecord.refund_cents).filter(
+            RefundRecord.state != "closed", AfterSaleRequest.merchant_order_id == ticket.merchant_order_id,
+        ),
         func.max(RefundRecord.requested_at),
-    ).where(RefundRecord.consumer_order_id == parent.id)).one()
+    ).join(AfterSaleRequest, AfterSaleRequest.id == RefundRecord.after_sale_request_id)
+      .where(RefundRecord.consumer_order_id == parent.id)).one()
     if count >= MAX_REFUNDS_PER_PAYMENT:
         raise HTTPException(409, "原支付订单已达到退款笔数上限")
     if cents + (reserved or 0) > total:
         raise HTTPException(409, "累计已退和待确认的金额将超过原交易金额")
+    child = db.get(MerchantOrder, ticket.merchant_order_id)
+    if cents + (child_reserved or 0) > child.charge_amount * 100:
+        raise HTTPException(409, "累计已退和待确认的金额将超过本店订单金额")
     if latest and latest > now - timedelta(minutes=1):
         raise HTTPException(409, "同一笔支付的两次退款需间隔 1 分钟，请稍后再发起")
     record = RefundRecord(

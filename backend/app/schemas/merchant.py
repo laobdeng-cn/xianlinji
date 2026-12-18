@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.schemas.catalog import StoreOut
+from app.schemas.catalog import ProductSpecOut, StoreOut
 
 
 Money = Annotated[Decimal, Field(ge=0, max_digits=10, decimal_places=2)]
@@ -40,6 +40,9 @@ class StoreProfileIn(BaseModel):
     city: str | None = Field(default=None, max_length=80)
     district: str | None = Field(default=None, max_length=80)
     address_line: str | None = Field(default=None, max_length=255)
+    concierge_name: str | None = Field(default=None, max_length=60)
+    concierge_wechat: str | None = Field(default=None, max_length=64)
+    concierge_phone: str | None = Field(default=None, max_length=32)
 
 
 class MerchantProfileOut(BaseModel):
@@ -73,6 +76,35 @@ class MerchantProductOut(BaseModel):
     reviewed_at: datetime | None
     has_image: bool = False
     image_ids: list[str] = Field(default_factory=list)
+    specs: list[ProductSpecOut] = Field(default_factory=list)
+
+
+class ProductSpecCreateIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    label: str = Field(min_length=1, max_length=60)
+    sku: str = Field(min_length=1, max_length=64)
+    unit: str = Field(min_length=1, max_length=32)
+    price: Money
+    list_price: Money | None = None
+    stock_quantity: int = Field(default=0, ge=0, le=1_000_000_000)
+    sort_order: int = Field(default=0, ge=0, le=10000)
+    is_default: bool = False
+    is_active: bool = True
+
+
+class ProductSpecUpdateIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    label: str | None = Field(default=None, min_length=1, max_length=60)
+    sku: str | None = Field(default=None, min_length=1, max_length=64)
+    unit: str | None = Field(default=None, min_length=1, max_length=32)
+    price: Money | None = None
+    list_price: Money | None = None
+    stock_quantity: int | None = Field(default=None, ge=0, le=1_000_000_000)
+    sort_order: int | None = Field(default=None, ge=0, le=10000)
+    is_default: bool | None = None
+    is_active: bool | None = None
 
 
 class ProductGalleryIn(BaseModel):

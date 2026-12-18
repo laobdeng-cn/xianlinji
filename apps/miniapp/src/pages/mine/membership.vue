@@ -12,19 +12,56 @@
 
     <view class="member-body">
       <!-- 加载 / 未登录 / 失败态 -->
-      <view v-if="!membership" class="mem-card mem-empty" role="status">
+      <view v-if="!membership && !signedIn && !loading && !error" class="invite-guest-wrap">
+        <InviteGateCard mode="membership" :initial-code="incomingInvite" />
+
+        <view class="mem-card guest-perks-card">
+          <view class="card-head">
+            <text class="card-title">私域会员四大专享礼遇</text>
+            <text class="guest-perks-sub">受邀即享</text>
+          </view>
+          <view class="guest-perks-grid">
+            <view class="guest-perk-item">
+              <text class="guest-perk-kicker">01 · 产地直播</text>
+              <text class="guest-perk-name">实景挑货直发</text>
+              <text class="guest-perk-desc">直连核心产区直播间，现摘现发所见即所得</text>
+            </view>
+            <view class="guest-perk-item">
+              <text class="guest-perk-kicker">02 · 邀友双奖</text>
+              <text class="guest-perk-name">积分与无门槛券</text>
+              <text class="guest-perk-desc">限额邀请好友开通，双方同步获赠积分与礼券</text>
+            </view>
+            <view class="guest-perk-item">
+              <text class="guest-perk-kicker">03 · 品质溯源</text>
+              <text class="guest-perk-name">一物一档可查</text>
+              <text class="guest-perk-desc">平台核验产区批次与采摘档案，冷链锁鲜直达</text>
+            </view>
+            <view class="guest-perk-item">
+              <text class="guest-perk-kicker">04 · 专属服务</text>
+              <text class="guest-perk-name">1v1 会员管家</text>
+              <text class="guest-perk-desc">礼盒定制、售后跟进与应季鲜货优先预留</text>
+            </view>
+          </view>
+        </view>
+
+        <view class="mem-card guest-faq-card">
+          <text class="guest-faq-title">如何获得邀请码？</text>
+          <text class="guest-faq-copy">自戎贡耕仅面向受邀会员开放下单与直播服务。您可以向已入会的亲友索取个人专属邀请码，或联系官方会员管家领取体验名额。</text>
+        </view>
+      </view>
+      <view v-else-if="!membership" class="mem-card mem-empty" role="status">
         <view class="empty-crown-wrap" aria-hidden="true">
           <image class="empty-crown-icon" src="/static/storefront/icons/member-crown-gold.svg" mode="aspectFit" />
         </view>
         <text class="empty-title">{{ loading ? '正在加载会员信息…' : error || '登录后查看会员和积分' }}</text>
-        <text v-if="!loading && !error" class="empty-desc">开通鲜邻集会员即可享消费得积分与下单抵扣权益</text>
+        <text v-if="!loading && !error" class="empty-desc">凭老会员或官方邀请码立即开通自戎贡耕私域会员</text>
         <button v-if="!loading" class="mem-primary empty-cta" @tap="signedIn ? load() : libraryLogin()">
           {{ signedIn ? '重新加载' : '去登录' }}
         </button>
       </view>
 
       <template v-else>
-        <!-- 卡片 1：黑金鲜邻集会员主卡 -->
+        <!-- 卡片 1：黑金自戎贡耕会员主卡 -->
         <view class="member-hero">
           <view class="hero-sheen" aria-hidden="true" />
           <view class="hero-arc" aria-hidden="true" />
@@ -36,7 +73,7 @@
 
             <view class="hero-copy">
               <view class="hero-title-row">
-                <text class="hero-name">鲜邻集会员</text>
+                <text class="hero-name">自戎贡耕会员</text>
                 <text class="hero-status" :class="{ 'hero-status--active': membership.status === 'active' }">
                   {{ membershipLabel }}
                 </text>
@@ -44,10 +81,12 @@
               <text class="hero-expiry">
                 {{
                   membership.expires_at
-                    ? '会员有效期至 ' + date(membership.expires_at)
-                    : membership.can_activate
-                      ? '开通后有效 ' + membership.term_days + ' 天'
-                      : '会员资格与有效期可在此查看'
+                    ? (membership.invited_by_name ? `受邀于 ${membership.invited_by_name} · ` : '') + '有效期至 ' + date(membership.expires_at)
+                    : membership.invite_only
+                      ? '会员推荐邀请制 · 凭邀请码立即开通'
+                      : membership.can_activate
+                        ? '开通后有效 ' + membership.term_days + ' 天'
+                        : '会员资格与有效期可在此查看'
                 }}
               </text>
             </view>
@@ -69,7 +108,7 @@
               <image class="perk-icon" src="/static/storefront/icons/member-coins-gold.svg" mode="aspectFit" aria-hidden="true" />
               <view class="perk-copy">
                 <text class="perk-title">消费得积分</text>
-                <text class="perk-desc">确认收货每满 ¥1 得 1 积分</text>
+                <text class="perk-desc">每消费 ¥1 赠 1 积分</text>
               </view>
             </view>
             <view class="hero-perk hero-perk--sep">
@@ -81,6 +120,43 @@
             </view>
           </view>
           <text v-else class="hero-closed-note">积分权益暂未开放，会员资格和有效期可在此查看。</text>
+        </view>
+
+        <!-- 非有效会员：输入邀请码立即开通 -->
+        <InviteGateCard
+          v-if="membership.status !== 'active' && membership.invite_only"
+          mode="membership"
+          :suspended="membership.status === 'suspended'"
+          :initial-code="incomingInvite"
+          @activated="onInviteActivated"
+        />
+
+        <!-- 有效会员：专属邀请函（限额发放） -->
+        <view v-if="membership.status === 'active' && inviteInfo?.my_invite_code" class="mem-card invite-card">
+          <view class="card-head">
+            <text class="card-title">我的专属邀请函</text>
+            <view class="quota-pill">
+              <text>剩余名额 {{ inviteInfo.remaining_invites }} / {{ inviteInfo.invite_quota }}</text>
+            </view>
+          </view>
+          <text class="invite-desc">
+            限额邀请好友加入自戎贡耕：好友校验通过立即开通，好友得 {{ inviteInfo.reward_points }} 积分<template v-if="inviteInfo.welcome_coupon"> + {{ couponGiftLabel(inviteInfo.welcome_coupon) }}</template>，您获 {{ inviteInfo.inviter_reward_points }} 积分<template v-if="inviteInfo.inviter_coupon"> + {{ couponGiftLabel(inviteInfo.inviter_coupon) }}</template>。
+          </text>
+          <view class="invite-code-box">
+            <text class="invite-code-val">{{ inviteInfo.my_invite_code }}</text>
+            <text class="invite-code-tag">一码直通</text>
+          </view>
+          <view class="invite-actions">
+            <button class="mem-outline invite-btn" @tap="copyMyInviteCode">复制邀请码</button>
+            <button class="mem-primary invite-btn" @tap="copyMyInviteLink">复制邀请链接</button>
+          </view>
+          <view v-if="inviteInfo.invited_friends.length" class="invited-list">
+            <text class="invited-head">已成功邀请 {{ inviteInfo.invited_friends.length }} 位好友</text>
+            <view v-for="friend in inviteInfo.invited_friends" :key="friend.id" class="invited-row">
+              <text class="invited-name">{{ friend.nickname }}</text>
+              <text class="invited-meta">{{ date(friend.joined_at) }} · +{{ friend.inviter_points_granted }}积分</text>
+            </view>
+          </view>
         </view>
 
         <!-- 卡片 2：我的积分 -->
@@ -172,9 +248,22 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
+import InviteGateCard from '@/components/InviteGateCard.vue'
 import { isLoggedIn, token } from '@/services/consumer'
 import { libraryError, libraryLogin } from '@/services/consumer-library'
-import { activateMembership, fetchMembership, fetchPoints, type Membership, type PointsWallet } from '@/services/membership'
+import {
+  activateMembership,
+  buildInviteShareUrl,
+  capturePendingInvite,
+  couponGiftLabel,
+  fetchMembership,
+  fetchMyInvites,
+  fetchPoints,
+  readPendingInvite,
+  type MemberInvites,
+  type Membership,
+  type PointsWallet,
+} from '@/services/membership'
 
 const navTop = ref(0)
 const navHeight = ref(44)
@@ -210,7 +299,9 @@ function goBack() {
 }
 
 const membership = ref<Membership>()
+const inviteInfo = ref<MemberInvites>()
 const wallet = ref<PointsWallet>()
+const incomingInvite = ref('')
 const signedIn = ref(false)
 const error = ref('')
 const loading = ref(false)
@@ -219,6 +310,8 @@ let focusPoints = false
 
 const eventLabels: Record<string, string> = {
   earn: '确认收货获得积分',
+  invite_welcome: '受邀开通会员赠积分',
+  invite_referral: '邀请好友入会赠积分',
   hold: '订单积分占用',
   redeem: '支付核销积分',
   release: '订单关闭返还积分',
@@ -230,9 +323,11 @@ const eventLabels: Record<string, string> = {
 const membershipLabel = computed(() =>
   membership.value?.status === 'active'
     ? '权益生效中'
-    : membership.value?.status === 'expired'
-      ? '会员已到期'
-      : '尚未开通',
+    : membership.value?.status === 'suspended'
+      ? '已暂停'
+      : membership.value?.status === 'expired'
+        ? '会员已到期'
+        : '待受邀开通',
 )
 
 function date(value: string) {
@@ -244,15 +339,35 @@ function formatPoints(value: number) {
 }
 
 function rowIconSrc(kind: string) {
-  if (kind === 'earn') return '/static/storefront/icons/member-star-red.svg'
+  if (kind === 'earn' || kind === 'invite_welcome' || kind === 'invite_referral') return '/static/storefront/icons/member-star-red.svg'
   if (kind === 'release' || kind === 'refund_return') return '/static/storefront/icons/member-return-red.svg'
   if (kind === 'hold' || kind === 'redeem') return '/static/storefront/icons/member-ticket-dark.svg'
   return '/static/storefront/icons/member-clock-gray.svg'
 }
 
 function rowIconTone(kind: string) {
-  if (kind === 'earn' || kind === 'release' || kind === 'refund_return') return 'point-icon-wrap--blush'
+  if (kind === 'earn' || kind === 'invite_welcome' || kind === 'invite_referral' || kind === 'release' || kind === 'refund_return') return 'point-icon-wrap--blush'
   return 'point-icon-wrap--gray'
+}
+
+function copyMyInviteCode() {
+  const code = inviteInfo.value?.my_invite_code
+  if (!code) return
+  uni.setClipboardData({ data: code, success: () => uni.showToast({ title: '邀请码已复制', icon: 'none' }) })
+}
+
+function copyMyInviteLink() {
+  const code = inviteInfo.value?.my_invite_code
+  if (!code) return
+  const link = buildInviteShareUrl(code)
+  uni.setClipboardData({
+    data: `我在自戎贡耕邀请您加入私域会员（邀请码：${code}），点击立得积分与无门槛礼券：${link}`,
+    success: () => uni.showToast({ title: '专属邀请链接已复制', icon: 'none' }),
+  })
+}
+
+function onInviteActivated() {
+  void load()
 }
 
 function browse() {
@@ -282,7 +397,9 @@ async function loadPoints(append = false) {
 async function load() {
   const access = token()
   signedIn.value = isLoggedIn()
+  incomingInvite.value = readPendingInvite()
   membership.value = undefined
+  inviteInfo.value = undefined
   wallet.value = undefined
   error.value = ''
   if (!access) return
@@ -296,7 +413,12 @@ async function load() {
     loading.value = false
   }
   if (!membership.value || access !== token()) return
-  await loadPoints()
+  await Promise.all([
+    loadPoints(),
+    membership.value.status === 'active'
+      ? fetchMyInvites().then(res => { if (access === token()) inviteInfo.value = res }).catch(() => {})
+      : Promise.resolve(),
+  ])
   if (focusPoints) {
     focusPoints = false
     await nextTick()
@@ -312,7 +434,7 @@ async function activate() {
     const result = await activateMembership()
     if (access === token()) {
       membership.value = result
-      uni.showToast({ title: '鲜邻集会员已开通', icon: 'success' })
+      uni.showToast({ title: '自戎贡耕会员已开通', icon: 'success' })
     }
   } catch (reason) {
     uni.showToast({ title: libraryError(reason), icon: 'none' })
@@ -323,6 +445,11 @@ async function activate() {
 
 onLoad(params => {
   focusPoints = params?.focus === 'points'
+  if (typeof params?.invite === 'string' && params.invite.trim()) {
+    incomingInvite.value = capturePendingInvite(params.invite)
+  } else {
+    incomingInvite.value = readPendingInvite()
+  }
 })
 onShow(() => {
   void load()

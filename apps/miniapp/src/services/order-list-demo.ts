@@ -60,7 +60,7 @@ export function makeDetailPreview(): { order: ConsumerOrder; images: Record<stri
     order: {
       id:'DEMO202611290001',status:'paid',total_amount:'91.80',refund_amount:'34.90',created_at:stamp('14:20'),expires_at:stamp('14:50'),
       paid_at:stamp('14:21'),payment_method:'wechat',recipient_name:'模拟收货人',recipient_phone:'00000000000',
-      address_text:'重庆市 渝北区 鲜邻集示例小区 3 栋 1 单元',buyer_note:null,
+      address_text:'重庆市 渝北区 自戎贡耕示例小区 3 栋 1 单元',buyer_note:null,
       stores:[
         { id:'demo-berry',store_id:'demo-berry-shop',store_name:'山谷预发布果园',status:'shipped',subtotal_amount:'32.00',delivery_fee:'0.00',
           delivery_slot:null,shipping_carrier:'商家配送',shipping_tracking:null,shipped_at:stamp('16:30'),logistics:[],

@@ -1,5 +1,5 @@
 import { API_BASE, requestCatalog, type Product } from './api'
-import { fetchPilotLiveDetail, registerLiveVisit, request } from './consumer'
+import { fetchPilotLiveDetail, isLoggedIn, registerLiveVisit, request, token } from './consumer'
 import { makeVisitTracker } from './source-visits'
 import { regionParams, type BrowseRegion } from './browse-region'
 
@@ -64,7 +64,8 @@ export interface LiveSession {
   stream_online?: boolean
   like_count?: number
   viewer_count?: number
-  playback?: LivePlaybackDescriptor
+  member_locked?: boolean
+  playback?: LivePlaybackDescriptor | null
 }
 
 export interface WechatChannelsEntry { finder_id: string; feed_id: string | null; nonce_id: string | null }
@@ -90,8 +91,19 @@ export function resolvePlaybackUrl(url: string | null | undefined): string {
   return API_BASE ? `${API_BASE}${url.startsWith('/') ? url : '/' + url}` : url
 }
 
+export function deriveWhepUrl(hlsUrl: string | null | undefined): string {
+  if (!hlsUrl) return ''
+  const match = hlsUrl.match(/^(https?:\/\/[^/]+)?\/live-hls\/(.+?)\/index\.m3u8(?:\?.*)?$/i)
+  if (!match) return ''
+  const origin = match[1] || ''
+  const streamPath = match[2]
+  return `${origin}/live-rtc/${streamPath}/whep`
+}
+
 export function liveRoomWsUrl(sessionId: string): string {
-  const path = '/api/v1/live/sessions/' + encodeURIComponent(sessionId) + '/ws'
+  const access = token()
+  const qs = access ? '?token=' + encodeURIComponent(access) : ''
+  const path = '/api/v1/live/sessions/' + encodeURIComponent(sessionId) + '/ws' + qs
   // #ifdef H5
   if (typeof window !== 'undefined' && window.location) {
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -104,16 +116,20 @@ export function liveRoomWsUrl(sessionId: string): string {
 
 export function fetchLiveSessions(offset = 0, region?: BrowseRegion | null) {
   const suffix = Object.entries(regionParams(region)).map(([key,value]) => '&' + key + '=' + encodeURIComponent(value)).join('')
-  return requestCatalog<{ items: LiveSession[]; total: number }>('/api/v1/live/sessions?limit=20&offset=' + offset + suffix)
+  const url = '/api/v1/live/sessions?limit=20&offset=' + offset + suffix
+  if (isLoggedIn()) return request<{ items: LiveSession[]; total: number }>('GET', url, undefined, true)
+  return requestCatalog<{ items: LiveSession[]; total: number }>(url)
 }
 
 export function fetchLiveDetail(id: string, pilotPreview = false) {
   if (pilotPreview) return fetchPilotLiveDetail<LiveDetail>(id)
-  return requestCatalog<LiveDetail>('/api/v1/live/sessions/' + encodeURIComponent(id))
+  const url = '/api/v1/live/sessions/' + encodeURIComponent(id)
+  if (isLoggedIn()) return request<LiveDetail>('GET', url, undefined, true)
+  return requestCatalog<LiveDetail>(url)
 }
 
 export function fetchLiveRoomState(id: string) {
-  return requestCatalog<LiveRoomState>('/api/v1/live/sessions/' + encodeURIComponent(id) + '/room-state')
+  return request<LiveRoomState>('GET', '/api/v1/live/sessions/' + encodeURIComponent(id) + '/room-state', undefined, isLoggedIn())
 }
 
 export function postLiveComment(id: string, content: string) {
@@ -125,7 +141,7 @@ export function sendLiveLike(id: string, delta = 1) {
     'POST',
     '/api/v1/live/sessions/' + encodeURIComponent(id) + '/like',
     { delta: Math.max(1, Math.min(20, Math.round(delta))) },
-    false,
+    isLoggedIn(),
   )
 }
 

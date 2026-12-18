@@ -220,7 +220,7 @@ async function load() {
       subject.value = reviewSampleStore
     } else {
       const store = await fetchStore(id.value)
-      subject.value = { name: store.name, image: store.logo_url || storefrontCover(store), description: store.description || '鲜邻集农场店铺' }
+      subject.value = { name: store.name, image: store.logo_url || storefrontCover(store), description: store.description || '自戎贡耕农场店铺' }
     }
     local.value = showsExamples.value ? readReviews(DEMO_REVIEW_OWNER) : await fetchPublicReviews(kind.value,id.value)
   } catch (reason) {

@@ -126,7 +126,7 @@
           {{ busy ? '正在加载收藏…' : error || (signedIn || previewing ? '暂无符合条件的收藏' : '登录后查看商品收藏') }}
         </text>
         <text v-if="!busy && !error" class="empty-desc">
-          {{ signedIn || previewing ? '遇到喜欢的应季农货可以点心收藏，方便下次复购。' : '同步你在鲜邻集收藏的好物与特惠提醒。' }}
+          {{ signedIn || previewing ? '遇到喜欢的应季农货可以点心收藏，方便下次复购。' : '同步你在自戎贡耕收藏的好物与特惠提醒。' }}
         </text>
         <button v-if="error" class="fav-outline empty-btn" @tap="load()">重新加载</button>
         <button v-else-if="!signedIn && !previewing" class="fav-primary empty-btn" @tap="libraryLogin">去登录</button>

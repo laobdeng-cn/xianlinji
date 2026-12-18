@@ -4,21 +4,24 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.api.v1.routes.live import Db, Limit, MerchantAuth, Offset, owned_session, public_rows
+from app.core.consumer_auth import get_optional_consumer
 from app.core.product_images import jpeg_preview_response, save_product_image
 from app.models.live import LiveSession, LiveSessionProduct
 from app.models.live_replay import LiveReplay
 from app.models.product import Product
 from app.models.store import Store
+from app.models.user import User
 from app.schemas.catalog import ProductOut
 from app.services import live_replay_media as media
 from app.services.live import public_session_products, utc_now
+from app.services.private_membership import require_private_member_access
 
 router = APIRouter(tags=["直播回放"])
 MERCHANT = "/merchant/live/sessions/{session_id}/replay"
@@ -220,7 +223,13 @@ def cover(session_id: UUID, db: Db):
 
 
 @router.post(PUBLIC + "/{session_id}/playback")
-def issue_playback(session_id: UUID, db: Db, response: Response):
+def issue_playback(
+    session_id: UUID,
+    db: Db,
+    response: Response,
+    viewer: Annotated[User | None, Depends(get_optional_consumer)] = None,
+):
+    require_private_member_access(db, viewer, action_label="观看直播回放")
     now = utc_now()
     _, _, row = visible_replay(db, session_id, now)
     if row.publication_id is None or media.media_path(row.video_key, video=True) is None:

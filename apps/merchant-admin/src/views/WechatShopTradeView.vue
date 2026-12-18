@@ -214,7 +214,7 @@ watch(liveSession, () => { if (initialized.value) void load() })
             <button v-for="(label, key) in tradeKinds" :key="key" type="button" class="outline-button"
               :aria-pressed="kind === key" :disabled="syncing" @click="changeKind(key)">{{ label }}</button>
           </div>
-          <label>鲜邻集店铺
+          <label>自戎贡耕店铺
             <select v-model="storeId" :disabled="syncing" @change="load()">
               <option value="">全部店铺</option>
               <option v-for="store in shopStores" :key="store.id" :value="store.id">{{ store.name }}</option>
@@ -272,7 +272,7 @@ watch(liveSession, () => { if (initialized.value) void load() })
           <label class="inline-check"><input v-model="onlyFailed" type="checkbox" /> 只看同步失败</label>
           <div class="table-scroller">
             <table class="data-table">
-              <thead><tr><th>鲜邻集店铺</th><th>小店连接</th><th>订单同步</th><th>售后同步</th></tr></thead>
+              <thead><tr><th>自戎贡耕店铺</th><th>小店连接</th><th>订单同步</th><th>售后同步</th></tr></thead>
               <tbody>
                 <tr v-for="store in visibleStores" :key="store.id">
                   <td><strong>{{ store.name }}</strong><small><code>{{ store.connection.shop_appid || '—' }}</code></small></td>
@@ -321,7 +321,7 @@ watch(liveSession, () => { if (initialized.value) void load() })
         <div class="table-scroller">
           <table class="data-table records-table">
             <thead><tr>
-              <th>{{ kind === 'orders' ? '小店订单号' : '售后单号' }}</th><th>鲜邻集店铺</th>
+              <th>{{ kind === 'orders' ? '小店订单号' : '售后单号' }}</th><th>自戎贡耕店铺</th>
               <th>{{ kind === 'orders' ? '订单金额' : '退款金额' }}</th><th>单据状态</th><th>商品匹配</th>
               <th>直播来源</th><th>小店更新时间</th><th v-if="kind === 'orders'">操作</th>
             </tr></thead>
@@ -380,12 +380,12 @@ watch(liveSession, () => { if (initialized.value) void load() })
 .controls label { display:grid; font-size:13px; gap:5px; }
 .controls .inline-check,.inline-check { display:inline-flex; align-items:center; gap:5px; min-height:36px; font-size:13px; }
 .controls input:not([type="checkbox"]),select { color:var(--ink); font:inherit; padding:7px 9px; border:1px solid var(--border); border-radius:8px; background:#fff; }
-.trade-tabs button[aria-pressed="true"] { color:var(--green); border-color:var(--green); background:#f8f8fa; }
+.trade-tabs button[aria-pressed="true"] { color:var(--brand); border-color:var(--brand); background:var(--brand-soft); }
 .sync-area { border-top:1px solid var(--border); margin-top:13px; padding-top:12px; }
 .status-row { font-size:13px; }
 .status-row span,.muted,small { color:var(--muted); }
-.warning { color:#8b4f26; }
-.notice { color:var(--green); }
+.warning { color:var(--warning); }
+.notice { color:var(--success); }
 .sync-area p,summary { font-size:13px; }
 .backfill { margin-top:10px; }
 .backfill form { margin-top:10px; }

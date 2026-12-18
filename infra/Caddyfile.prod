@@ -1,0 +1,77 @@
+# Automatic HTTPS reverse proxy for 「自戎贡耕」 production deployment.
+# Caddy provisions and renews Let's Encrypt TLS certificates automatically once
+# SHOP_DOMAIN and ADMIN_DOMAIN DNS A records point to this server (ports 80/443 open).
+
+{
+    email {$TLS_EMAIL}
+}
+
+# 1. Consumer Storefront H5 + Mini Program API + WeChat Pay Callbacks
+{$SHOP_DOMAIN} {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "SAMEORIGIN"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    # Strictly block platform/merchant/admin/docs endpoints on public consumer domain
+    @blocked_internal path /api/v1/admin/* /api/v1/platform/* /api/v1/merchant/* /api/v1/internal/* /api/v1/ops/* /api/v1/dev/* /docs /docs/* /redoc /redoc/* /openapi.json
+    respond @blocked_internal 403
+
+    # Health check endpoint
+    handle /health* {
+        reverse_proxy api:8000
+    }
+
+    # Live room WebSocket + Consumer/Public/Payment APIs
+    handle /api/* {
+        reverse_proxy api:8000 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    # Optional self-hosted live HLS proxy (used only when --profile self-hosted-live is enabled)
+    handle_path /live-hls/* {
+        reverse_proxy mediamtx:8888
+    }
+
+    # Consumer H5 SPA
+    handle {
+        reverse_proxy shop-h5:80
+    }
+}
+
+# 2. Merchant & Platform Admin Console + Full API
+{$ADMIN_DOMAIN} {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    # Large uploads (product gallery, replay video, banner image)
+    request_body {
+        max_size 50MB
+    }
+
+    # Block interactive Swagger docs in production
+    @blocked_docs path /docs /docs/* /redoc /redoc/* /openapi.json
+    respond @blocked_docs 403
+
+    # Reverse proxy admin SPA + API (admin-web nginx handles /api/*, /health*, and SPA fallback)
+    handle {
+        reverse_proxy admin-web:80 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+}

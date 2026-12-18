@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
+import ActionConfirmDialog from '../components/ActionConfirmDialog.vue'
 import {
   deliveryWindowLabel, merchantApi, merchantSession, type DeliverySlot, type MerchantDelivery, type MerchantStore,
 } from '../api/merchant'
+import { pushToast } from '../utils/toast'
+
+const confirmDialog = ref<InstanceType<typeof ActionConfirmDialog> | null>(null)
 
 const stores = ref<MerchantStore[]>([])
 const storeId = ref('')
@@ -11,7 +15,17 @@ const loading = ref(true)
 const saving = ref(false)
 const error = ref('')
 const notice = ref('')
-const rule = reactive({ enabled: false, province: '', city: '', districts: '', fee: '0.00' })
+const rule = reactive({
+  enabled: false,
+  province: '',
+  city: '',
+  districts: '',
+  fee: '0.00',
+  free_shipping_threshold: '',
+  express_enabled: false,
+  express_fee: '12.00',
+  express_free_threshold: '',
+})
 const slot = reactive({ start: '', end: '', capacity: 20 })
 
 function showError(reason: unknown) {
@@ -40,6 +54,10 @@ async function load() {
       city: saved?.city ?? store.city ?? '',
       districts: saved?.districts.join('\n') ?? store.district ?? '',
       fee: saved?.fee ?? '0.00',
+      free_shipping_threshold: saved?.free_shipping_threshold ?? '',
+      express_enabled: saved?.express_enabled ?? false,
+      express_fee: saved?.express_fee ?? '12.00',
+      express_free_threshold: saved?.express_free_threshold ?? '',
     })
     Object.assign(slot, { start: '', end: '', capacity: 20 })
     settings.value = data
@@ -60,11 +78,30 @@ async function saveRule() {
     error.value = '请填写至少一个可配送区县。'
     return
   }
-  if (current.rule === null && !rule.enabled && !window.confirm('保存为暂停接单后，本店将停止接收新订单。是否继续？')) return
+  if (current.rule === null && !rule.enabled) {
+    const ok = await confirmDialog.value?.ask({
+      title: '确认保存为暂停接单',
+      description: '保存为暂停接单后，本店将停止接收新订单。是否继续？',
+      action: '确认暂停',
+      destructive: true,
+    })
+    if (!ok) return
+  }
   saving.value = true
   try {
-    current.rule = await merchantApi.saveDeliveryRule(storeId.value, { ...rule, districts })
+    current.rule = await merchantApi.saveDeliveryRule(storeId.value, {
+      enabled: rule.enabled,
+      province: rule.province,
+      city: rule.city,
+      districts,
+      fee: rule.fee,
+      free_shipping_threshold: rule.free_shipping_threshold.trim() ? rule.free_shipping_threshold.trim() : null,
+      express_enabled: rule.express_enabled,
+      express_fee: rule.express_fee.trim() || '0.00',
+      express_free_threshold: rule.express_free_threshold.trim() ? rule.express_free_threshold.trim() : null,
+    })
     notice.value = '已保存配送规则。'
+    pushToast(notice.value, 'success')
   } catch (reason) {
     showError(reason)
   } finally {
@@ -98,7 +135,15 @@ async function addSlot() {
 async function toggleSlot(item: DeliverySlot) {
   const current = settings.value
   if (saving.value || !current) return
-  if (item.enabled && item.booked > 0 && !window.confirm('停用后这个时段将停止接单，已预约订单仍需配送。是否继续？')) return
+  if (item.enabled && item.booked > 0) {
+    const ok = await confirmDialog.value?.ask({
+      title: '停用配送时段',
+      description: '停用后这个时段将停止接单，已预约订单仍需正常配送。是否继续？',
+      action: '确认停用',
+      destructive: true,
+    })
+    if (!ok) return
+  }
   saving.value = true
   error.value = ''
   notice.value = ''
@@ -106,6 +151,7 @@ async function toggleSlot(item: DeliverySlot) {
     const updated = await merchantApi.setDeliverySlotEnabled(storeId.value, item.id, !item.enabled)
     current.slots = current.slots.map(value => value.id === item.id ? updated : value)
     notice.value = updated.enabled ? '已恢复该时段接单。' : '已停止该时段接单。'
+    pushToast(notice.value, 'success')
   } catch (reason) {
     showError(reason)
   } finally {
@@ -118,6 +164,7 @@ onMounted(load)
 
 <template>
   <div class="page-flow">
+    <ActionConfirmDialog ref="confirmDialog" />
     <header class="page-heading">
       <div><h1>配送设置</h1><p>配置本地配送范围、每单配送费和时段接单上限</p></div>
       <RouterLink class="outline-button" to="/fulfillment">查看配送订单</RouterLink>
@@ -143,11 +190,18 @@ onMounted(load)
             <div class="field-grid">
               <label>省份 <input v-model.trim="rule.province" required maxlength="80" /></label>
               <label>城市 <input v-model.trim="rule.city" required maxlength="80" /></label>
-              <label>每个店铺子订单配送费（元） <input v-model="rule.fee" type="text" inputmode="decimal" required pattern="[0-9]{1,8}([.][0-9]{1,2})?" /></label>
+              <label>同城配送费（元） <input v-model="rule.fee" type="text" inputmode="decimal" required pattern="[0-9]{1,8}([.][0-9]{1,2})?" /></label>
+              <label>同城满额包邮门槛（元，留空不包邮） <input v-model="rule.free_shipping_threshold" type="text" inputmode="decimal" placeholder="如 99.00" pattern="[0-9]{0,8}([.][0-9]{1,2})?" /></label>
               <label>配送区县 <textarea v-model="rule.districts" required rows="2" placeholder="按收货地址中的区县全称填写，每行一个" /></label>
             </div>
-            <label class="enabled-control"><input v-model="rule.enabled" type="checkbox" /> 接收本地配送订单</label>
-            <p class="delivery-note">结算时按收货地址的省、市和区县全称匹配。启用后，买家须预约一个可用时段。</p>
+            <label class="enabled-control"><input v-model="rule.enabled" type="checkbox" /> 接收同城预约配送订单</label>
+            <hr class="delivery-divider" />
+            <label class="enabled-control"><input v-model="rule.express_enabled" type="checkbox" /> 同时支持全国冷链快递（超出同城范围自动切换）</label>
+            <div v-if="rule.express_enabled" class="field-grid" style="margin-top: 12px;">
+              <label>全国快递基础运费（元） <input v-model="rule.express_fee" type="text" inputmode="decimal" required pattern="[0-9]{1,8}([.][0-9]{1,2})?" /></label>
+              <label>全国快递满额包邮门槛（元，留空不包邮） <input v-model="rule.express_free_threshold" type="text" inputmode="decimal" placeholder="如 168.00" pattern="[0-9]{0,8}([.][0-9]{1,2})?" /></label>
+            </div>
+            <p class="delivery-note">同城地址优先匹配同城预约配送并按同城包邮门槛计费；开启全国快递后，异地地址自动走全国冷链快递且无需预约时段。</p>
             <button type="submit" class="primary-button">保存配送规则</button>
           </fieldset>
         </form>

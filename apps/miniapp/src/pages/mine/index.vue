@@ -56,12 +56,12 @@
         <view class="member-left">
           <image class="member-crown" src="/static/storefront/icons/home-perk-crown.svg" mode="aspectFit" aria-hidden="true" />
           <view class="member-copy">
-            <text class="member-title">鲜邻集会员</text>
-            <text class="member-sub">会员权益与积分记录</text>
+            <text class="member-title">{{ memberBannerTitle }}</text>
+            <text class="member-sub">{{ memberBannerSub }}</text>
           </view>
         </view>
         <button class="member-btn" @tap.stop="showMembership">
-          <text>了解会员</text>
+          <text>{{ memberBannerCta }}</text>
           <view class="chevron-dark" aria-hidden="true" />
         </button>
       </view>
@@ -160,17 +160,17 @@
         </view>
       </view>
 
-      <!-- 我要成为商家白卡 -->
-      <view class="mine-card merchant-card" @tap="merchantInfo">
+      <!-- 专属会员管家白卡（私域1对1服务） -->
+      <view class="mine-card merchant-card" @tap="conciergeOpen = true">
         <view class="merchant-left">
-          <image class="merchant-icon" src="/static/storefront/icons/pay-store.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="merchant-icon" src="/static/storefront/icons/mine-srv-headset.svg" mode="aspectFit" aria-hidden="true" />
           <view class="merchant-copy">
-            <text class="merchant-title">我要成为商家</text>
-            <text class="merchant-sub">入驻鲜邻集 · 展示本地好物</text>
+            <text class="merchant-title">专属会员管家</text>
+            <text class="merchant-sub">1对1选品顾问 · 礼盒定制与售后直通</text>
           </view>
         </view>
-        <button class="merchant-btn" @tap.stop="merchantInfo">
-          <text>了解入驻</text>
+        <button class="merchant-btn" @tap.stop="conciergeOpen = true">
+          <text>联系管家</text>
           <view class="chevron-red" aria-hidden="true" />
         </button>
       </view>
@@ -190,6 +190,7 @@
     </view>
 
     <BottomNav current="mine" home-style :cart-badge="cartItems" />
+    <ConciergeSheet :open="conciergeOpen" @close="conciergeOpen = false" />
   </view>
 </template>
 
@@ -197,6 +198,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import BottomNav from '@/components/BottomNav.vue'
+import ConciergeSheet from '@/components/ConciergeSheet.vue'
 import ProductCover from '@/components/ProductCover.vue'
 import { fetchStore } from '@/services/api'
 import { caseUrl } from '@/services/after-sale-ui'
@@ -205,14 +207,17 @@ import { downloadConsumerPhoto, fetchMe, fetchOrderCounts, isLoggedIn, token, ty
 import { couponWalletUrl } from '@/services/coupons-ui'
 import { invoiceHome } from '@/services/invoices-ui'
 import { fetchLiveSessions, type LiveSession } from '@/services/live'
+import { fetchMembership, fetchPoints } from '@/services/membership'
 import { demoInboxEnabled, demoMessages, fetchInbox, readMessageIds } from '@/services/notifications'
 import type { OrderFilter } from '@/services/order-list'
 import { demoOrderGroups, orderPreviewEnabled } from '@/services/order-list-demo'
+import { fetchCouponWallet } from '@/services/platform-coupons'
 import { securityHome } from '@/services/security-preview'
 import { readPreferences } from '@/services/settings'
 import { marketHero, storefrontCover } from '@/services/storefront-media'
 
 const navTop = ref(0)
+const conciergeOpen = ref(false)
 const navHeight = ref(44)
 const capsuleSpace = ref(16)
 // #ifdef MP-WEIXIN
@@ -238,11 +243,42 @@ const orderShortcuts = [
   { key: 'review', label: '待评价', icon: 'mine-ord-rate' },
   { key: 'after_sale', label: '退款/售后', icon: 'mine-ord-refund' },
 ] as const
-const benefits = [
-  { key: 'commission', label: '佣金账户', icon: 'mine-ben-wallet', note: '查看明细' },
-  { key: 'coupons', label: '优惠券', icon: 'mine-ben-coupon', note: '查看券包' },
-  { key: 'points', label: '我的积分', icon: 'mine-ben-coins', note: '查看积分' },
-] as const
+const membershipInfo = ref<Awaited<ReturnType<typeof fetchMembership>> | null>(null)
+const usableCouponCount = ref<number | null>(null)
+const pointsBalance = ref<number | null>(null)
+
+const benefits = computed(() => [
+  { key: 'commission' as const, label: '佣金账户', icon: 'mine-ben-wallet', note: '查看明细' },
+  {
+    key: 'coupons' as const,
+    label: '优惠券',
+    icon: 'mine-ben-coupon',
+    note: session.value && usableCouponCount.value !== null ? `${usableCouponCount.value} 张可用` : '查看券包',
+  },
+  {
+    key: 'points' as const,
+    label: '我的积分',
+    icon: 'mine-ben-coins',
+    note: session.value && pointsBalance.value !== null ? `${pointsBalance.value} 积分` : '查看积分',
+  },
+])
+
+const memberBannerTitle = computed(() =>
+  membershipInfo.value?.status === 'active' ? '自戎贡耕私域会员 · 生效中' : '自戎贡耕会员',
+)
+const memberBannerSub = computed(() => {
+  const m = membershipInfo.value
+  if (m?.status === 'active') {
+    const exp = m.expires_at ? m.expires_at.slice(0, 10) : ''
+    return exp ? `有效期至 ${exp} · 享邀请名额` : '受邀权益已生效 · 享邀请名额'
+  }
+  if (session.value) return '凭邀请码立即开通 · 赠积分与无门槛礼券'
+  return '会员推荐邀请制 · 会员权益与积分记录'
+})
+const memberBannerCta = computed(() => {
+  if (membershipInfo.value?.status === 'active') return '我的邀请函'
+  return session.value ? '去开通' : '了解会员'
+})
 const services = [
   { key: 'addresses', label: '收货地址', icon: 'mine-srv-pin' },
   { key: 'favorites', label: '我的收藏', icon: 'mine-srv-heart' },
@@ -256,7 +292,7 @@ const services = [
   { key: 'help', label: '帮助中心', icon: 'mine-srv-help' },
 ] as const
 
-type Benefit = typeof benefits[number]['key']
+type Benefit = 'commission' | 'coupons' | 'points'
 type Service = typeof services[number]['key']
 
 const session = ref(false)
@@ -272,12 +308,12 @@ const liveCover = ref('')
 let liveVersion = 0
 let requestVersion = 0
 
-const displayName = computed(() => session.value ? profile.value?.nickname || '鲜邻集用户' : '登录鲜邻集')
+const displayName = computed(() => session.value ? profile.value?.nickname || '自戎贡耕用户' : '登录自戎贡耕')
 const profileSubtitle = computed(() => {
   if (session.value) {
-    if (profile.value) return '鲜邻集消费者账号 · 已登录'
-    if (profileError.value) return '鲜邻集消费者账号 · 待同步'
-    return '鲜邻集消费者账号 · 同步中'
+    if (profile.value) return '自戎贡耕消费者账号 · 已登录'
+    if (profileError.value) return '自戎贡耕消费者账号 · 待同步'
+    return '自戎贡耕消费者账号 · 同步中'
   }
   return '登录后查看订单和收货地址'
 })
@@ -305,6 +341,9 @@ function resetAccount() {
   profileError.value = ''
   serverUnread.value = 0
   accountOrderCounts.value = undefined
+  membershipInfo.value = null
+  usableCouponCount.value = null
+  pointsBalance.value = null
 }
 
 async function loadProfile() {
@@ -329,7 +368,13 @@ async function loadProfile() {
     return
   }
 
-  const [inbox, counts] = await Promise.allSettled([fetchInbox('all', true, 0, 1), fetchOrderCounts()])
+  const [inbox, counts, memRes, ptsRes, walletRes] = await Promise.allSettled([
+    fetchInbox('all', true, 0, 1),
+    fetchOrderCounts(),
+    fetchMembership(),
+    fetchPoints(0),
+    fetchCouponWallet(),
+  ])
   if (version !== requestVersion || access !== token()) return
   if (!isLoggedIn()) {
     session.value = false
@@ -338,6 +383,12 @@ async function loadProfile() {
   }
   if (inbox.status === 'fulfilled') serverUnread.value = Object.values(inbox.value.unread).reduce((sum, count) => sum + count, 0)
   if (counts.status === 'fulfilled') accountOrderCounts.value = counts.value
+  if (memRes.status === 'fulfilled') membershipInfo.value = memRes.value
+  if (ptsRes.status === 'fulfilled') pointsBalance.value = ptsRes.value.balance
+  if (walletRes.status === 'fulfilled') {
+    const nowMs = Date.now()
+    usableCouponCount.value = walletRes.value.filter(c => c.status === 'available' && (!c.ends_at || Date.parse(c.ends_at) > nowMs)).length
+  }
 }
 
 async function loadLive() {

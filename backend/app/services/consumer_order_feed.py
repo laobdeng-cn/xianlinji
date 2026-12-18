@@ -55,7 +55,7 @@ def order_shortcut_counts(db: Session, user_id: UUID) -> dict[str, int]:
     return _count_orders(db, user_id, {"pending_payment": _pending_payment(""), "shipped": _paid_store("", "shipped")})
 
 
-def order_feed(db: Session, user_id: UUID, payload: OrderFeedIn) -> dict:
+def order_feed(db: Session, user_id: UUID, payload: OrderFeedIn, *, compact: bool = False) -> dict:
     keyword = payload.q
     non_refunded = ~full_refund(MerchantOrder.id)
     not_reviewed = (~select(ConsumerReview.order_item_id).where(ConsumerReview.order_item_id == OrderItem.id).correlate(OrderItem).exists()
@@ -75,7 +75,9 @@ def order_feed(db: Session, user_id: UUID, payload: OrderFeedIn) -> dict:
     owned = ConsumerOrder.user_id == user_id
     query = select(ConsumerOrder).where(owned, predicates[payload.filter])
     if payload.before_order_id is not None:
-        anchor = db.scalar(select(ConsumerOrder).where(owned, ConsumerOrder.id == payload.before_order_id))
+        anchor = db.execute(select(ConsumerOrder.created_at, ConsumerOrder.id).where(
+            owned, ConsumerOrder.id == payload.before_order_id,
+        )).one_or_none()
         if anchor is None:
             raise HTTPException(404, "订单列表已变化，请重新加载")
         query = query.where(tuple_(ConsumerOrder.created_at, ConsumerOrder.id) < (anchor.created_at, anchor.id))
@@ -84,7 +86,7 @@ def order_feed(db: Session, user_id: UUID, payload: OrderFeedIn) -> dict:
                        .limit(payload.limit + 1)).all()
     page = orders[:payload.limit]
     return {
-        "items": snapshots(db, page, history_limit=1),
+        "items": snapshots(db, page, history_limit=1, compact=compact),
         "counts": _count_orders(db, user_id, predicates),
         "next_before_order_id": page[-1].id if len(orders) > payload.limit else None,
     }

@@ -37,6 +37,9 @@ class Store(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     address_line: Mapped[str | None] = mapped_column(String(255), nullable=True)
     latitude: Mapped[Decimal | None] = mapped_column(Numeric(10, 7), nullable=True)
     longitude: Mapped[Decimal | None] = mapped_column(Numeric(10, 7), nullable=True)
+    concierge_name: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    concierge_wechat: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    concierge_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="draft")
 
     @property

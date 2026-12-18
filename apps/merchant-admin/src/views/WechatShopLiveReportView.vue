@@ -328,7 +328,7 @@ small, .muted { color: var(--muted); font-size: 13px; }
 .detail-panel { overflow: hidden; }
 .lines-header { padding: 13px 18px 10px; }
 .tabs { margin: 9px 0; }
-.tabs [aria-pressed="true"] { color: var(--green); background: #f8f8fa; border-color: #d8dae3; }
+.tabs [aria-pressed="true"] { color: var(--brand); background: var(--brand-soft); border-color: var(--brand-border); }
 .line-filter { color: var(--muted); font-size: 13px; justify-content: start; }
 .report-table { min-width: 730px; margin: 0; }
 .report-table small, .row-links a { display: block; margin-top: 4px; }

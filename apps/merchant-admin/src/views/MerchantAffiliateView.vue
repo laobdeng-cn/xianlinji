@@ -137,9 +137,9 @@ onMounted(() => load())
 
 .affiliate-toolbar,.rate-form { display:flex; align-items:center; gap:9px; }
 .affiliate-toolbar { padding:16px 18px; flex-wrap:wrap; }
-.affiliate-toolbar button[aria-pressed="true"] { background:#f8f8fa; color:var(--green); border-color:#f7c6ca; }
+.affiliate-toolbar button[aria-pressed="true"] { background:var(--brand-soft); color:var(--brand); border-color:var(--brand-border); }
 .affiliate-hint,.promotion-notice { padding:0 18px; color:var(--muted); font-size:13px; }
-.promotion-notice { color:var(--green); }
+.promotion-notice { color:var(--success); }
 .rates-table { min-width:630px; }
 .rates-table small { display:block; color:var(--muted); margin-top:4px; }
 .rate-form input { width:85px; border:1px solid var(--border); border-radius:8px; padding:8px; color:var(--ink); }

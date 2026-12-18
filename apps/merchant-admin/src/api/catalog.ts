@@ -4,12 +4,19 @@ export interface Store {
   id: string; merchant_id: string; name: string; slug: string; description: string | null
   logo_url: string | null; cover_url: string | null; province: string | null; city: string | null
   district: string | null; address_line: string | null; latitude: string | null; longitude: string | null
+  concierge_name?: string | null; concierge_wechat?: string | null; concierge_phone?: string | null
+}
+
+export interface ProductSpec {
+  id: string; label: string; sku: string; unit: string; price: string; list_price: string | null
+  stock_quantity: number; sort_order: number; is_default: boolean; is_active: boolean
 }
 
 export interface Product {
   id: string; store_id: string; category_id: string; name: string; description: string | null
   unit: string; price: string; list_price: string | null; stock_quantity: number
   origin_place: string | null; image_url: string | null
+  specs?: ProductSpec[]
 }
 
 export interface Page<T> { items: T[]; total: number; limit: number; offset: number }

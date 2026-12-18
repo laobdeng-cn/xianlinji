@@ -5,6 +5,7 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     { path: '/login', name: 'login', component: () => import('../views/LoginView.vue'), meta: { title: '商家登录' } },
+    { path: '/platform-login', redirect: '/platform-review' },
     { path: '/', name: 'dashboard', component: () => import('../views/DashboardView.vue'), meta: { title: '工作台' } },
     { path: '/live/:sessionId/shop-report', name: 'live-shop-report', component: () => import('../views/WechatShopLiveReportView.vue'), meta: { title: '微信小店直播复盘' } },
     { path: '/live/shop-comparison', name: 'live-shop-comparison', component: () => import('../views/WechatShopLiveCompareView.vue'), meta: { title: '微信小店直播跨场次对比' } },
@@ -29,6 +30,8 @@ const router = createRouter({
     { path: '/store', name: 'store', component: () => import('../views/StoreView.vue'), meta: { title: '店铺装修' } },
     { path: '/qualification', name: 'qualification', component: () => import('../views/QualificationView.vue'), meta: { title: '资质认证' } },
     { path: '/platform-analytics', name: 'platform-analytics', component: () => import('../views/PlatformAnalyticsView.vue'), meta: { title: '平台运营分析' } },
+    { path: '/platform-membership', name: 'platform-membership', component: () => import('../views/PlatformMembershipView.vue'), meta: { title: '私域会员与邀请' } },
+    { path: '/platform-storefront', name: 'platform-storefront', component: () => import('../views/PlatformStorefrontView.vue'), meta: { title: '首页运营与上线自检' } },
     { path: '/platform-refunds', name: 'platform-refunds', component: () => import('../views/RefundWorkbenchView.vue'), meta: { title: '退款售后' } },
     { path: '/platform-trade-bills', name: 'platform-trade-bills', component: () => import('../views/PlatformTradeBillsView.vue'), meta: { title: '交易账单对账' } },
     { path: '/platform-fund-bills', name: 'platform-fund-bills', component: () => import('../views/PlatformFundBillsView.vue'), meta: { title: '资金账单对账' } },
@@ -60,6 +63,13 @@ router.beforeEach((to) => {
   if (typeof to.name === 'string' && to.name.startsWith('platform-')) return
   if (to.name !== 'login' && !merchantSession.token) return { name: 'login', query: { redirect: to.fullPath } }
   if (to.name === 'login' && merchantSession.token) return { name: 'dashboard' }
+})
+
+router.afterEach((to) => {
+  if (typeof document === 'undefined') return
+  const pageTitle = typeof to.meta.title === 'string' ? to.meta.title : '工作台'
+  const isPlatform = typeof to.name === 'string' && to.name.startsWith('platform-')
+  document.title = `${pageTitle} · 自戎贡耕${isPlatform ? '平台运营中心' : '商家中心'}`
 })
 
 export default router

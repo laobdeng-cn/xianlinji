@@ -7,6 +7,8 @@ export type CartAvailability = ProductStock | 'unlisted' | 'unchecked'
 
 export interface CartItem {
   productId: string
+  specId?: string | null
+  specLabel?: string | null
   storeId: string
   categoryId?: string
   name: string
@@ -25,8 +27,8 @@ const MERGE_KEY = 'xianlinji:consumer-cart-merge:v1'
 export const MAX_PURCHASE_QUANTITY = 99
 
 type CartMutation = 'merge' | 'add' | 'quantity' | 'select' | 'remove'
-type CartCommand = { product_id: string; quantity?: number; selected?: boolean }
-type CartReply = { items: { product_id: string; label: string; quantity: number; selected: boolean; product?: Product }[]; added: number }
+type CartCommand = { product_id: string; spec_id?: string | null; quantity?: number; selected?: boolean }
+type CartReply = { items: { product_id: string; spec_id?: string | null; label: string; quantity: number; selected: boolean; product?: Product }[]; added: number }
 type GuestBatch = { id: string; owner: string; lines: CartCommand[] }
 let snapshot: { session: string; items: CartItem[] } | undefined
 let pending: Promise<unknown> = Promise.resolve()
@@ -43,12 +45,20 @@ export function productStock(stock: number, quantity: number): ProductStock {
   return quantity > Math.min(stock, MAX_PURCHASE_QUANTITY) ? 'insufficient' : 'available'
 }
 
-export function purchaseLine(product: Product, quantity: number): CartItem {
+export function purchaseLine(product: Product, quantity: number, specId?: string | null): CartItem {
+  const spec = specId ? product.specs?.find(s => s.id === specId && s.is_active) : undefined
+  const unit = spec ? spec.unit : product.unit
+  const price = spec ? spec.price : product.price
+  const listPrice = spec ? spec.list_price : product.list_price
+  const stock = spec ? spec.stock_quantity : product.stock_quantity
   return {
-    productId: product.id, storeId: product.store_id, categoryId: product.category_id, name: product.name,
-    unit: product.unit, price: product.price, listPrice: product.list_price,
+    productId: product.id,
+    specId: spec ? spec.id : null,
+    specLabel: spec ? spec.label : null,
+    storeId: product.store_id, categoryId: product.category_id, name: product.name,
+    unit, price, listPrice,
     origin: product.origin_place, imageUrl: product.image_urls?.[0] || product.image_url,
-    stock: product.stock_quantity, quantity, availability: productStock(product.stock_quantity, quantity),
+    stock, quantity, availability: productStock(stock, quantity),
   }
 }
 
@@ -85,8 +95,8 @@ function saveGuest(items: CartItem[]) {
 function cartReply(access: string, value: CartReply) {
   if (token() !== access) throw new Error('账号已切换，请重新加载购物车')
   const items = value.items.map((row): CartItem => row.product
-    ? { ...purchaseLine(row.product, row.quantity), selected: row.selected }
-    : { productId: row.product_id, storeId: '', name: row.label, unit: '', price: '0.00', imageUrl: null,
+    ? { ...purchaseLine(row.product, row.quantity, row.spec_id), selected: row.selected }
+    : { productId: row.product_id, specId: row.spec_id ?? null, storeId: '', name: row.label, unit: '', price: '0.00', imageUrl: null,
         stock: 0, quantity: row.quantity, selected: row.selected, availability: 'unlisted' })
   snapshot = { session: access, items }
   return { items, added: value.added }
@@ -120,6 +130,7 @@ async function mergeGuest(access: string) {
       stored = undefined
     } else if (guests.length) {
       stored = { id: newRequestId(), owner, lines: guests.slice(0, 100).map(line => ({ product_id: line.productId,
+        ...(line.specId ? { spec_id: line.specId } : {}),
         quantity: Math.min(MAX_PURCHASE_QUANTITY, line.quantity), selected: line.selected !== false })) }
       uni.setStorageSync(MERGE_KEY, stored)
     } else break
@@ -153,24 +164,27 @@ export async function syncCart() {
   return access ? (await accountCart(access)).items : guestCart()
 }
 
-export async function addToCart(product: Product, count = 1) {
-  if (product.stock_quantity < 1) return false
+export async function addToCart(product: Product, count = 1, specId?: string | null) {
+  const chosenSpec = specId ? product.specs?.find(s => s.id === specId && s.is_active) : undefined
+  const availStock = chosenSpec ? chosenSpec.stock_quantity : product.stock_quantity
+  if (availStock < 1) return false
   const session = token()
   if (session) return (await accountCart(session, 'add', [{ product_id: product.id,
+    ...(chosenSpec ? { spec_id: chosenSpec.id } : {}),
     quantity: Math.max(1, Math.min(MAX_PURCHASE_QUANTITY, Math.floor(count))) }])).added > 0
   const cart = getCart()
   const entry = cart.find(item => item.productId === product.id)
   const add = Math.max(1, Math.floor(count))
-  const max = Math.min(MAX_PURCHASE_QUANTITY, product.stock_quantity)
+  const max = Math.min(MAX_PURCHASE_QUANTITY, availStock)
   if (entry) {
     if (entry.quantity > max) {
-      Object.assign(entry, purchaseLine(product, entry.quantity))
+      Object.assign(entry, purchaseLine(product, entry.quantity, chosenSpec?.id))
       saveGuest(cart)
       return false
     }
-    Object.assign(entry, purchaseLine(product, Math.min(max, entry.quantity + add)))
+    Object.assign(entry, purchaseLine(product, Math.min(max, entry.quantity + add), chosenSpec?.id))
   } else {
-    cart.push(purchaseLine(product, Math.min(max, add)))
+    cart.push(purchaseLine(product, Math.min(max, add), chosenSpec?.id))
   }
   saveGuest(cart)
   return true

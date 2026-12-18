@@ -500,6 +500,131 @@ class OrderDatabaseTests(unittest.TestCase):
             self.assertEqual(inbox["unread"]["live"], 1)
             self.assertEqual([row["target"] for row in inbox["items"]], [f"/pages/live/detail?id={second_live}"])
 
+    def test_unverified_success_needs_evidence_before_cash_is_counted(self):
+        orders = "/api/v1/consumer/orders"
+        order = self.client.post(orders, headers=self.headers, json=self.payload()).json()
+        self.verify_payment(order)
+        child, = order["stores"]
+        detail_url = f"/api/v1/merchant/orders/{child['id']}"
+        other = OrderDatabaseTests()
+        other.setUp()
+        self.assertEqual(self.client.get(detail_url, headers=other.seller()).status_code, 404)
+        case = self.client.post(f"/api/v1/consumer/merchant-orders/{child['id']}/after-sale", headers=self.headers,
+                                json={"reason": "测试确认全额退款", "client_request_id": str(uuid.uuid4())}).json()
+        with SessionLocal() as db:
+            parent = db.get(ConsumerOrder, uuid.UUID(order["id"]))
+            refund = RefundRecord(after_sale_request_id=uuid.UUID(case["id"]), consumer_order_id=parent.id,
+                                  out_refund_no="CI-" + uuid.uuid4().hex, original_transaction_id=parent.wx_transaction_id,
+                                  wx_refund_id="RF-" + uuid.uuid4().hex, state="succeeded", refund_cents=2500,
+                                  total_cents=2500)
+            db.add(refund)
+            db.flush()
+            rid = refund.id
+            db.commit()
+
+        def read_cash():
+            buyer = self.client.get(f"{orders}/{order['id']}", headers=self.headers).json()
+            seller = self.client.get(detail_url, headers=self.seller()).json()
+            self.assertEqual(buyer["stores"][0]["after_sales"][0]["funds_settled"], seller["after_sale"]["funds_settled"])
+            row = seller["reconciliation"]
+            self.assertEqual(Decimal(buyer["refund_amount"]) * 100, row["refunded_cents"])
+            return seller["after_sale"]["funds_settled"], row["pending_refunds"], row["net_cents"], row["needs_review"]
+
+        self.assertEqual(read_cash(), (False, 1, 2500, True))
+        with SessionLocal() as db:
+            parent = db.get(ConsumerOrder, uuid.UUID(order["id"]), with_for_update=True)
+            refund = db.get(RefundRecord, rid, with_for_update=True)
+            evidence = {"status": "SUCCESS", "out_trade_no": parent.id.hex, "out_refund_no": refund.out_refund_no,
+                        "transaction_id": parent.wx_transaction_id, "refund_id": refund.wx_refund_id,
+                        "amount": {"total": 2500, "refund": 2500, "currency": "CNY"}}
+            self.assertTrue(apply_refund_evidence(db, refund, parent, evidence, source="query"))
+            self.assertIsNotNone(refund.verified_at)
+            db.commit()
+        self.assertEqual(read_cash(), (True, 0, 0, False))
+
+    def test_stackable_cross_shop_quote_and_reconciliation(self):
+        now = datetime.now(timezone.utc)
+        orders = "/api/v1/consumer/orders"
+        seed = self.client.post(orders, headers=self.headers, json=self.payload()).json()
+        self.verify_payment(seed)
+        with SessionLocal() as db:
+            db.add(ConsumerMembership(user_id=self.user_id, activated_at=now, expires_at=now + timedelta(days=5)))
+            grant = PointGrant(merchant_order_id=uuid.UUID(seed["stores"][0]["id"]), user_id=self.user_id,
+                               issued=500, remaining=500, reversed=0, forfeited=0, expires_at=now + timedelta(days=5))
+            db.add(grant)
+            db.flush()
+            grant_id = grant.id
+            db.commit()
+        campaign = self.client.post("/api/v1/platform/coupon-campaigns", headers=self.administrator(), json={
+            "request_id": str(uuid.uuid4()), "title": "跨店叠加测试", "minimum_cents": 4000,
+            "discount_cents": 1001, "quantity_limit": 1, "starts_at": (now - timedelta(hours=1)).isoformat(),
+            "ends_at": (now + timedelta(days=1)).isoformat(),
+        })
+        self.assertEqual(campaign.status_code, 201, campaign.text)
+        url = f"/api/v1/coupon-campaigns/{campaign.json()['id']}/claim"
+        coupon = self.client.post(url, headers=self.headers).json()["id"]
+        body = {"address_id": str(self.address_id), "coupon_id": coupon, "items": [
+            {"product_id": str(self.products[0]), "quantity": 1},
+            {"product_id": str(self.products[1]), "quantity": 2},
+        ]}
+        settings = get_settings().model_copy(update={"consumer_points_enabled": True,
+                                                      "consumer_coupon_points_stack_enabled": True})
+
+        def quote(points):
+            return self.client.post("/api/v1/consumer/checkout/quote", headers=self.headers,
+                                    json={**body, "points_to_use": points})
+
+        def ledger(child):
+            result = self.client.get(f"/api/v1/merchant/orders/{child['id']}", headers=self.seller())
+            self.assertEqual(result.status_code, 200, result.text)
+            return result.json()["reconciliation"]
+
+        with patch("app.services.consumer_points.get_settings", return_value=settings):
+            self.assertEqual(quote(423).json()["checkout"]["code"], "points_unavailable")
+            bill = quote(422).json()
+            self.assertTrue(bill["coupon_points_stackable"])
+            self.assertEqual((bill["points_limit"], bill["total_amount"]), (422, "38.07"))
+            create = {**body, "points_to_use": 422, "quote_token": bill["quote_token"],
+                      "client_request_id": str(uuid.uuid4())}
+            held = self.client.post(orders, headers=self.headers, json=create).json()
+            self.assertEqual(ledger(held["stores"][0])["paid_cents"], 0)
+            self.assertEqual(self.client.post(orders, headers=self.headers, json=create).json()["id"], held["id"])
+            self.assertEqual(self.client.post(f"{orders}/{held['id']}/cancel", headers=self.headers).status_code, 200)
+            create["client_request_id"] = str(uuid.uuid4())
+            order = self.client.post(orders, headers=self.headers, json=create).json()
+            self.verify_payment(order)
+            with SessionLocal() as db:
+                self.assertEqual(db.get(PointGrant, grant_id).remaining, 78)
+
+        children = order["stores"]
+        rows = [ledger(child) for child in children]
+        for field, expected in (("paid_cents", 3807), ("goods_cents", 5230), ("points_cents", 422), ("coupon_cents", 1001)):
+            self.assertEqual(sum(row[field] for row in rows), expected)
+        self.assertFalse(any(row["needs_review"] for row in rows))
+        with SessionLocal() as db:
+            parent = db.get(ConsumerOrder, uuid.UUID(order["id"]))
+            parent.coupon_discount += 1
+            db.commit()
+            self.assertTrue(ledger(children[0])["needs_review"])
+            parent.coupon_discount -= 1
+            db.commit()
+        # Refund from the order snapshots, even after the feature is switched off.
+        for child in children:
+            item, = child["items"]
+            for _ in range(item["quantity"]):
+                response = self.client.post(f"/api/v1/consumer/merchant-orders/{child['id']}/after-sale",
+                    headers=self.headers, json={"reason": "退一件核对优惠分摊", "client_request_id": str(uuid.uuid4()),
+                                               "items": [{"order_item_id": item["id"], "quantity": 1}]})
+                self.assertEqual(response.status_code, 201, response.text)
+                self.verify_refund(order, response.json())
+            row = ledger(child)
+            self.assertEqual(row["refunded_cents"], row["paid_cents"])
+            self.assertEqual((row["net_cents"], row["pending_refunds"], row["needs_review"]), (0, 0, False))
+        with SessionLocal() as db:
+            self.assertEqual(db.get(PointGrant, grant_id).remaining, 500)
+        detail = self.client.get(f"{orders}/{order['id']}", headers=self.headers).json()
+        self.assertEqual(Decimal(detail["refund_amount"]), Decimal("38.07"))
+
     def test_platform_coupon_limit_concurrent_hold_settlement_and_partial_refund(self):
         now = datetime.now(timezone.utc)
         campaign = {"request_id":str(uuid.uuid4()), "title":"隔离测试平台满减券", "minimum_cents":4000,

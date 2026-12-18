@@ -15,10 +15,10 @@ rtmpAddress: :1935
 hls: yes
 hlsAddress: :8888
 hlsAlwaysRemux: yes
-hlsVariant: lowLatency
-hlsSegmentCount: 7
+# Use single-track MPEG-TS HLS with 10x1s retention window (~4-6s latency with 10s safety buffer against 404 eviction).
+hlsVariant: mpegts
+hlsSegmentCount: 10
 hlsSegmentDuration: 1s
-hlsPartDuration: 250ms
 hlsAllowOrigins: ['*']
 
 webrtc: yes

@@ -67,13 +67,24 @@ const subscribeTemplateIds: Record<SubscribeScene, string> = {
   live_started: (import.meta.env.VITE_WECHAT_SUBSCRIBE_TPL_LIVE_STARTED || '').trim(),
 }
 
+export function canRequestWechatSubscribe(scenes: SubscribeScene[]): boolean {
+  // #ifdef MP-WEIXIN
+  if (typeof uni === 'undefined' || typeof uni.requestSubscribeMessage !== 'function') return false
+  return scenes.some(scene => subscribeTemplateIds[scene].length >= 6)
+  // #endif
+  // #ifndef MP-WEIXIN
+  void scenes
+  return false
+  // #endif
+}
+
 /** Prompt WeChat subscribe message authorization on mp-weixin inside a user tap gesture; fail-safe no-op elsewhere. */
 export async function requestWechatSubscribe(scenes: SubscribeScene[]): Promise<number> {
   // #ifdef MP-WEIXIN
   const pairs = scenes
     .map(scene => ({ scene, template_id: subscribeTemplateIds[scene] }))
     .filter(item => item.template_id.length >= 6)
-  if (!pairs.length || typeof uni.requestSubscribeMessage !== 'function') return 0
+  if (!pairs.length || typeof uni === 'undefined' || typeof uni.requestSubscribeMessage !== 'function') return 0
   try {
     const result = await new Promise<Record<string, string>>((resolve) => {
       uni.requestSubscribeMessage({
@@ -86,7 +97,7 @@ export async function requestWechatSubscribe(scenes: SubscribeScene[]): Promise<
       .filter(item => result[item.template_id] === 'accept')
       .map(item => ({ scene: item.scene, template_id: item.template_id, accepted: true }))
     if (!accepted.length) return 0
-    await saveSubscribeAuth(accepted).catch(() => {})
+    await saveSubscribeAuth(accepted)
     return accepted.length
   } catch {
     return 0
@@ -140,7 +151,7 @@ export function demoMessages(now = Date.now()): InboxMessage[] {
     { id: 'demo:offer', category: 'offers', icon: 'inbox-ticket', title: '直播专属优惠券', time: today(9, 30),
       body: '直播间优惠券示例，满99减10。正式优惠以实际活动为准。', action: '查看优惠' },
     { id: 'demo:live', category: 'live', icon: 'inbox-video', title: '直播开始提醒', time: today(8, 0),
-      body: '【青禾农场】跟着主播走进果园，了解当季鲜果与采摘过程。点击查看鲜邻集当前的直播场次。', url: '/pages/live/index' },
+      body: '【青禾农场】跟着主播走进果园，了解当季鲜果与采摘过程。点击查看自戎贡耕当前的直播场次。', url: '/pages/live/index' },
     { id: 'demo:completed', category: 'order', icon: 'inbox-check', title: '订单已完成', time: today(18, 24) - marketDay,
       body: '您的土鸡蛋订单已完成，可前往查看订单列表。', url:'/pages/orders/index?preview=1', action:'查看订单',
       product: { title: '农家散养土鸡蛋 30枚 ×1', photo: '/static/storefront/catalog-egg.png' } },

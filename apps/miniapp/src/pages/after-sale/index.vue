@@ -34,10 +34,14 @@
       </view>
 
       <!-- 加载 / 错误态 -->
-      <view v-if="section !== 'help' && (loading || error)" class="sale-panel sale-empty" role="status">
+      <view v-if="section !== 'help' && loading" aria-label="正在同步售后信息" role="status">
+        <view class="skeleton" style="height: 200rpx; border-radius: 14px;" />
+        <view class="skeleton" style="height: 200rpx; border-radius: 14px;" />
+      </view>
+      <view v-else-if="section !== 'help' && error" class="sale-panel sale-empty" role="status">
         <image class="empty-svg" src="/static/storefront/icons/as-refund-red.svg" mode="aspectFit" aria-hidden="true" />
-        <text class="empty-title">{{ loading ? '正在同步售后信息…' : error }}</text>
-        <button v-if="!loading" class="sale-outline" @tap="reload">重新加载</button>
+        <text class="empty-title">{{ error }}</text>
+        <button class="sale-outline" @tap="reload">重新加载</button>
       </view>
 
       <!-- 售后记录 -->

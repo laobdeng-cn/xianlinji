@@ -59,9 +59,15 @@
         </button>
       </template>
 
+      <view v-else-if="loading" aria-label="正在加载优惠券" role="status">
+        <view class="skeleton" style="height: 190rpx; border-radius: 14px;" />
+        <view class="skeleton" style="height: 190rpx; border-radius: 14px;" />
+        <view class="skeleton" style="height: 190rpx; border-radius: 14px;" />
+      </view>
+
       <view v-else class="coupon-panel coupon-empty" role="status">
         <image class="coupon-empty-icon" src="/static/storefront/icons/coupon-ticket-gray.svg" mode="aspectFit" aria-hidden="true" />
-        <text class="coupon-empty-title">{{ loading ? '正在加载优惠券…' : failure || '暂无可领取优惠券' }}</text>
+        <text class="coupon-empty-title">{{ failure || '暂无可领取优惠券' }}</text>
         <button v-if="failure" class="coupon-outline" @tap="load()">重新加载</button>
       </view>
 

@@ -4,10 +4,11 @@ from app.models.affiliate import AffiliateProfile, AffiliateRate, AffiliateLink,
 from app.models.category import Category
 from app.models.inventory_movement import InventoryMovement
 from app.models.merchant import Merchant
-from app.models.product import Product
+from app.models.product import Product, ProductSpec
 from app.models.product_batch import PackedBatch, ProductBatch, ProductBatchEvent
 from app.models.product_review_event import ProductReviewEvent
 from app.models.store import Store
+from app.models.storefront_cms import StorefrontBanner, StorefrontConfig
 from app.models.user import User
 from app.models.consumer_address import ConsumerAddress
 from app.models.consumer_access import (
@@ -17,9 +18,9 @@ from app.models.consumer_access import (
 from app.models.consumer_phone import ConsumerPhoneChallenge
 from app.models.consumer_library import ConsumerLibraryEntry
 from app.models.consumer_cart import ConsumerCartLine, ConsumerCartMerge
-from app.models.consumer_membership import ConsumerMembership
+from app.models.consumer_membership import ConsumerMembership, MemberInviteCode, MemberInviteRedemption
 from app.models.consumer_message import (
-    ConsumerMessage, ConsumerMessagePreference, ConsumerMessageRead, WechatSubscribeAuthorization,
+    ConsumerMessage, ConsumerMessagePreference, ConsumerMessageRead, LiveNotificationJob, WechatSubscribeAuthorization,
     WechatSubscribeDelivery,
 )
 from app.models.coupon import CouponCampaign, CouponClaim

@@ -6,13 +6,21 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 from collections import defaultdict
+from collections.abc import Callable
+from contextlib import suppress
 from typing import Any
 from urllib.parse import parse_qs
 from uuid import UUID
 
 from fastapi import WebSocket
+from redis import Redis
+from redis.asyncio import Redis as AsyncRedis
+from redis.backoff import NoBackoff
+from redis.exceptions import RedisError
+from redis.retry import Retry
 
 from app.core.config import get_settings
 from app.core.security import jwt_key
@@ -22,6 +30,7 @@ from app.models.product import Product
 from app.schemas.catalog import ProductOut
 
 STREAM_MODES = ("self_hosted", "cloud_cdn", "wechat_channels")
+RoomSnapshot = Callable[[UUID], dict]
 
 
 def generate_stream_key() -> str:
@@ -155,76 +164,180 @@ def serialize_featured_product(product: Product | None) -> dict[str, Any] | None
 
 
 class LiveRoomBroker:
-    """In-process WebSocket fan-out broker with sync-route bridge."""
+    """One Redis subscription per serving worker, with local fallback."""
 
-    def __init__(self) -> None:
-        self._rooms: dict[str, set[WebSocket]] = defaultdict(set)
+    HEARTBEAT = 10
+    LEASE = 35
+
+    def __init__(self, redis_url: str | None = None) -> None:
+        self._url = redis_url or get_settings().redis_url
+        self._redis = Redis.from_url(
+            self._url, decode_responses=True, socket_timeout=0.4, socket_connect_timeout=0.4,
+            retry=Retry(NoBackoff(), 0),
+        )
+        # Redis Pub/Sub ignores the selected logical database.
+        db = self._redis.connection_pool.connection_kwargs.get("db", 0)
+        self._channel = f"xianlinji:{get_settings().postgres_db}:{db}:live"
+        self._rooms: dict[str, dict[WebSocket, asyncio.Queue[str]]] = defaultdict(dict)
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._listener: asyncio.Task | None = None
+        self._heartbeat: asyncio.Task | None = None
+        self._worker = ""
+        self._counts: dict[str, int] = {}
 
-    def viewer_count(self, session_id: UUID | str) -> int:
-        return len(self._rooms.get(str(session_id), ()))
+    def viewer_counts(self, ids: list[UUID]) -> dict[UUID, int]:
+        if not ids:
+            return {}
+        try:
+            with self._redis.pipeline(transaction=False) as pipe:
+                for key in ids:
+                    pipe.hvals(f"{self._channel}:{key}")
+                return {key: sum(map(int, values)) for key, values in zip(ids, pipe.execute())}
+        except (RedisError, ValueError):
+            return {key: len(self._rooms.get(str(key), ())) for key in ids}
 
-    async def connect(self, session_id: UUID | str, ws: WebSocket) -> int:
-        self._loop = asyncio.get_running_loop()
-        key = str(session_id)
-        await ws.accept()
-        self._rooms[key].add(ws)
-        return len(self._rooms[key])
+    def viewer_count(self, session_id: UUID) -> int:
+        return self.viewer_counts([session_id])[session_id]
 
-    async def broadcast_viewer_count(self, session_id: UUID | str, *, exclude: WebSocket | None = None) -> None:
-        key = str(session_id)
-        sockets = [s for s in self._rooms.get(key, ()) if s is not exclude]
-        if not sockets:
-            return
-        message = json.dumps({"type": "viewer_count", "viewer_count": self.viewer_count(key)}, ensure_ascii=False)
-        for ws in sockets:
+    def _presence(self, sizes: dict[str, int]) -> dict[str, int]:
+        # Redis 8 field leases let dead workers disappear independently.
+        try:
+            with self._redis.pipeline() as pipe:
+                for room, count in sizes.items():
+                    name = f"{self._channel}:{room}"
+                    if count:
+                        pipe.hsetex(name, self._worker, count, ex=self.LEASE)
+                    else:
+                        pipe.hdel(name, self._worker)
+                    pipe.hvals(name)
+                values = pipe.execute()[1::2]
+                return {room: sum(map(int, counts)) for room, counts in zip(sizes, values)}
+        except (RedisError, ValueError):
+            return sizes
+
+    async def _request_reconnect(self, ws: WebSocket) -> None:
+        with suppress(RuntimeError, OSError, asyncio.TimeoutError):
+            await asyncio.wait_for(ws.close(code=1013), 2)
+
+    def _send_local(self, room: str, message: str, exclude: WebSocket | None = None) -> None:
+        for ws, queue in list(self._rooms.get(room, {}).items()):
+            if ws is exclude:
+                continue
             try:
-                await ws.send_text(message)
-            except Exception:
-                self._rooms.get(key, set()).discard(ws)
+                queue.put_nowait(message)
+            except asyncio.QueueFull:
+                # Force a fresh snapshot on reconnect instead of unbounded buffering.
+                self._rooms[room].pop(ws, None)
+                asyncio.create_task(self._request_reconnect(ws))
 
-    async def disconnect(self, session_id: UUID | str, ws: WebSocket) -> int:
-        key = str(session_id)
-        sockets = self._rooms.get(key)
-        if sockets is not None:
-            sockets.discard(ws)
-            if not sockets:
-                self._rooms.pop(key, None)
-        count = self.viewer_count(key)
-        if count > 0:
-            await self.broadcast(key, {"type": "viewer_count", "viewer_count": count})
-        return count
-
-    async def broadcast(self, session_id: UUID | str, payload: dict[str, Any]) -> None:
-        key = str(session_id)
-        sockets = list(self._rooms.get(key, ()))
-        if not sockets:
-            return
-        message = json.dumps(payload, ensure_ascii=False, default=str)
-        stale: list[WebSocket] = []
-        for ws in sockets:
-            try:
-                await ws.send_text(message)
-            except Exception:
-                stale.append(ws)
-        if stale:
-            current = self._rooms.get(key)
-            if current is not None:
-                for ws in stale:
-                    current.discard(ws)
-                if not current:
-                    self._rooms.pop(key, None)
+    def _publish(self, room: str, message: str) -> None:
+        try:
+            self._redis.publish(self._channel, json.dumps([self._worker, room, message], ensure_ascii=False))
+        except RedisError:
+            logging.getLogger(__name__).warning("Live event limited to local viewers: Redis unavailable")
 
     def publish_sync(self, session_id: UUID | str, payload: dict[str, Any]) -> None:
+        room = str(session_id)
+        message = json.dumps(payload, ensure_ascii=False, default=str)
         loop = self._loop
-        if loop is None or loop.is_closed():
-            return
-        if not self._rooms.get(str(session_id)):
-            return
+        if loop is not None and loop.is_running():
+            with suppress(RuntimeError):
+                loop.call_soon_threadsafe(self._send_local, room, message)
+        # An HTTP worker may have no local viewers at all.
+        self._publish(room, message)
+
+    async def _resync(self, snapshot: RoomSnapshot) -> None:
+        # Pub/Sub does not replay lost frames. Rebuild once per room, never
+        # once per viewer. The public loader also rechecks visibility.
+        await self._refresh()
+        for room, group in list(self._rooms.items()):
+            try:
+                state = await asyncio.to_thread(snapshot, UUID(room))
+                message = json.dumps({"type": "init", "state": state}, ensure_ascii=False, default=str)
+            except Exception:
+                logging.getLogger(__name__).warning("Live snapshot unavailable after Redis recovery")
+                for ws in list(group):
+                    asyncio.create_task(self._request_reconnect(ws))
+                continue
+            if self._rooms.get(room) is group:
+                self._send_local(room, message)
+
+    async def _listen(self, snapshot: RoomSnapshot | None) -> None:
+        while True:
+            try:
+                async with AsyncRedis.from_url(self._url, decode_responses=True, socket_connect_timeout=0.5) as client:
+                    async with client.pubsub() as pub:
+                        await pub.subscribe(self._channel)
+                        async for event in pub.listen():
+                            if event["type"] == "subscribe":
+                                if self._ready.is_set() and snapshot is not None:
+                                    await self._resync(snapshot)
+                                self._ready.set()
+                            elif event["type"] == "message":
+                                try:
+                                    origin, room, message = json.loads(event["data"])
+                                    if origin != self._worker and room in self._rooms:
+                                        self._send_local(room, message)
+                                except (ValueError, TypeError):
+                                    continue
+            except (RedisError, OSError):
+                self._ready.set()
+                await asyncio.sleep(1)
+
+    async def _refresh(self, room: str | None = None, exclude: WebSocket | None = None) -> int:
+        async with self._lock:
+            sizes = ({room: len(self._rooms.get(room, ()))} if room is not None else
+                     {key: len(group) for key, group in self._rooms.items()})
+            counts = await asyncio.to_thread(self._presence, sizes)
+            for key, count in counts.items():
+                if room is not None or self._counts.get(key) != count:
+                    message = json.dumps({"type": "viewer_count", "viewer_count": count})
+                    self._send_local(key, message, exclude)
+                    await asyncio.to_thread(self._publish, key, message)
+                if sizes[key]:
+                    self._counts[key] = count
+                else:
+                    self._counts.pop(key, None)
+            return counts.get(room, 0)
+
+    async def _renew(self) -> None:
+        while True:
+            await asyncio.sleep(self.HEARTBEAT)
+            await self._refresh()
+
+    async def connect(self, session_id: UUID, ws: WebSocket, *,
+                      snapshot: RoomSnapshot | None = None) -> tuple[int, asyncio.Queue[str]]:
+        await ws.accept()
+        if self._listener is None or self._listener.done():
+            self._loop = asyncio.get_running_loop()
+            self._worker = secrets.token_hex(16)
+            self._ready = asyncio.Event()
+            self._lock = asyncio.Lock()
+            self._listener = asyncio.create_task(self._listen(snapshot))
+            self._heartbeat = asyncio.create_task(self._renew())
+        room = str(session_id)
+        queue: asyncio.Queue[str] = asyncio.Queue(maxsize=128)
+        self._rooms[room][ws] = queue
         try:
-            loop.call_soon_threadsafe(lambda: asyncio.create_task(self.broadcast(session_id, payload)))
-        except RuntimeError:
-            pass
+            await asyncio.wait_for(self._ready.wait(), 0.8)
+        except asyncio.TimeoutError:
+            self._ready.set()  # Local-only until the first successful subscribe.
+        return await self._refresh(room, exclude=ws), queue
+
+    async def disconnect(self, session_id: UUID, ws: WebSocket) -> None:
+        room = str(session_id)
+        if room not in self._rooms:
+            return
+        self._rooms[room].pop(ws, None)
+        if not self._rooms[room]:
+            self._rooms.pop(room)
+        await self._refresh(room)
+        if not self._rooms and self._listener:
+            tasks = (self._listener, self._heartbeat)
+            self._listener = self._heartbeat = self._loop = None
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 live_room_broker = LiveRoomBroker()

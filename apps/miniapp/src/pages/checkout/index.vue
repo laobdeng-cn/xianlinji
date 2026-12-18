@@ -5,7 +5,7 @@
     <view class="rural-banner">
       <view class="rural-brand-copy">
         <view class="rural-brand-icon"><MarketIcon name="leaf-white" :size="24" /></view>
-        <text class="rural-brand-name">鲜邻集</text>
+        <text class="rural-brand-name">自戎贡耕</text>
         <text class="rural-slogan">本地鲜产 · 邻里优选</text>
       </view>
       <view class="rural-media-box" aria-hidden="true">
@@ -13,7 +13,18 @@
       </view>
     </view>
 
-    <view v-if="needsLogin || loadError" class="empty-panel shopping-card" role="status">
+    <view v-if="membershipBlocked" class="checkout-member-gate">
+      <InviteGateCard
+        mode="checkout"
+        :suspended="membershipSuspended"
+        show-back
+        @activated="onMembershipActivated"
+        @back="backToShopping"
+        @login="openLogin"
+      />
+    </view>
+
+    <view v-else-if="needsLogin || loadError" class="empty-panel shopping-card" role="status">
       <text class="empty-title">{{ policyRequired ? '请确认当前协议' : needsLogin ? (sessionExpired ? '登录已过期' : '请先登录') : availabilityError ? '商品购买状态已变更' : '暂时无法加载结算信息' }}</text>
       <text class="empty-note">{{ policyRequired ? '确认协议及隐私指引后，可继续结算所选商品。' : needsLogin ? '已保留所选商品和数量，登录后将重新核对价格和库存。' : loadError }}</text>
       <view class="checkout-recovery">
@@ -91,7 +102,8 @@
                 <view class="item-info">
                   <text class="item-name">{{ item.name }}</text>
                   <view class="item-meta">
-                    <text class="item-spec">{{ item.unit }}</text>
+                    <text v-if="item.specLabel" class="item-spec">{{ item.specLabel }}</text>
+                    <text v-else class="item-spec">{{ item.unit }}</text>
                     <text v-if="item.origin" class="item-origin">产地 · {{ item.origin }}</text>
                   </view>
                 </view>
@@ -109,10 +121,16 @@
                   <text class="delivery-label">配送方式</text>
                 </view>
                 <view class="delivery-row-right">
-                  <text class="delivery-mode">{{ card.storeQuote.mode === 'local' ? '预约配送' : '商家发货' }}</text>
-                  <text class="delivery-fee">{{ Number(card.storeQuote.delivery_fee) ? '¥' + yuan(card.storeQuote.delivery_fee) : '免运费' }}</text>
+                  <text class="delivery-mode">{{ card.storeQuote.mode === 'local' ? '同城预约鲜配' : card.storeQuote.mode === 'express' ? '全国冷链快递' : '商家发货' }}</text>
+                  <text class="delivery-fee">{{ card.storeQuote.free_shipping_applied ? '满额包邮 ¥0' : Number(card.storeQuote.delivery_fee) ? '¥' + yuan(card.storeQuote.delivery_fee) : '免运费' }}</text>
                 </view>
               </view>
+              <text
+                v-if="card.storeQuote.free_shipping_threshold && !card.storeQuote.free_shipping_applied && Number(card.storeQuote.delivery_fee) > 0"
+                class="free-ship-tip"
+              >
+                满 ¥{{ yuan(card.storeQuote.free_shipping_threshold) }} 包邮（再凑 ¥{{ yuan(Math.max(0, Number(card.storeQuote.free_shipping_threshold) - Number(card.storeQuote.subtotal_amount))) }} 即免运费）
+              </text>
 
               <view v-if="card.storeQuote.delivery_issue || (card.storeQuote.mode === 'local' && !card.storeQuote.slots.length)" class="delivery-warning">
                 <text class="delivery-warning-text">{{ deliveryWarning(card.storeQuote) }}</text>
@@ -199,8 +217,8 @@
 
       <CheckoutBenefits v-if="chosen.length" v-model:panel="offerPanel" checkout :hide-card="!recipient" :items="chosen" :store-names="storeNames"
         :goods="displaySubtotal" :delivery="deliveryBlocked ? null : (quote?.delivery_amount ?? null)" :actual="deliveryBlocked ? null : (quote?.total_amount ?? null)"
-        :coupon-id="couponId" :coupon-discount="quote?.coupon_discount || 0"
-        :points="{ limit: quote?.points_limit || 0, used: quote?.points_applied || 0, disabled: busy || quoting }"
+        :coupon-id="couponId" :coupon-discount="quote?.coupon_discount || 0" :coupon-points-stackable="couponPointsStackable"
+        :points="{ limit: quote?.points_limit || 0, used: quote?.points_applied || 0, disabled: busy || quoting, loading: quoting }"
         @toggle-points="togglePoints" @choose-coupon="chooseCoupon">
         <view class="note-row">
           <text class="note-label">订单备注</text>
@@ -298,6 +316,8 @@ import { fetchCouponWallet } from '@/services/platform-coupons'
 import { storefrontPhotos } from '@/services/storefront-media'
 import { promotionTokens } from '@/services/promotion'
 import { liveTokens } from '@/services/live'
+import { membershipRequiredError } from '@/services/membership'
+import InviteGateCard from '@/components/InviteGateCard.vue'
 import {
   ConsumerApiError, createOrder, deliveryWindowLabel, fetchAddresses, fetchCheckoutQuote, fetchMe, isLoggedIn,
   newRequestId, paymentCapabilities, policyConfirmationRequired, token,
@@ -330,6 +350,8 @@ const loadError = ref('')
 const availabilityError = ref(false)
 const needsLogin = ref(!isLoggedIn())
 const policyRequired = ref(false)
+const membershipBlocked = ref(false)
+const membershipSuspended = ref(false)
 const sessionExpired = ref(false)
 const entry = ref<CheckoutEntry>({ mode: 'cart' })
 const isDirect = computed(() => entry.value.mode === 'direct')
@@ -341,6 +363,7 @@ const reviewedQuote = ref<CheckoutQuote | null>(null)
 const pointsToUse = ref(0)
 const couponId = ref('')
 const couponTouched = ref(false)
+const couponPointsStackable = ref(false)
 let autoCouponItemsKey = ''
 const quoteError = ref('')
 const quoteProblem = ref<CheckoutProblem>()
@@ -414,9 +437,12 @@ const recoveryLabel = computed(() => {
     case 'slot_unavailable': return '重选时段'
     case 'no_slots':
     case 'delivery_paused': return '刷新配送时段'
+    case 'points_unavailable':
+      return couponPointsStackable.value && pointsToUse.value > 0 ? '取消积分并重新报价' : '重新报价'
     case 'coupon_minimum':
-    case 'coupon_unavailable':
-    case 'discount_conflict': return '取消优惠券并重新报价'
+    case 'coupon_unavailable': return '取消优惠券并重新报价'
+    case 'discount_conflict':
+      return couponPointsStackable.value && pointsToUse.value > 0 ? '取消积分并重新报价' : '取消优惠券并重新报价'
     default: return '重新报价'
   }
 })
@@ -467,13 +493,41 @@ function checkoutDraft(): CheckoutDraft | undefined {
     address_id: recipient.value.id,
     points_to_use: pointsToUse.value,
     coupon_id: couponId.value || undefined,
-    items: chosen.value.map(item => ({ product_id: item.productId, quantity: item.quantity }))
+    items: chosen.value.map(item => ({
+      product_id: item.productId,
+      ...(item.specId ? { spec_id: item.specId } : {}),
+      quantity: item.quantity,
+    }))
       .sort((left, right) => left.product_id.localeCompare(right.product_id)),
     delivery_slots: Object.fromEntries(Object.entries(selectedSlots.value).filter(([id]) => storeIds.has(id)).sort()),
   }
 }
 
-async function loadQuote(resetSelections = false) {
+function checkoutErrorCode(reason: unknown) {
+  if (!(reason instanceof ConsumerApiError)) return ''
+  return reason.checkout?.code || reason.code || ''
+}
+
+function isStackablePointsConflict(reason: unknown, stackable: boolean, usedPoints: number) {
+  if (!stackable || usedPoints <= 0) return false
+  if (!(reason instanceof ConsumerApiError) || reason.status !== 409) return false
+  const code = checkoutErrorCode(reason)
+  return code === 'points_unavailable' || code === 'discount_conflict'
+}
+
+function pointsConflictMessage(reason: ConsumerApiError, hasCoupon: boolean) {
+  const code = checkoutErrorCode(reason)
+  if (hasCoupon) {
+    return code === 'discount_conflict'
+      ? '优惠冲突，已保留券'
+      : '积分不可用，已保留券'
+  }
+  return code === 'discount_conflict'
+    ? '抵扣冲突，已取消积分'
+    : '积分不可用，已取消抵扣'
+}
+
+async function loadQuote(resetSelections = false, allowPointsRecovery = true) {
   const sequence = ++quoteSequence
   if (resetSelections) {
     selectedSlots.value = {}
@@ -494,6 +548,7 @@ async function loadQuote(resetSelections = false) {
   quoteProblem.value = undefined
   quoting.value = !!draft
   if (!draft) return
+  const requestedPoints = draft.points_to_use || 0
   const access = token()
   if (!access) {
     quoting.value = false
@@ -506,6 +561,31 @@ async function loadQuote(resetSelections = false) {
       if (!token()) return showLogin(true)
       return void loadCheckout()
     }
+    const resultStackable = !!result.coupon_points_stackable
+    couponPointsStackable.value = resultStackable
+    const serverLimit = Math.max(0, Number(result.points_limit) || 0)
+    const pointsExceeded = requestedPoints > 0 && (
+      requestedPoints > serverLimit
+      || (!resultStackable && !!draft.coupon_id)
+      || (result.points_applied != null && result.points_applied < requestedPoints)
+    )
+    if (pointsExceeded) {
+      pointsToUse.value = 0
+      lastSubmission = undefined
+      if (allowPointsRecovery) {
+        uni.showToast({
+          title: !resultStackable && draft.coupon_id
+            ? '无法叠加，已保留券'
+            : '超出上限，已取消积分',
+          icon: 'none',
+          duration: 3000,
+        })
+        void loadQuote(false, false)
+        return
+      }
+      showQuoteError(new ConsumerApiError(409, '已选积分超出当前上限，请重新报价', '', { code: 'points_unavailable' }))
+      return
+    }
     quote.value = result
     if (result.total_amount !== null && !reviewedQuote.value) reviewedQuote.value = result
     selectedSlots.value = Object.fromEntries(Object.entries(selectedSlots.value).filter(([id]) =>
@@ -516,10 +596,22 @@ async function loadQuote(resetSelections = false) {
     }
   } catch (reason) {
     if (sequence === quoteSequence) {
-      if (policyConfirmationRequired(reason)) showPolicyRequired()
+      const gate = membershipRequiredError(reason)
+      if (gate.blocked) {
+        membershipBlocked.value = true
+        membershipSuspended.value = gate.suspended
+        quote.value = null
+        quoteError.value = ''
+      } else if (policyConfirmationRequired(reason)) showPolicyRequired()
       else if (reason instanceof ConsumerApiError && reason.status === 401) {
         if (!token()) showLogin(true)
         else void loadCheckout()
+      }
+      else if (allowPointsRecovery && isStackablePointsConflict(reason, couponPointsStackable.value, requestedPoints)) {
+        pointsToUse.value = 0
+        lastSubmission = undefined
+        uni.showToast({ title: pointsConflictMessage(reason as ConsumerApiError, !!draft.coupon_id), icon: 'none', duration: 3000 })
+        void loadQuote(false, false)
       }
       else showQuoteError(reason)
     }
@@ -565,10 +657,16 @@ async function recoverCheckout() {
       return loadQuote(true)
     case 'points_unavailable':
       pointsToUse.value = 0
-      return loadQuote()
+      return loadQuote(false, false)
     case 'coupon_minimum':
     case 'coupon_unavailable':
+      couponId.value = ''
+      return loadQuote()
     case 'discount_conflict':
+      if (couponPointsStackable.value && pointsToUse.value > 0) {
+        pointsToUse.value = 0
+        return loadQuote(false, false)
+      }
       couponId.value = ''
       return loadQuote()
     default: return refreshQuote()
@@ -589,10 +687,11 @@ async function autoSelectBestCoupon(itemsKey: string) {
 }
 
 function togglePoints() {
-  if (busy.value || quoting.value || !quote.value?.points_limit) return
+  const currentPoints = pointsToUse.value || quote.value?.points_applied || 0
+  if (busy.value || quoting.value || (!currentPoints && !quote.value?.points_limit)) return
   couponTouched.value = true
-  pointsToUse.value = pointsToUse.value ? 0 : quote.value.points_limit
-  if (pointsToUse.value) couponId.value = ''
+  pointsToUse.value = currentPoints ? 0 : (quote.value?.points_limit || 0)
+  if (pointsToUse.value && !couponPointsStackable.value) couponId.value = ''
   void loadQuote()
 }
 
@@ -600,7 +699,7 @@ function chooseCoupon(id: string) {
   if (busy.value || quoting.value || couponId.value === id) return
   couponTouched.value = true
   couponId.value = id
-  if (id) pointsToUse.value = 0
+  if (!couponPointsStackable.value && id) pointsToUse.value = 0
   void loadQuote()
 }
 
@@ -731,6 +830,14 @@ function showPolicyRequired() {
   policyRequired.value = true
 }
 
+function onMembershipActivated() {
+  membershipBlocked.value = false
+  membershipSuspended.value = false
+  couponTouched.value = false
+  autoCouponItemsKey = ''
+  void loadCheckout()
+}
+
 async function loadCheckout() {
   if (busy.value || loading.value || placedOrderId.value) return
   const checkoutEntry = entry.value
@@ -741,6 +848,8 @@ async function loadCheckout() {
   loginRequested = false
   needsLogin.value = false
   policyRequired.value = false
+  membershipBlocked.value = false
+  membershipSuspended.value = false
   sessionExpired.value = false
   loadError.value = ''
   availabilityError.value = false
@@ -761,6 +870,8 @@ async function loadCheckout() {
       reviewedQuote.value = null
       pointsToUse.value = 0
       couponId.value = ''
+      couponTouched.value = false
+      couponPointsStackable.value = false
       addressChoice.value = ''
       addressPickerOpen.value = false
       note.value = ''
@@ -823,11 +934,13 @@ async function loadItems(checkoutEntry: PurchaseEntry) {
     if (reason instanceof CatalogApiError && reason.status === 404) throw new CheckoutAvailabilityError('该商品已下架，请返回继续选购。')
     throw reason
   }
-  const stock = productStock(product.stock_quantity, checkoutEntry.quantity)
+  const chosenSpec = checkoutEntry.specId ? product.specs?.find(s => s.id === checkoutEntry.specId && s.is_active) : undefined
+  const availStock = chosenSpec ? chosenSpec.stock_quantity : product.stock_quantity
+  const stock = productStock(availStock, checkoutEntry.quantity)
   if (stock !== 'available') {
     throw new CheckoutAvailabilityError(stock === 'sold-out' ? '该商品已售罄，请返回继续选购。' : '库存不足，请返回商品详情调整数量。')
   }
-  return [purchaseLine(product, checkoutEntry.quantity)]
+  return [purchaseLine(product, checkoutEntry.quantity, chosenSpec?.id)]
 }
 
 function photo(item: CartItem) {
@@ -871,6 +984,7 @@ async function submit() {
   }
   busy.value = true
   let refreshAfterConflict = false
+  let recoverPointsConflict = false
   try {
     const productIds = draft.items.map(item => item.product_id)
     const [promotion_tokens, live_tokens] = await Promise.all([promotionTokens(productIds), liveTokens(productIds)])
@@ -882,10 +996,26 @@ async function submit() {
     if (entry.value.mode === 'cart') void syncCart().catch(() => {})
     showPlacedOrder()
   } catch (reason) {
+    const gate = membershipRequiredError(reason)
+    if (gate.blocked) {
+      membershipBlocked.value = true
+      membershipSuspended.value = gate.suspended
+      return
+    }
     if (policyConfirmationRequired(reason)) return showPolicyRequired()
     if (reason instanceof ConsumerApiError && reason.status === 401) {
       if (!token()) showLogin(true)
       else refreshAfterConflict = true
+      return
+    }
+    if (isStackablePointsConflict(reason, !!activeQuote.coupon_points_stackable, draft.points_to_use || 0)) {
+      pointsToUse.value = 0
+      lastSubmission = undefined
+      quote.value = null
+      quoteError.value = ''
+      quoteProblem.value = undefined
+      recoverPointsConflict = true
+      uni.showToast({ title: pointsConflictMessage(reason as ConsumerApiError, !!draft.coupon_id), icon: 'none', duration: 3000 })
       return
     }
     if (reason instanceof ConsumerApiError && reason.checkout) {
@@ -900,7 +1030,8 @@ async function submit() {
     uni.showToast({ title: reason instanceof Error ? reason.message : '创建失败', icon: 'none', duration: 3500 })
   } finally {
     busy.value = false
-    if (refreshAfterConflict) void loadCheckout()
+    if (recoverPointsConflict) void loadQuote(false, false)
+    else if (refreshAfterConflict) void loadCheckout()
   }
 }
 </script>
@@ -910,24 +1041,34 @@ async function submit() {
   --ui-header-gutter: 0px;
   --ui-dock-height: 60px;
   padding: 0 8px calc(var(--ui-dock-height) + max(var(--ui-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)) + 16px);
-  background: linear-gradient(180deg, #dff3e6 0%, #ebf8ef 140px, #f3faf5 340px, #f5fbf7 100%);
-  color: #19241d;
+  background: #f5f5f7;
+  color: #18181b;
 }
 .checkout-nav {
   position: sticky;
   top: 0;
   z-index: 22;
-  --ui-header-background: #e9f6ec;
-  --ui-surface: transparent;
-  --ui-line: transparent;
-  background: #e9f6ec;
+  --ui-header-background: #f5f5f7;
+  --ui-surface: #ffffff;
+  --ui-line: #ececf0;
+  background: #f5f5f7;
+}
+.checkout-member-gate {
+  margin: 12px 0;
+}
+.free-ship-tip {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #15803d;
+  font-weight: 600;
 }
 
 .shopping-card {
   background: #ffffff;
-  border: 1px solid #e1ede4;
-  border-radius: 12px;
-  box-shadow: 0 1px 6px rgba(24, 90, 50, 0.03);
+  border: 1px solid #ececf0;
+  border-radius: 14px;
+  box-shadow: 0 1px 6px rgba(24, 24, 27, 0.03);
 }
 
 .rural-banner {
@@ -940,7 +1081,7 @@ async function submit() {
   padding: 0 12px;
   border: 0;
   border-radius: 0;
-  background: #e9f6ec;
+  background: #fff5f6;
   overflow: hidden;
 }
 .rural-brand-copy {
@@ -960,18 +1101,18 @@ async function submit() {
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  background: #18a048;
+  background: #dc2430;
 }
 .rural-brand-name {
   flex: none;
-  color: #145c2f;
+  color: #dc2430;
   font-size: 15px;
   font-weight: 800;
   line-height: 1.2;
   white-space: nowrap;
 }
 .rural-slogan {
-  color: #3b6d4e;
+  color: #6b7280;
   font-size: 11px;
   font-weight: 500;
   line-height: 1.2;
@@ -1020,13 +1161,13 @@ async function submit() {
 }
 .checkout-recovery .ghost-button,
 .continue-button {
-  border: 1px solid #18a048;
+  border: 1px solid #dc2430;
   background: #ffffff;
-  color: #167a3b;
+  color: #dc2430;
 }
 .checkout-recovery .purchase-button {
   border: 0;
-  background: #18a048;
+  background: #dc2430;
   color: #ffffff;
 }
 .continue-button { margin-top: 12px; }
@@ -1083,9 +1224,9 @@ async function submit() {
 .address-empty .address-mark {
   width: 32px;
   height: 32px;
-  border: 1px solid #cde9d5;
+  border: 1px solid #fecdd3;
   border-radius: 50%;
-  background: #e3f5e8;
+  background: #fff1f2;
 }
 .address-pin,
 .address-chevron {
@@ -1113,15 +1254,15 @@ async function submit() {
 .default-address {
   padding: 1px 6px;
   border-radius: 4px;
-  background: #e7f7ec;
-  color: #157739;
+  background: #fff1f2;
+  color: #dc2430;
   font-size: 10.5px;
   font-weight: 700;
 }
 .place {
   display: block;
   margin-top: 2px;
-  color: #5b6d61;
+  color: #6b7280;
   font-size: 12px;
   line-height: 1.3;
   overflow-wrap: anywhere;
@@ -1131,9 +1272,9 @@ async function submit() {
   width: 100%;
   background: repeating-linear-gradient(
     -45deg,
-    #27ae60 0 12px,
+    #dc2430 0 12px,
     #ffffff 12px 18px,
-    #f2c94c 18px 30px,
+    #f59e0b 18px 30px,
     #ffffff 30px 36px
   );
 }
@@ -1151,15 +1292,15 @@ async function submit() {
   min-height: var(--ui-tap);
   margin: 4px 0;
   padding: 8px 10px;
-  border: 1px solid #dfece2;
+  border: 1px solid #ececf0;
   border-radius: 10px;
   background: #ffffff;
   text-align: left;
   line-height: 1.35;
 }
 .address-option.picked {
-  border-color: #18a048;
-  background: #eef8f1;
+  border-color: #dc2430;
+  background: #fff5f6;
 }
 .address-option-copy {
   flex: 1;
@@ -1167,7 +1308,7 @@ async function submit() {
 }
 .address-check {
   flex: none;
-  color: #18a048;
+  color: #dc2430;
   font-weight: 800;
 }
 .address-option-actions {
@@ -1250,8 +1391,8 @@ async function submit() {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
 }
 .checkbox.checked {
-  border-color: #18a048;
-  background: #18a048;
+  border-color: #dc2430;
+  background: #dc2430;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85);
 }
 .item-info {
@@ -1299,7 +1440,7 @@ async function submit() {
 }
 .unit-price {
   display: block;
-  color: #d93824;
+  color: #dc2430;
   font-size: 15px;
   font-weight: 800;
   line-height: 1.2;
@@ -1347,7 +1488,7 @@ async function submit() {
 }
 .delivery-fee {
   flex: none;
-  color: #167a3b;
+  color: #dc2430;
   font-size: 12px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -1391,10 +1532,10 @@ async function submit() {
   max-width: 100%;
   margin: 0;
   padding: 4px 12px;
-  border: 1px solid #18a048;
+  border: 1px solid #dc2430;
   border-radius: 999px;
   background: #ffffff;
-  color: #167a3b;
+  color: #dc2430;
   font-size: 12px;
   font-weight: 700;
   line-height: 1.25;
@@ -1468,7 +1609,7 @@ async function submit() {
 }
 .slot-option.picked {
   background: #edf8f0;
-  color: #157739;
+  color: #dc2430;
   font-weight: 700;
 }
 
@@ -1580,7 +1721,7 @@ async function submit() {
   padding: 6px 14px;
   border: 0;
   border-radius: 999px;
-  background: #18a048;
+  background: #dc2430;
   color: #ffffff;
   font-size: 13.5px;
   font-weight: 700;
@@ -1643,7 +1784,7 @@ async function submit() {
   padding: 2px 6px;
   border: 0;
   background: transparent;
-  color: #167a3b;
+  color: #dc2430;
   font-size: 12px;
   font-weight: 600;
   line-height: 1.3;
@@ -1685,7 +1826,7 @@ async function submit() {
   font-weight: 700;
 }
 .purchase-amount {
-  color: #d93824;
+  color: #dc2430;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
@@ -1696,10 +1837,10 @@ async function submit() {
 .banner {
   margin-top: 8px;
   padding: 9px 12px;
-  border: 1px solid #e1ede4;
+  border: 1px solid #ececf0;
   border-radius: 12px;
   background: #ffffff;
-  color: #627468;
+  color: #6b7280;
   font-size: 11.5px;
   line-height: 1.5;
 }
@@ -1709,12 +1850,12 @@ async function submit() {
 .preview-payment {
   display: inline-flex;
   align-items: center;
-  min-height: 32px;
+  min-height: 36px;
   margin: 2px 0 0;
   padding: 0;
   border: 0;
   background: transparent;
-  color: #177d3c;
+  color: #dc2430;
   font-size: 12.5px;
   font-weight: 700;
 }
@@ -1723,15 +1864,17 @@ async function submit() {
   position: fixed;
   inset: auto 0 0;
   z-index: 25;
+  max-width: var(--ui-max-width, 760px);
+  margin-inline: auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   min-height: calc(var(--ui-dock-height) + max(var(--ui-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
   padding: 6px 12px calc(6px + max(var(--ui-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
-  border-top: 1px solid #dfece3;
+  border-top: 1px solid #ececf0;
   background: #ffffff;
-  box-shadow: 0 -2px 10px rgba(20, 72, 38, 0.05);
+  box-shadow: 0 -2px 10px rgba(24, 24, 27, 0.05);
 }
 .total-block {
   display: flex;
@@ -1761,7 +1904,7 @@ async function submit() {
 }
 .total-saved {
   margin-top: 2px;
-  color: #168512;
+  color: #dc2430;
   font-size: 11px;
   font-weight: 600;
   line-height: 1.25;
@@ -1808,7 +1951,7 @@ async function submit() {
   padding: 0 14px;
   border: 0;
   border-radius: 999px;
-  background: #168512;
+  background: #dc2430;
   color: #ffffff;
   font-size: 14px;
   font-weight: 700;
@@ -1817,9 +1960,9 @@ async function submit() {
   font-variant-numeric: tabular-nums;
 }
 .submit[disabled] {
-  border: 1px solid #d7e4da;
-  background: #e6efe8;
-  color: #7b8d80;
+  border: 1px solid #e5e7eb;
+  background: #f3f4f6;
+  color: #9ca3af;
 }
 
 @media (max-width: 350px) {
