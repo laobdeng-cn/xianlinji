@@ -18,13 +18,14 @@ from app.core.consumer_auth import get_current_consumer
 from app.core.security import get_current_platform_admin
 from app.db.session import get_db
 from app.models.consumer_membership import ConsumerMembership, MemberInviteRedemption
-from app.models.order import ConsumerOrder
+from app.models.order import ConsumerOrder, MerchantOrder
 from app.models.phase5_p1 import RedemptionCard
 from app.models.phase6_p2 import GroupProcurementInquiry, PickupPoint, PickupReservation
 from app.models.product import Product, ProductSpec
 from app.models.store import Store
 from app.models.user import User
 from app.services.private_membership import ensure_personal_invite_code, require_private_member_access
+from app.services.wallet_checkout import verify_order_pickup
 
 router = APIRouter(tags=["P2本地自提与内部集采"])
 Db = Annotated[Session, Depends(get_db)]
@@ -62,7 +63,10 @@ def _mask_name(name: str | None) -> str:
 def _generate_pickup_code(db: Session) -> str:
     for _ in range(30):
         code = "ZT-" + "".join(secrets.choice(_PICKUP_ALPHABET) for _ in range(6))
-        if db.scalar(select(PickupReservation.id).where(PickupReservation.pickup_code == code)) is None:
+        if (
+            db.scalar(select(PickupReservation.id).where(PickupReservation.pickup_code == code)) is None
+            and db.scalar(select(ConsumerOrder.id).where(ConsumerOrder.pickup_code == code)) is None
+        ):
             return code
     raise HTTPException(500, "自提核销码生成冲突，请重试")
 
@@ -326,6 +330,69 @@ def platform_verify_pickup_reservation(res_id: UUID, db: Db, _admin: Admin):
     db.commit()
     db.refresh(res)
     return _serialize_reservation(res, db.get(PickupPoint, res.pickup_point_id), db.get(Product, res.product_id))
+
+
+class PickupCodeVerifyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    pickup_code: str = Field(min_length=4, max_length=24)
+
+
+@router.get("/platform/pickup-orders")
+def platform_list_pickup_orders(db: Db, _admin: Admin):
+    orders = db.scalars(
+        select(ConsumerOrder)
+        .where(ConsumerOrder.fulfillment_mode == "pickup")
+        .order_by(ConsumerOrder.created_at.desc())
+        .limit(100)
+    ).all()
+    order_ids = [o.id for o in orders]
+    children_by_order: dict[UUID, list[MerchantOrder]] = {}
+    if order_ids:
+        for ch in db.scalars(select(MerchantOrder).where(MerchantOrder.consumer_order_id.in_(order_ids))).all():
+            children_by_order.setdefault(ch.consumer_order_id, []).append(ch)
+    items = []
+    for o in orders:
+        stores = [ch.store_name_snapshot for ch in children_by_order.get(o.id, [])]
+        items.append({
+            "id": str(o.id),
+            "pickup_code": o.pickup_code or "",
+            "status": o.status,
+            "pickup_verified_at": o.pickup_verified_at,
+            "pickup_point_name": o.pickup_point_name_snapshot or "本地自提点",
+            "pickup_point_address": o.pickup_point_address_snapshot or "",
+            "pickup_hours": o.pickup_hours_snapshot or "",
+            "recipient_name": o.recipient_name,
+            "recipient_phone": o.recipient_phone,
+            "total_amount": str(o.total_amount),
+            "wallet_applied_yuan": _yuan_str(int(o.wallet_applied_cents or 0)),
+            "stores": stores,
+            "created_at": o.created_at,
+        })
+    return {"items": items}
+
+
+@router.post("/platform/pickup-verify-code")
+def platform_verify_pickup_by_code(payload: PickupCodeVerifyIn, db: Db, admin: Admin):
+    code = payload.pickup_code.upper()
+    res = db.scalar(select(PickupReservation).where(PickupReservation.pickup_code == code).with_for_update())
+    if res is not None:
+        if res.status != "reserved":
+            raise HTTPException(409, f"核销码 {code} 当前状态不可核销（{res.status}）")
+        res.status = "picked_up"
+        res.picked_up_at = _utc_now()
+        db.commit()
+        db.refresh(res)
+        return {
+            "kind": "reservation",
+            "reservation": _serialize_reservation(res, db.get(PickupPoint, res.pickup_point_id), db.get(Product, res.product_id)),
+        }
+
+    order = db.scalar(select(ConsumerOrder).where(ConsumerOrder.pickup_code == code).with_for_update())
+    if order is None:
+        raise HTTPException(404, f"未找到自提核销码 {code} 对应的自提单或预约记录")
+    result = verify_order_pickup(db, order, actor_user_id=admin.id)
+    db.commit()
+    return result
 
 
 # ==============================================================================

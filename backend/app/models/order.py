@@ -21,9 +21,17 @@ class ConsumerOrder(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint("total_amount >= 0", name="ck_consumer_order_total"),
         CheckConstraint("points_applied >= 0", name="ck_consumer_orders_points_applied"),
         CheckConstraint("coupon_discount >= 0", name="ck_consumer_orders_coupon_discount"),
+        CheckConstraint(
+            "wallet_applied_cents >= 0 AND wallet_principal_cents >= 0 AND wallet_bonus_cents >= 0 "
+            "AND wallet_refunded_cents >= 0 AND wallet_principal_cents + wallet_bonus_cents = wallet_applied_cents "
+            "AND wallet_refunded_cents <= wallet_applied_cents",
+            name="ck_consumer_orders_wallet_applied",
+        ),
+        CheckConstraint("fulfillment_mode IN ('delivery','pickup')", name="ck_consumer_orders_fulfillment_mode"),
         Index("ix_consumer_orders_user_created", "user_id", "created_at"),
         Index("ix_consumer_orders_status_expires", "status", "expires_at"),
         Index("ix_consumer_orders_wechat_paid", "wx_pay_mchid", "wx_pay_appid", "wx_paid_at"),
+        Index("uq_consumer_orders_pickup_code", "pickup_code", unique=True, postgresql_where=text("pickup_code IS NOT NULL")),
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
@@ -33,6 +41,19 @@ class ConsumerOrder(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     points_applied: Mapped[int] = mapped_column(server_default="0")
     coupon_discount: Mapped[int] = mapped_column(server_default="0")
+    wallet_applied_cents: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    wallet_principal_cents: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    wallet_bonus_cents: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    wallet_refunded_cents: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    fulfillment_mode: Mapped[str] = mapped_column(String(20), nullable=False, server_default="delivery")
+    pickup_point_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("pickup_points.id", ondelete="SET NULL", name="fk_consumer_orders_pickup_point"), nullable=True,
+    )
+    pickup_point_name_snapshot: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    pickup_point_address_snapshot: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    pickup_hours_snapshot: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    pickup_code: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    pickup_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     point_earning_eligible: Mapped[bool] = mapped_column(server_default=false())
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

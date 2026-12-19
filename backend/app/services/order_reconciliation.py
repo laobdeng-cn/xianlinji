@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.models.after_sales import AfterSaleRequest
 from app.models.order import ConsumerOrder, MerchantOrder, OrderItem
 from app.models.refund import RefundRecord
+from app.services.wallet_checkout import cash_payable_cents, wallet_transaction_ref
 
 
 def reconcile_shop_order(db: Session, parent: ConsumerOrder, child: MerchantOrder, lines: list[OrderItem]) -> dict:
@@ -22,7 +23,7 @@ def reconcile_shop_order(db: Session, parent: ConsumerOrder, child: MerchantOrde
     review = (
         (parent.status == "paid") != (parent.paid_at is not None)
         or (basket, coupons, points) != (parent.total_amount, parent.coupon_discount, parent.points_applied)
-        or (paid and not parent.wx_transaction_id)
+        or (paid and not parent.wx_transaction_id and not parent.wallet_applied_cents)
         or not lines
         or goods - child.coupon_discount - child.points_discount + delivery != charged
         or sum(line.coupon_discount for line in lines) != child.coupon_discount
@@ -40,10 +41,12 @@ def reconcile_shop_order(db: Session, parent: ConsumerOrder, child: MerchantOrde
             if case.status == "approved_pending_refund":
                 pending += 1
             continue
-        if record.consumer_order_id != parent.id or record.original_transaction_id != parent.wx_transaction_id:
+        expected_tx = parent.wx_transaction_id or (wallet_transaction_ref(parent.id) if parent.wallet_applied_cents else None)
+        if record.consumer_order_id != parent.id or record.original_transaction_id not in {parent.wx_transaction_id, expected_tx}:
             review = True
             continue
-        if (record.exception_code or record.total_cents != parent.total_amount * 100
+        allowed_totals = {parent.total_amount * 100, cash_payable_cents(parent)}
+        if (record.exception_code or record.total_cents not in allowed_totals
                 or record.refund_cents != case.requested_amount * 100
                 or record.state in ("abnormal", "verification_required")
                 or (record.state == "succeeded") != (record.verified_at is not None)):

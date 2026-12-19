@@ -13,6 +13,7 @@ from app.models.payment_notification import PaymentNotification
 from app.models.user import User
 from app.services.affiliate import accrue_order_commission
 from app.services.consumer_points import record_redemption
+from app.services.wallet_checkout import cash_payable_cents
 from app.services.wechat_time import provider_time
 
 TRANSIENT_EXCEPTIONS = {
@@ -78,7 +79,9 @@ def paid_payload_reason(db: Session, order: ConsumerOrder, data: dict, *, mercha
     if not isinstance(amount, dict) or type(amount.get("total")) is not int:
         return "invalid_payment_amount"
     try:
-        expected_cents = amount_cents(order.total_amount)
+        expected_cents = cash_payable_cents(order)
+        if expected_cents < 1:
+            return "invalid_order_amount"
     except ValueError:
         return "invalid_order_amount"
     if amount["total"] != expected_cents or amount.get("currency", "CNY") != "CNY":

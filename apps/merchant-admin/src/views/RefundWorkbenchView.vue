@@ -26,6 +26,13 @@ const labels:Record<string,string>={
  abnormal:'退款异常 · 需人工处理',verification_required:'退款结果不确定 · 待核查',
 }
 const sources: Record<string, string> = { platform: '平台提交', query: '官方查单', callback: '支付回调' }
+function isWalletRefund(item: RefundQueueRow | null): boolean {
+  return item?.payment_method === 'wallet'
+}
+function centsYuan(cents: number): string {
+  const safe = Math.max(0, Math.round(cents))
+  return money(`${Math.floor(safe / 100)}.${String(safe % 100).padStart(2, '0')}`)
+}
 function time(s: string | null) {
   return s ? new Date(s).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' }) : '—'
 }
@@ -42,6 +49,7 @@ async function load(nextOffset = offset.value, caseId = selected.value?.request_
     row = {
      request_id: sale.id, merchant_order_id: sale.merchant_order_id, store_name: sale.store_name,
      requested_amount: sale.requested_amount, reviewed_at: sale.reviewed_at, items: sale.items, refund: sale.refund,
+     payment_method: sale.payment_method, wallet_applied_cents: sale.wallet_applied_cents,
     }
    }
    selected.value = row
@@ -59,19 +67,22 @@ function choose(item: RefundQueueRow) {
 }
 async function submit(){
  if(!selected.value||selected.value.refund||working.value)return
+ const walletMode = isWalletRefund(selected.value)
  const accepted = await confirmDialog.value?.ask({
-   title: '确认发起微信退款',
-   description: `将向微信支付提交 ${money(selected.value.requested_amount)} 的真实退款申请。提交后无法撤销，请先核对原交易。`,
-   action: '确认发起退款',
-   destructive: true,
+   title: walletMode ? '确认退回储值余额' : '确认发起微信退款',
+   description: walletMode
+     ? `将向买家储值钱包原路退回 ${money(selected.value.requested_amount)}（免微信商户号）。确认后余额即时返还，请先核对售后金额。`
+     : `将向微信支付提交 ${money(selected.value.requested_amount)} 的真实退款申请。提交后无法撤销，请先核对原交易。`,
+   action: walletMode ? '确认退回储值余额' : '确认发起退款',
+   destructive: !walletMode,
  })
  if (!accepted) return
  working.value=true;error.value='';notice.value=''
  try{
   const res=await platformApi.submitRefund(selected.value.request_id)
-  notice.value=res.note
+  notice.value=res.note || (walletMode ? '已原路退回买家储值余额' : '已发起退款申请')
   await load()
- }catch(e){error.value=e instanceof Error?e.message:'退款发起失败，请检查商户配置'}
+ }catch(e){error.value=e instanceof Error?e.message:(walletMode ? '储值余额退回失败' : '退款发起失败，请检查商户配置')}
  finally{working.value=false}
 }
 async function recheck(){
@@ -118,6 +129,8 @@ onMounted(() => load(0, typeof route.query.case === 'string' ? route.query.case 
         <button v-for="item in currentRows" :key="item.request_id" type="button" class="queue-item"
           :aria-pressed="selected?.request_id === item.request_id" :disabled="loading || working" @click="choose(item)">
           <span class="queue-title"><strong>{{ item.store_name }}</strong><strong>{{ money(item.requested_amount) }}</strong></span>
+          <span v-if="item.payment_method === 'wallet'" class="wallet-badge">储值原路退回（免微信商户号）</span>
+          <span v-else-if="item.payment_method === 'wallet_wechat'" class="wallet-mix-badge">储值+微信</span>
           <span :class="['workflow-status', item.refund?.status || 'pending']">{{ item.refund ? labels[item.refund.status] || item.refund.status : '待发起退款' }}</span>
           <small>子订单 {{ item.merchant_order_id.slice(0, 8) }} · {{ time(item.reviewed_at) }}</small>
         </button>
@@ -132,12 +145,19 @@ onMounted(() => load(0, typeof route.query.case === 'string' ? route.query.case 
         <div v-if="!selected" class="state-placeholder detail-empty"><AppIcon name="wallet" :size="25" />选择一笔售后单查看退款详情</div>
         <div v-else class="detail-content" :aria-busy="working">
           <div class="refund-summary">
-            <div><span>申请退款金额</span><strong>{{ money(selected.requested_amount) }}</strong></div>
+            <div>
+              <span>申请退款金额</span>
+              <strong>{{ money(selected.requested_amount) }}</strong>
+              <span v-if="isWalletRefund(selected)" class="wallet-badge summary-wallet-badge">储值原路退回（免微信商户号）</span>
+            </div>
             <span :class="['workflow-status', details?.status || 'pending']">{{ details ? labels[details.status] || details.status : '待发起退款' }}</span>
           </div>
           <dl class="refund-facts">
             <div><dt>店铺</dt><dd>{{ selected.store_name }}</dd></div>
             <div><dt>商家同意时间</dt><dd>{{ time(selected.reviewed_at) }}</dd></div>
+            <div v-if="selected.payment_method === 'wallet'"><dt>退款渠道</dt><dd class="wallet-channel-text">储值原路退回（免微信商户号）</dd></div>
+            <div v-else-if="selected.payment_method === 'wallet_wechat'"><dt>支付方式</dt><dd>储值+微信</dd></div>
+            <div v-if="selected.wallet_applied_cents && selected.wallet_applied_cents > 0"><dt>储值抵扣金额</dt><dd>{{ centsYuan(selected.wallet_applied_cents) }}</dd></div>
             <div class="wide"><dt>子订单编号</dt><dd><code>{{ selected.merchant_order_id }}</code></dd></div>
             <template v-if="details">
               <div><dt>退款编号</dt><dd>{{ details.out_refund_no }}</dd></div>
@@ -157,9 +177,16 @@ onMounted(() => load(0, typeof route.query.case === 'string' ? route.query.case 
           </template>
           <p v-else class="audit-empty">整笔店铺订单退款</p>
           <div class="refund-action">
-            <p v-if="!details" class="refund-warning">发起后将向微信支付提交真实退款。请核对原交易与金额，退款状态以微信支付确认结果为准。</p>
-            <button v-if="!details" type="button" class="primary-button" :disabled="working || loading" @click="submit">{{ working ? '处理中…' : '发起微信退款' }}</button>
-            <button v-else type="button" class="outline-button" :disabled="working || loading" @click="recheck">{{ working ? '查询中…' : '查询微信退款结果' }}</button>
+            <p v-if="!details && isWalletRefund(selected)" class="refund-wallet-note">
+              该订单使用储值余额支付，确认后将原路退回买家储值钱包，无需微信商户号。
+            </p>
+            <p v-else-if="!details" class="refund-warning">发起后将向微信支付提交真实退款。请核对原交易与金额，退款状态以微信支付确认结果为准。</p>
+            <button v-if="!details" type="button" :class="['primary-button', { 'wallet-submit-btn': isWalletRefund(selected) }]" :disabled="working || loading" @click="submit">
+              {{ working ? '处理中…' : isWalletRefund(selected) ? '退回储值余额' : '发起微信退款' }}
+            </button>
+            <button v-else type="button" class="outline-button" :disabled="working || loading" @click="recheck">
+              {{ working ? '查询中…' : isWalletRefund(selected) ? '查询退款状态' : '查询微信退款结果' }}
+            </button>
           </div>
           <h3>处理记录</h3>
           <p v-if="!details?.events.length" class="audit-empty">暂无微信退款处理记录。</p>
@@ -209,6 +236,13 @@ onMounted(() => load(0, typeof route.query.case === 'string' ? route.query.case 
 .refund-facts dd { margin:5px 0 0; font-size:13px; overflow-wrap:anywhere; }
 .refund-facts code { font-size:12px; }
 .refund-warning { background:#f9eedb; color:#785324; border-radius:10px; padding:10px 12px; line-height:1.6; font-size:12px; }
+.refund-wallet-note { background:#ecfdf3; color:#15803d; border:1px solid #bbf7d0; border-radius:10px; padding:10px 12px; line-height:1.6; font-size:12px; }
+.wallet-badge { display:inline-flex; align-items:center; padding:2px 8px; border-radius:999px; background:#ecfdf3; border:1px solid #bbf7d0; color:#15803d; font-size:11px; font-weight:600; line-height:1.4; }
+.wallet-mix-badge { display:inline-flex; align-items:center; padding:2px 8px; border-radius:999px; background:#fffbeb; border:1px solid #fde68a; color:#b45309; font-size:11px; font-weight:600; line-height:1.4; }
+.summary-wallet-badge { margin-top:8px; width:fit-content; }
+.wallet-channel-text { color:#15803d; font-weight:600; }
+.wallet-submit-btn { background:#15803d; border-color:#15803d; }
+.wallet-submit-btn:hover:not(:disabled) { background:#166534; }
 .detail-content h3 { font-size:14px; margin:18px 0 8px; border-top:1px solid var(--border); padding-top:12px; }
 .event-list { list-style:none; padding:0; margin:0; }
 .event-list li { border-left:2px solid #ececf1; padding:8px 12px; font-size:13px; }

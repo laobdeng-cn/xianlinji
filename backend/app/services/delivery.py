@@ -171,10 +171,23 @@ def quote_amounts(quotes: list[StoreQuoteOut]) -> tuple[Decimal, Decimal, Decima
     return goods, delivery, total
 
 
-def quote_digest(address: ConsumerAddress, cart: dict[UUID, CartStore], quotes: list[StoreQuoteOut],
-                 coupon_id: UUID | None, coupons: dict[UUID, int], points: dict[UUID, int]) -> str:
-    destination = [str(address.id), address.recipient_name, address.recipient_phone,
-                   address.province, address.city, address.district, address.detail]
+def quote_digest(
+    address: ConsumerAddress | None,
+    cart: dict[UUID, CartStore],
+    quotes: list[StoreQuoteOut],
+    coupon_id: UUID | None,
+    coupons: dict[UUID, int],
+    points: dict[UUID, int],
+    *,
+    fulfillment_mode: str = "delivery",
+    pickup_point_id: UUID | None = None,
+    wallet_applied_cents: int = 0,
+) -> str:
+    if address is not None:
+        destination = [str(address.id), address.recipient_name, address.recipient_phone,
+                       address.province, address.city, address.district, address.detail]
+    else:
+        destination = ["pickup", str(pickup_point_id) if pickup_point_id else ""]
     stores = []
     for quote in quotes:
         slot = next((window for window in quote.slots if window.id == quote.selected_slot_id), None)
@@ -190,6 +203,8 @@ def quote_digest(address: ConsumerAddress, cart: dict[UUID, CartStore], quotes: 
         parts.append([str(coupon_id) if coupon_id else None,
                       [(str(key), coupons.get(key, 0), points.get(key, 0))
                        for key in sorted(coupons.keys() | points.keys())]])
+    if fulfillment_mode != "delivery" or wallet_applied_cents > 0:
+        parts.append([fulfillment_mode, str(pickup_point_id) if pickup_point_id else None, int(wallet_applied_cents)])
     data = json.dumps(parts, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 

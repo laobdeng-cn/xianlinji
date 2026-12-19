@@ -4,6 +4,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { money } from '../api/catalog'
 import { deliveryWindowLabel, merchantApi, orderStatusLabel, orderStatuses, type MerchantOrder, type OrderFilter, type OrderPage } from '../api/merchant'
 import AppIcon from '../components/AppIcon.vue'
+import ActionConfirmDialog from '../components/ActionConfirmDialog.vue'
 import CarrierFields from '../components/CarrierFields.vue'
 import ProductVisual from '../components/ProductVisual.vue'
 import { merchantShippingLabels } from '../api/shipping'
@@ -94,6 +95,51 @@ function dateText(value: string) {
 function shipmentBlocked(row: MerchantOrder) {
   return row.shipment_blocked
 }
+function isPickupOrder(row: MerchantOrder) {
+  return row.fulfillment_mode === 'pickup'
+}
+function isPaidOrder(row: MerchantOrder) {
+  return !['pending_payment', 'expired', 'cancelled'].includes(row.status)
+}
+function canVerifyPickup(row: MerchantOrder) {
+  return isPickupOrder(row) && row.status === 'awaiting_fulfillment' && !shipmentBlocked(row) && !row.pickup_verified_at
+}
+function paymentMethodMeta(method?: MerchantOrder['payment_method']) {
+  if (method === 'wallet') return { label: '储值余额支付', cls: 'wallet' }
+  if (method === 'wallet_wechat') return { label: '储值+微信', cls: 'wallet-mix' }
+  return null
+}
+function centsText(cents: number) {
+  const safe = Math.max(0, Math.round(cents))
+  return money(`${Math.floor(safe / 100)}.${String(safe % 100).padStart(2, '0')}`)
+}
+
+const confirmDialog = ref<InstanceType<typeof ActionConfirmDialog> | null>(null)
+const verifyingId = ref('')
+const verifyError = ref('')
+async function verifyPickup(row: MerchantOrder) {
+  if (verifyingId.value || !canVerifyPickup(row)) return
+  const codeText = row.pickup_code ? `（核销码 ${row.pickup_code}）` : ''
+  const accepted = await confirmDialog.value?.ask({
+    title: '确认核销自提订单',
+    description: `请核对提货人与商品${codeText}。确认已完成现场自提交付？`,
+    action: '确认核销',
+    destructive: false,
+  })
+  if (!accepted) return
+  verifyingId.value = row.id
+  verifyError.value = ''
+  notice.value = ''
+  try {
+    await merchantApi.verifyMerchantPickupOrder(row.id, row.pickup_code || undefined)
+    notice.value = row.pickup_code ? `已核销自提订单：${row.pickup_code}` : '已核销自提订单。'
+    await load()
+  } catch (reason) {
+    verifyError.value = reason instanceof Error ? reason.message : '核销自提订单失败'
+  } finally {
+    verifyingId.value = ''
+  }
+}
 
 const shipmentDialog = ref<HTMLDialogElement | null>(null)
 const shipment = ref<MerchantOrder | null>(null)
@@ -142,6 +188,7 @@ async function submitShipment() {
       <button type="button" class="outline-button" :disabled="loading" @click="load"><AppIcon name="refresh" :size="16" />刷新</button>
     </header>
     <p v-if="notice" class="success-notice" role="status">{{ notice }}</p>
+    <p v-if="verifyError" class="alert-error" role="alert">{{ verifyError }}</p>
     <section class="panel order-panel">
       <div class="status-strip">
         <div class="status-strip-group" role="group" aria-label="订单状态筛选">
@@ -207,9 +254,17 @@ async function submitShipment() {
             <tr v-for="row in loading ? [] : data?.items" :key="row.id" class="order-row" role="row">
               <td class="order-identity" role="cell">
                 <strong class="order-id" :title="row.id">{{ row.id.slice(0, 8) }}</strong>
+                <div v-if="isPickupOrder(row) || paymentMethodMeta(row.payment_method)" class="order-badges">
+                  <span v-if="isPickupOrder(row)" class="order-badge pickup">本地自提</span>
+                  <span v-if="paymentMethodMeta(row.payment_method)" :class="['order-badge', paymentMethodMeta(row.payment_method)!.cls]">
+                    {{ paymentMethodMeta(row.payment_method)!.label }}
+                  </span>
+                </div>
                 <small class="row-meta">{{ row.store_name }}<span class="order-date">{{ dateText(row.created_at) }}</span></small>
                 <span v-for="source in row.live_sources" :key="source.id" class="order-source"><AppIcon name="video" :size="14" />{{ source.title }}</span>
-                <small v-if="row.delivery_slot" class="row-meta">预约 {{ deliveryWindowLabel(row.delivery_slot) }}</small>
+                <small v-if="isPickupOrder(row) && row.pickup_point_name" class="row-meta">自提点 {{ row.pickup_point_name }}</small>
+                <small v-if="isPickupOrder(row) && isPaidOrder(row) && row.pickup_code" class="row-meta pickup-code-line">核销码 <code>{{ row.pickup_code }}</code></small>
+                <small v-else-if="row.delivery_slot" class="row-meta">预约 {{ deliveryWindowLabel(row.delivery_slot) }}</small>
               </td>
               <td class="order-goods" role="cell">
                 <div v-for="item in row.items.slice(0, 2)" :key="item.product_id" class="order-line">
@@ -219,6 +274,8 @@ async function submitShipment() {
                 <small v-if="row.items.length > 2" class="row-meta">共 {{ row.items.length }} 种商品</small>
               </td>
               <td class="order-state" role="cell"><span :class="['workflow-status', row.status]">{{ orderStatusLabel(row.status) }}</span>
+                <small v-if="isPickupOrder(row) && row.pickup_verified_at" class="row-meta">已核销 {{ dateText(row.pickup_verified_at) }}</small>
+                <small v-else-if="isPickupOrder(row) && row.status === 'awaiting_fulfillment'" class="row-meta">待自提核销</small>
                 <small v-if="row.after_sale?.status === 'requested'" class="row-meta after-sale">售后待审核</small>
                 <small v-else-if="shipmentBlocked(row)" class="row-meta after-sale">{{ row.items.some(item => item.fulfillment_quantity > 0) ? '售后处理中' : '已退款 · 无需发货' }}</small>
                 <small v-else-if="row.shipping_tracking" class="row-meta">{{ row.shipping_carrier }} {{ row.shipping_tracking }}</small>
@@ -226,10 +283,14 @@ async function submitShipment() {
                   微信 · {{ merchantShippingLabels[row.wechat_shipping.status] }}
                 </small>
               </td>
-              <td class="order-subtotal" role="cell">{{ money(row.charge_amount) }}</td>
+              <td class="order-subtotal" role="cell">
+                {{ money(row.charge_amount) }}
+                <small v-if="row.wallet_applied_cents && row.wallet_applied_cents > 0" class="row-meta wallet-meta">储值抵扣 {{ centsText(row.wallet_applied_cents) }}</small>
+              </td>
               <td class="order-entry" role="cell"><div class="order-actions">
                 <RouterLink class="text-link" :to="{ name: 'order-detail', params: { id: row.id }, query: { returnTo: route.fullPath } }">{{ row.after_sale?.status === 'requested' ? '处理售后' : '订单详情' }}</RouterLink>
-                <button v-if="row.status === 'awaiting_fulfillment' && !shipmentBlocked(row)" type="button" class="outline-button fulfillment-action" @click="openShipment(row)">{{ row.delivery_slot ? '开始配送' : '录入发货' }}</button>
+                <button v-if="canVerifyPickup(row)" type="button" class="outline-button fulfillment-action pickup-verify-action" :disabled="verifyingId === row.id" @click="verifyPickup(row)">{{ verifyingId === row.id ? '核销中…' : '核销自提' }}</button>
+                <button v-else-if="row.status === 'awaiting_fulfillment' && !shipmentBlocked(row) && !isPickupOrder(row)" type="button" class="outline-button fulfillment-action" @click="openShipment(row)">{{ row.delivery_slot ? '开始配送' : '录入发货' }}</button>
               </div></td>
             </tr>
           </tbody>
@@ -258,6 +319,7 @@ async function submitShipment() {
         <footer><button type="button" class="outline-button" :disabled="shipping" @click="shipmentDialog?.close()">取消</button><button type="submit" class="primary-button" :disabled="shipping">{{ shipping ? '提交中…' : shipment?.delivery_slot ? '确认配送' : '确认发货' }}</button></footer>
       </form>
     </dialog>
+    <ActionConfirmDialog ref="confirmDialog" />
   </div>
 </template>
 
@@ -313,6 +375,14 @@ async function submitShipment() {
 .row-meta { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
 .order-date { display: block; margin-top: 2px; font-variant-numeric: tabular-nums; }
 .order-id, .order-subtotal { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.order-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.order-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid transparent; white-space: nowrap; }
+.order-badge.pickup { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+.order-badge.wallet { background: #ecfdf3; color: #15803d; border-color: #bbf7d0; }
+.order-badge.wallet-mix { background: #fffbeb; color: #b45309; border-color: #fde68a; }
+.pickup-code-line code { font-family: ui-monospace, SFMono-Regular, monospace; font-weight: 700; color: var(--ink); background: #f3f4f6; padding: 1px 5px; border-radius: 4px; }
+.wallet-meta { color: #15803d; font-weight: 500; }
+.order-actions .pickup-verify-action { color: #15803d; border-color: #86efac; background: #f0fdf4; }
 .order-source { display: inline-flex; gap: 5px; align-items: center; margin-top: 4px; color: #666666; font-size: 11px; }
 .order-source svg { flex: none; color: #dc2430; }
 .order-line { display: flex; align-items: center; gap: 9px; font-weight: 650; }

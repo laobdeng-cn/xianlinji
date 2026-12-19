@@ -18,11 +18,21 @@ const returnLink = computed(() => {
 const order=ref<MerchantOrder|null>(null)
 const loading=ref(true), busy=ref(false), error=ref(''), success=ref('')
 const carrier=ref(''), providerCode=ref(''), tracking=ref(''), eventType=ref('in_transit'), eventText=ref('')
+const pickupCodeInput = ref('')
 const confirmDialog = ref<InstanceType<typeof ActionConfirmDialog> | null>(null)
 const reviewNote=ref(''), shippingError=ref(''), saleError=ref('')
 const returnAddress = ref({ recipient:'', phone:'', detail:'' })
 const inspectionNote = ref('')
 const shipmentBlocked = computed(() => !!order.value?.shipment_blocked)
+const isPickupOrder = computed(() => order.value?.fulfillment_mode === 'pickup')
+const isPaidOrder = computed(() => !!order.value && !['pending_payment', 'expired', 'cancelled'].includes(order.value.status))
+const canVerifyPickup = computed(() => isPickupOrder.value && order.value?.status === 'awaiting_fulfillment' && !shipmentBlocked.value && !order.value?.pickup_verified_at)
+const paymentMethodMeta = computed(() => {
+  const method = order.value?.payment_method
+  if (method === 'wallet') return { label: '储值余额支付', cls: 'wallet' }
+  if (method === 'wallet_wechat') return { label: '储值+微信', cls: 'wallet-mix' }
+  return null
+})
 const reconciliation = computed(() => order.value?.reconciliation ?? null)
 const pickedBatches = ref<ShipmentBatches>({})
 function centsMoney(cents: number, isDeduction = false): string {
@@ -57,9 +67,32 @@ const eventTypes=[{key:'picked_up',label:'承运人揽件'},{key:'in_transit',la
 function time(s:string){return new Date(s).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'})}
 async function load(){
  loading.value=true;error.value=''
- try{order.value=await merchantApi.orderDetail(id)}
+ try{
+  order.value=await merchantApi.orderDetail(id)
+  pickupCodeInput.value = order.value.pickup_code || ''
+ }
  catch(e){error.value=e instanceof Error?e.message:'订单加载失败'}
  finally{loading.value=false}
+}
+async function verifyPickupOrder(){
+ if(!order.value||busy.value||loading.value||!canVerifyPickup.value)return
+ const code = pickupCodeInput.value.trim().toUpperCase() || order.value.pickup_code || ''
+ const accepted = await confirmDialog.value?.ask({
+   title: '确认核销自提订单',
+   description: code ? `请核对核销码 ${code} 与提货人信息，确认已完成现场自提交付？` : '确认买家已完成现场自提交付？',
+   action: '确认核销',
+ })
+ if (!accepted) return
+ busy.value=true;shippingError.value='';success.value=''
+ try{
+   await merchantApi.verifyMerchantPickupOrder(id, code || undefined)
+   await load()
+   success.value = code ? `已核销自提订单：${code}` : '已核销自提订单'
+ } catch(e){
+   shippingError.value = e instanceof Error ? e.message : '自提核销失败'
+ } finally {
+   busy.value = false
+ }
 }
 async function sendShipment(){
  if(!order.value||busy.value||loading.value||shipmentBlocked.value)return
@@ -195,8 +228,12 @@ onMounted(load)
     <div v-if="loading && !order" class="panel state-placeholder">正在加载订单…</div>
     <template v-else-if="order">
       <section class="order-status-banner" aria-label="订单当前状态">
-        <span class="order-status-emblem"><AppIcon name="truck" :size="23" /></span>
-        <div><strong>当前状态</strong><span :class="['workflow-status', order.status]">{{ orderStatusLabel(order.status) }}</span>
+        <span class="order-status-emblem"><AppIcon :name="isPickupOrder ? 'location' : 'truck'" :size="23" /></span>
+        <div>
+          <strong>当前状态</strong>
+          <span :class="['workflow-status', order.status]">{{ orderStatusLabel(order.status) }}</span>
+          <span v-if="isPickupOrder" class="order-tag pickup">本地自提</span>
+          <span v-if="paymentMethodMeta" :class="['order-tag', paymentMethodMeta.cls]">{{ paymentMethodMeta.label }}</span>
           <p>{{ order.store_name }} · {{ time(order.created_at) }}</p>
         </div>
         <div class="status-total"><span>应付金额</span><strong>{{ money(order.charge_amount) }}</strong></div>
@@ -235,8 +272,13 @@ onMounted(load)
         <dl v-else class="amounts">
           <div v-if="order.delivery_slot"><dt>商品金额</dt><dd>{{ money(order.subtotal_amount) }}</dd></div>
           <div v-if="order.delivery_slot"><dt>配送费</dt><dd>{{ money(order.delivery_fee) }}</dd></div>
+          <div v-if="order.wallet_applied_cents && order.wallet_applied_cents > 0"><dt>储值余额抵扣</dt><dd class="wallet-deduction">{{ centsMoney(order.wallet_applied_cents, true) }}</dd></div>
           <div class="total"><dt>应付金额</dt><dd>{{ money(order.charge_amount) }}</dd></div>
         </dl>
+        <p v-if="reconciliation && order.wallet_applied_cents && order.wallet_applied_cents > 0" class="wallet-note">
+          其中储值余额支付抵扣 <strong>{{ centsMoney(order.wallet_applied_cents) }}</strong>
+          <span v-if="paymentMethodMeta">（{{ paymentMethodMeta.label }}）</span>
+        </p>
         <details class="identifiers">
           <summary>查看订单编号</summary>
           <p>子订单 {{ id }}</p><p>主订单 {{ order.consumer_order_id }}</p>
@@ -248,7 +290,36 @@ onMounted(load)
       </section>
 
       <section class="panel detail-panel fulfillment-panel">
-        <header class="detail-panel-heading"><AppIcon name="truck" :size="19" /><h2>配送履约</h2></header>
+        <header class="detail-panel-heading"><AppIcon :name="isPickupOrder ? 'location' : 'truck'" :size="19" /><h2>{{ isPickupOrder ? '本地自提核销' : '配送履约' }}</h2></header>
+        <template v-if="isPickupOrder">
+          <div class="pickup-card">
+            <h3>自提点信息</h3>
+            <dl class="shipment-facts">
+              <div><dt>自提点</dt><dd><strong>{{ order.pickup_point_name || '—' }}</strong></dd></div>
+              <div v-if="order.pickup_point_address"><dt>自提地址</dt><dd>{{ order.pickup_point_address }}</dd></div>
+              <div v-if="order.pickup_hours"><dt>自提时段</dt><dd>{{ order.pickup_hours }}</dd></div>
+              <div v-if="isPaidOrder && order.pickup_code"><dt>自提核销码</dt><dd><code class="pickup-code-pill">{{ order.pickup_code }}</code></dd></div>
+              <div v-if="order.pickup_verified_at"><dt>核销时间</dt><dd>{{ time(order.pickup_verified_at) }}</dd></div>
+            </dl>
+          </div>
+          <div v-if="order.recipient" class="address">
+            <h3>提货人信息</h3><p>{{ order.recipient.name }} · {{ order.recipient.phone }}</p>
+            <p v-if="order.recipient.buyer_note" class="hint">买家备注 {{ order.recipient.buyer_note }}</p>
+          </div>
+          <form v-if="canVerifyPickup" class="action-form" @submit.prevent="verifyPickupOrder">
+            <h3>核销自提</h3>
+            <label class="form-field">核销码（选填核对）
+              <input v-model="pickupCodeInput" maxlength="32" placeholder="如 ZT-XXXXXX" :disabled="busy || loading" />
+            </label>
+            <p class="hint">核对买家提供的核销码与提货人身份后点击核销。</p>
+            <p v-if="shippingError" class="alert-error" role="alert">{{ shippingError }}</p>
+            <button class="primary-button verify-pickup-btn" :disabled="busy || loading" type="submit">{{ busy ? '核销中…' : '核销自提' }}</button>
+          </form>
+          <p v-else-if="order.status === 'awaiting_fulfillment' && shipmentBlocked" class="shipment-sync paused">
+            {{ order.items.some(item => item.fulfillment_quantity > 0) ? '售后处理中，核销已暂停。' : '所有商品均已退款，无需核销。' }}
+          </p>
+        </template>
+        <template v-else>
         <div v-if="order.recipient" class="address">
           <h3>收货信息</h3><p>{{ order.recipient.name }} · {{ order.recipient.phone }}</p>
           <p>{{ order.recipient.address }}</p><p v-if="order.recipient.buyer_note" class="hint">买家备注 {{ order.recipient.buyer_note }}</p>
@@ -301,6 +372,7 @@ onMounted(load)
           <p v-if="shippingError" class="alert-error" role="alert">{{ shippingError }}</p>
           <button class="outline-button" type="submit" :disabled="busy || loading || eventText.trim().length < 4">记录节点</button>
         </form>
+        </template>
       </section>
 
       <section class="panel detail-panel sale-panel">
@@ -381,6 +453,17 @@ onMounted(load)
 .order-status-banner { display:flex; align-items:center; gap:11px; padding:13px 16px; background:#f8f4e7; border:1px solid #ece5d3; border-radius:11px; }
 .order-status-banner strong { font-size:15px; color:#dc2430; }
 .order-status-banner .workflow-status { margin-left:9px; }
+.order-tag { display:inline-flex; align-items:center; margin-left:8px; padding:2px 8px; border-radius:999px; font-size:12px; font-weight:600; border:1px solid transparent; vertical-align:middle; }
+.order-tag.pickup { background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe; }
+.order-tag.wallet { background:#ecfdf3; color:#15803d; border-color:#bbf7d0; }
+.order-tag.wallet-mix { background:#fffbeb; color:#b45309; border-color:#fde68a; }
+.pickup-card { background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:12px 14px; margin:12px 0; }
+.pickup-card h3 { margin:0 0 8px; color:#1e40af; }
+.pickup-code-pill { font-family:ui-monospace,SFMono-Regular,monospace; font-size:14px; font-weight:700; color:#1d4ed8; background:#fff; border:1px solid #bfdbfe; padding:2px 8px; border-radius:6px; letter-spacing:0.5px; }
+.verify-pickup-btn { background:#15803d; border-color:#15803d; }
+.verify-pickup-btn:hover:not(:disabled) { background:#166534; }
+.wallet-deduction { color:#15803d; font-weight:600; }
+.wallet-note { margin:8px 0 0; padding:8px 10px; border-radius:7px; background:#ecfdf3; border:1px solid #bbf7d0; color:#15803d; font-size:12px; }
 .order-status-banner p { margin:4px 0 0; color:var(--muted); font-size:12px; }
 .order-status-emblem { display:grid; place-items:center; width:44px; height:44px; flex:none; background:#f3e5c8; color:#85542b; border-radius:9px; }
 .status-total { margin-left:auto; text-align:right; }

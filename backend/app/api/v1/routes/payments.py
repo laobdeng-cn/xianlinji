@@ -19,6 +19,7 @@ from app.services.coupons import check_first_payment
 from app.services.payment_flow import apply_verified_payment, amount_cents, is_unattempted_payment, log_unknown_notification
 from app.services.payment_status import check_pending_payment, retry_after
 from app.services.shipping_reports import ensure_reportable_payment
+from app.services.wallet_checkout import cash_payable_cents
 from app.services.wechatpay import GatewayError, WechatPay, configured
 
 
@@ -50,10 +51,9 @@ def initiate_wechat_payment(order_id: uuid.UUID, db: Db, user: Auth):
     lock_wallet(db, order.user_id)
     check_first_payment(db, order)
     ensure_reportable_payment(db, order.id)
-    try:
-        cents = amount_cents(order.total_amount)
-    except ValueError as exc:
-        raise HTTPException(409, str(exc)) from exc
+    cents = cash_payable_cents(order)
+    if cents < 1:
+        raise HTTPException(409, "订单已由储值余额全额支付，无需发起微信付款")
     # Commit the reservation marker BEFORE network I/O. If request times out,
     # the order is held for remote reconciliation and cannot release stock.
     order.payment_initiated_at = datetime.now(timezone.utc)

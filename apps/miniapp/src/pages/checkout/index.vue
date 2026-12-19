@@ -40,6 +40,113 @@
 
     <template v-else>
       <view id="checkout-address" class="address-section">
+        <view class="fulfillment-switch shopping-card" role="tablist" aria-label="收货方式">
+          <button
+            class="fulfillment-tab"
+            :class="{ active: fulfillmentMode === 'delivery' }"
+            :disabled="busy"
+            role="tab"
+            :aria-selected="fulfillmentMode === 'delivery'"
+            @tap="switchFulfillmentMode('delivery')"
+          >
+            <text class="fulfillment-tab-title">快递 / 同城配送</text>
+            <text class="fulfillment-tab-sub">送货上门</text>
+          </button>
+          <button
+            class="fulfillment-tab"
+            :class="{ active: fulfillmentMode === 'pickup' }"
+            :disabled="busy"
+            role="tab"
+            :aria-selected="fulfillmentMode === 'pickup'"
+            @tap="switchFulfillmentMode('pickup')"
+          >
+            <view class="fulfillment-tab-top">
+              <text class="fulfillment-tab-title">本地免费自提</text>
+              <text class="fulfillment-free-pill">0运费</text>
+            </view>
+            <text class="fulfillment-tab-sub">凭核销码到点提货</text>
+          </button>
+        </view>
+
+        <template v-if="fulfillmentMode === 'pickup'">
+          <view v-if="selectedPickupPoint" class="shopping-card address-card pickup-card">
+            <button
+              class="address-trigger"
+              :disabled="busy"
+              :aria-expanded="pickupPickerOpen"
+              aria-label="切换本地自提点"
+              @tap="pickupPickerOpen = !pickupPickerOpen"
+            >
+              <view class="address-mark pickup-mark"><MarketIcon name="pin" :size="32" class="address-pin" /></view>
+              <view class="address-copy">
+                <view class="recipient-row">
+                  <text class="recipient">{{ selectedPickupPoint.name }}</text>
+                  <text class="pickup-badge">自提免运费</text>
+                </view>
+                <text class="place">{{ selectedPickupPoint.district ? selectedPickupPoint.district + ' · ' : '' }}{{ selectedPickupPoint.address }}</text>
+                <text class="pickup-hours">取货时间：{{ selectedPickupPoint.pickup_hours }}</text>
+              </view>
+              <MarketIcon :name="pickupPickerOpen ? 'down' : 'chevron'" :size="24" class="address-chevron" />
+            </button>
+            <view class="pickup-contact-bar">
+              <view class="pickup-contact-field">
+                <text class="pickup-contact-label">提货人</text>
+                <input
+                  v-model="pickupContactName"
+                  class="pickup-contact-input"
+                  maxlength="40"
+                  placeholder="姓名（选填）"
+                  :disabled="busy"
+                  @focus="noteEditing = true"
+                  @blur="noteEditing = false"
+                />
+              </view>
+              <view class="pickup-contact-field">
+                <text class="pickup-contact-label">手机号</text>
+                <input
+                  v-model="pickupContactPhone"
+                  class="pickup-contact-input"
+                  maxlength="20"
+                  type="tel"
+                  placeholder="联系电话（选填）"
+                  :disabled="busy"
+                  @focus="noteEditing = true"
+                  @blur="noteEditing = false"
+                />
+              </view>
+            </view>
+          </view>
+          <view v-else class="shopping-card address-card">
+            <view class="address-trigger address-empty">
+              <view class="address-mark pickup-mark"><MarketIcon name="pin" :size="32" class="address-pin" /></view>
+              <view class="address-copy">
+                <text class="recipient">{{ pickupPoints.length ? '请选择本地自提点' : '暂无可用本地自提点' }}</text>
+                <text class="place">{{ pickupPoints.length ? '点击下方选择一个自提点即可免运费结算' : '当前暂未开放自提点，请切换为快递/同城配送' }}</text>
+              </view>
+            </view>
+          </view>
+
+          <view v-if="pickupPickerOpen && pickupPoints.length" class="shopping-card address-options" aria-label="选择本地自提点">
+            <button
+              v-for="pt in pickupPoints"
+              :key="pt.id"
+              class="address-option"
+              :class="{ picked: pt.id === selectedPickupPoint?.id }"
+              :disabled="busy"
+              :aria-pressed="pt.id === selectedPickupPoint?.id"
+              @tap="choosePickupPoint(pt.id)"
+            >
+              <view class="address-option-copy">
+                <text class="recipient">{{ pt.name }}<text v-if="pt.district"> · {{ pt.district }}</text></text>
+                <text class="place">{{ pt.address }}</text>
+                <text class="pickup-hours">{{ pt.pickup_hours }}</text>
+              </view>
+              <text v-if="pt.id === selectedPickupPoint?.id" class="address-check">✓</text>
+            </button>
+          </view>
+        </template>
+
+        <template v-else>
         <view v-if="recipient" class="shopping-card address-card">
           <button class="address-trigger" :disabled="busy" :aria-expanded="addressPickerOpen"
             aria-label="更换收货地址" @tap="addressPickerOpen = !addressPickerOpen">
@@ -81,6 +188,7 @@
             <button class="checkout-action" :disabled="busy" @tap="addressesPage">管理地址</button>
           </view>
         </view>
+        </template>
       </view>
 
       <view id="checkout-items" class="store-section">
@@ -121,8 +229,8 @@
                   <text class="delivery-label">配送方式</text>
                 </view>
                 <view class="delivery-row-right">
-                  <text class="delivery-mode">{{ card.storeQuote.mode === 'local' ? '同城预约鲜配' : card.storeQuote.mode === 'express' ? '全国冷链快递' : '商家发货' }}</text>
-                  <text class="delivery-fee">{{ card.storeQuote.free_shipping_applied ? '满额包邮 ¥0' : Number(card.storeQuote.delivery_fee) ? '¥' + yuan(card.storeQuote.delivery_fee) : '免运费' }}</text>
+                  <text class="delivery-mode">{{ card.storeQuote.mode === 'pickup' ? '本地免费自提' : card.storeQuote.mode === 'local' ? '同城预约鲜配' : card.storeQuote.mode === 'express' ? '全国冷链快递' : '商家发货' }}</text>
+                  <text class="delivery-fee">{{ card.storeQuote.mode === 'pickup' ? '自提免运费 ¥0' : card.storeQuote.free_shipping_applied ? '满额包邮 ¥0' : Number(card.storeQuote.delivery_fee) ? '¥' + yuan(card.storeQuote.delivery_fee) : '免运费' }}</text>
                 </view>
               </view>
               <text
@@ -160,7 +268,7 @@
               </view>
             </view>
 
-            <view v-else-if="card.hasChosen && recipient && quoting" class="store-delivery">
+            <view v-else-if="card.hasChosen && hasDestination && quoting" class="store-delivery">
               <view class="delivery-row">
                 <view class="delivery-row-left">
                   <MarketIcon name="truck" :size="24" />
@@ -215,7 +323,7 @@
         <button class="accept-quote-btn" @tap="acceptQuote">确认新报价</button>
       </view>
 
-      <CheckoutBenefits v-if="chosen.length" v-model:panel="offerPanel" checkout :hide-card="!recipient" :items="chosen" :store-names="storeNames"
+      <CheckoutBenefits v-if="chosen.length" v-model:panel="offerPanel" checkout :hide-card="!hasDestination" :items="chosen" :store-names="storeNames"
         :goods="displaySubtotal" :delivery="deliveryBlocked ? null : (quote?.delivery_amount ?? null)" :actual="deliveryBlocked ? null : (quote?.total_amount ?? null)"
         :coupon-id="couponId" :coupon-discount="quote?.coupon_discount || 0" :coupon-points-stackable="couponPointsStackable"
         :points="{ limit: quote?.points_limit || 0, used: quote?.points_applied || 0, disabled: busy || quoting, loading: quoting }"
@@ -227,13 +335,49 @@
         </view>
       </CheckoutBenefits>
 
+      <view v-if="chosen.length && hasDestination" class="shopping-card wallet-pay-card">
+        <view class="wallet-pay-head">
+          <view class="wallet-pay-copy">
+            <view class="wallet-pay-title-row">
+              <text class="wallet-pay-title">储值卡余额支付</text>
+              <text v-if="walletBalanceCents > 0" class="wallet-balance-pill">可用 ¥{{ yuan(walletBalanceCents / 100) }}</text>
+              <text v-else class="wallet-empty-pill">暂无余额</text>
+            </view>
+            <text v-if="useWallet && walletAppliedCents > 0 && cashPayableCents === 0" class="wallet-pay-tip ok">
+              已全额使用储值余额抵扣 ¥{{ yuan(walletAppliedCents / 100) }}，提交即成交，售后可原路退回钱包
+            </text>
+            <text v-else-if="useWallet && walletAppliedCents > 0" class="wallet-pay-tip mixed">
+              将先抵扣储值 ¥{{ yuan(walletAppliedCents / 100) }}，剩余 ¥{{ yuan(cashPayableCents / 100) }} 通过微信支付
+            </text>
+            <text v-else-if="walletBalanceCents > 0" class="wallet-pay-tip">
+              开启后优先使用储值余额结算，全额覆盖可直接成交
+            </text>
+            <text v-else class="wallet-pay-tip">
+              充值储值卡可享立赠礼金，并支持下单直接余额付款
+            </text>
+          </view>
+          <button
+            v-if="walletBalanceCents > 0"
+            class="wallet-toggle-btn"
+            :class="{ on: useWallet }"
+            :disabled="busy || quoting"
+            role="switch"
+            :aria-checked="useWallet"
+            @tap="toggleWallet"
+          >
+            {{ useWallet ? '已开启' : '使用余额' }}
+          </button>
+          <button v-else class="wallet-topup-link" :disabled="busy" @tap="openWalletTopup">去储值 ›</button>
+        </view>
+      </view>
+
       <view v-if="chosen.length" class="shopping-card summary">
         <view class="summary-head">
           <button class="summary-title-btn" @tap="offerPanel = 'details'">
             <text class="summary-title">费用明细</text>
             <MarketIcon name="settings-info" :size="24" />
           </button>
-          <view v-if="recipient && chosen.length" id="checkout-delivery">
+          <view v-if="hasDestination && chosen.length" id="checkout-delivery">
             <button class="quote-retry-link" :disabled="busy || quoting" @tap="refreshQuote">重新报价 ›</button>
           </view>
         </view>
@@ -242,8 +386,10 @@
           <text class="summary-value">¥{{ yuan(displaySubtotal) }}</text>
         </view>
         <view class="summary-row">
-          <text>配送费</text>
-          <text v-if="!deliveryBlocked && quote && quote.delivery_amount !== null" class="summary-value">¥{{ yuan(quote.delivery_amount) }}</text>
+          <text>{{ fulfillmentMode === 'pickup' ? '本地自提运费' : '配送费' }}</text>
+          <text v-if="!deliveryBlocked && quote && quote.delivery_amount !== null" class="summary-value">
+            {{ fulfillmentMode === 'pickup' ? '免运费 ¥0.00' : '¥' + yuan(quote.delivery_amount) }}
+          </text>
           <text v-else class="summary-pending">{{ pendingFeeText }}</text>
         </view>
         <view v-if="quote?.coupon_discount" class="summary-row">
@@ -254,9 +400,15 @@
           <text>积分抵扣（{{ quote.points_applied }} 积分）</text>
           <text class="summary-discount">−¥{{ yuan(quote.points_applied / 100) }}</text>
         </view>
+        <view v-if="walletAppliedCents > 0" class="summary-row">
+          <text>储值卡余额抵扣</text>
+          <text class="summary-discount">−¥{{ yuan(walletAppliedCents / 100) }}</text>
+        </view>
         <view class="summary-row summary-total">
-          <text>{{ totalLabel }}</text>
-          <text v-if="!deliveryBlocked && quote && quote.total_amount !== null" class="purchase-amount">¥{{ yuan(quote.total_amount) }}</text>
+          <text>{{ walletAppliedCents > 0 ? '现金另付' : totalLabel }}</text>
+          <text v-if="!deliveryBlocked && quote && quote.total_amount !== null" class="purchase-amount">
+            ¥{{ yuan(walletAppliedCents > 0 ? cashPayableCents / 100 : quote.total_amount) }}
+          </text>
           <text v-else class="summary-pending">{{ pendingFeeText }}</text>
         </view>
       </view>
@@ -318,6 +470,7 @@ import { promotionTokens } from '@/services/promotion'
 import { liveTokens } from '@/services/live'
 import { membershipRequiredError } from '@/services/membership'
 import InviteGateCard from '@/components/InviteGateCard.vue'
+import { fetchPublicPickupPoints, type PickupPointItem } from '@/services/p2-local'
 import {
   ConsumerApiError, createOrder, deliveryWindowLabel, fetchAddresses, fetchCheckoutQuote, fetchMe, isLoggedIn,
   newRequestId, paymentCapabilities, policyConfirmationRequired, token,
@@ -326,6 +479,13 @@ import {
 
 const preview = import.meta.env.VITE_STOREFRONT_PREVIEW === '1'
 const offerPanel = ref<BenefitsPanel>('')
+const fulfillmentMode = ref<'delivery' | 'pickup'>('delivery')
+const pickupPoints = ref<PickupPointItem[]>([])
+const pickupPointChoice = ref('')
+const pickupPickerOpen = ref(false)
+const pickupContactName = ref('')
+const pickupContactPhone = ref('')
+const useWallet = ref(false)
 const addresses = ref<Address[]>([])
 const addressChoice = ref('')
 const addressPickerOpen = ref(false)
@@ -377,6 +537,19 @@ let lastSubmission: { fingerprint: string; id: string } | undefined
 const recipient = computed(() => addressChoice.value
   ? addresses.value.find(item => item.id === addressChoice.value)
   : addresses.value.find(item => item.is_default) || addresses.value[0])
+const selectedPickupPoint = computed(() => pickupPointChoice.value
+  ? pickupPoints.value.find(pt => pt.id === pickupPointChoice.value)
+  : pickupPoints.value[0])
+const hasDestination = computed(() => fulfillmentMode.value === 'pickup' ? !!selectedPickupPoint.value : !!recipient.value)
+const walletBalanceCents = computed(() => Math.max(0, Number(quote.value?.wallet_balance_cents) || 0))
+const walletAppliedCents = computed(() => Math.max(0, Number(quote.value?.wallet_applied_cents) || 0))
+const cashPayableCents = computed(() => {
+  if (quote.value?.cash_payable_amount != null) {
+    return Math.max(0, Math.round(Number(quote.value.cash_payable_amount) * 100))
+  }
+  if (quote.value?.total_amount == null) return 0
+  return Math.max(0, Math.round(Number(quote.value.total_amount) * 100) - walletAppliedCents.value)
+})
 const chosen = computed(() => items.value.filter(item => item.availability === 'available' && selected.value?.includes(item.productId)))
 const chosenQuantity = computed(() => chosen.value.reduce((sum,item) => sum + item.quantity,0))
 const chosenSubtotal = computed(() => cartTotal(chosen.value))
@@ -403,7 +576,7 @@ const pendingDelivery = computed(() => {
   return stores?.find(store => store.delivery_issue) || stores?.find(store => store.mode === 'local' && !store.selected_slot_id)
 })
 const slotPending = computed(() => {
-  if (addressProblem.value || !recipient.value) return false
+  if (fulfillmentMode.value === 'pickup' || addressProblem.value || !recipient.value) return false
   const code = quoteProblem.value?.code
   if (code === 'slot_required' || code === 'slot_unavailable' || code === 'no_slots') return true
   const pending = pendingDelivery.value
@@ -411,7 +584,7 @@ const slotPending = computed(() => {
   return pending.delivery_issue === 'slot_unavailable'
     || (pending.mode === 'local' && (!pending.selected_slot_id || !pending.slots.length))
 })
-const deliveryBlocked = computed(() => !recipient.value
+const deliveryBlocked = computed(() => !hasDestination.value
   || !!quoteError.value
   || !!addressProblem.value
   || !!pendingDelivery.value
@@ -449,7 +622,11 @@ const recoveryLabel = computed(() => {
 
 const primaryAction = computed(() => {
   if (placedOrderId.value) return 'placed'
-  if (!recipient.value) return addresses.value.length ? 'changeAddress' : 'addAddress'
+  if (fulfillmentMode.value === 'pickup') {
+    if (!selectedPickupPoint.value) return 'choosePickup'
+  } else if (!recipient.value) {
+    return addresses.value.length ? 'changeAddress' : 'addAddress'
+  }
   if (!items.value.length) return 'browse'
   if (!chosen.value.length) return 'items'
   if (quoteError.value) return 'recover'
@@ -462,7 +639,7 @@ const primaryAction = computed(() => {
 })
 const needsQuoteReview = computed(() => primaryAction.value === 'review')
 const primaryLabels = {
-  placed:'查看待支付订单', addAddress:'添加收货地址', browse:'返回选购', items:'选择结算商品', refresh:'重新报价',
+  placed:'查看订单详情', addAddress:'添加收货地址', choosePickup:'选择自提点', browse:'返回选购', items:'选择结算商品', refresh:'重新报价',
   changeAddress:'更换地址', delivery:'查看配送说明', refreshSlots:'刷新配送时段', slots:'选择配送时段',
   review:'提交订单', submit:'提交订单', recover:'重新报价',
 }
@@ -471,6 +648,12 @@ const primaryLabel = computed(() => {
   if (quoting.value) return '报价中…'
   if (primaryAction.value === 'review') return '提交订单'
   if (primaryAction.value === 'submit' && quote.value?.total_amount != null) {
+    if (useWallet.value && walletAppliedCents.value > 0 && cashPayableCents.value === 0) {
+      return '储值全额支付 ¥' + yuan(walletAppliedCents.value / 100)
+    }
+    if (useWallet.value && walletAppliedCents.value > 0 && cashPayableCents.value > 0) {
+      return '提交订单（另付 ¥' + yuan(cashPayableCents.value / 100) + '）'
+    }
     return '提交订单 ¥' + yuan(quote.value.total_amount)
   }
   if (primaryAction.value === 'recover') return recoveryLabel.value
@@ -485,12 +668,46 @@ function displayAddress(address: Address) {
   return [...new Set([address.province, address.city, address.district]), address.detail].join(' ')
 }
 function openPaymentPreview() { uni.navigateTo({ url:paymentPreviewUrl }) }
+function openWalletTopup() { uni.navigateTo({ url: '/pages/club/wallet' }) }
+
+function switchFulfillmentMode(mode: 'delivery' | 'pickup') {
+  if (busy.value || fulfillmentMode.value === mode) return
+  fulfillmentMode.value = mode
+  addressPickerOpen.value = false
+  pickupPickerOpen.value = false
+  reviewedQuote.value = null
+  lastSubmission = undefined
+  if (mode === 'pickup' && !pickupContactName.value && recipient.value) {
+    pickupContactName.value = recipient.value.recipient_name
+    pickupContactPhone.value = recipient.value.recipient_phone
+  }
+  void loadQuote(true)
+}
+
+function choosePickupPoint(id: string) {
+  if (busy.value || loading.value || !pickupPoints.value.some(pt => pt.id === id)) return
+  pickupPickerOpen.value = false
+  if (selectedPickupPoint.value?.id === id) return
+  pickupPointChoice.value = id
+  reviewedQuote.value = null
+  lastSubmission = undefined
+  void loadQuote(true)
+}
+
+function toggleWallet() {
+  if (busy.value || quoting.value || walletBalanceCents.value <= 0) return
+  useWallet.value = !useWallet.value
+  reviewedQuote.value = null
+  lastSubmission = undefined
+  void loadQuote()
+}
 
 function checkoutDraft(): CheckoutDraft | undefined {
-  if (!recipient.value || !chosen.value.length) return
+  if (!hasDestination.value || !chosen.value.length) return
   const storeIds = new Set(chosen.value.map(item => item.storeId))
-  return {
-    address_id: recipient.value.id,
+  const base: CheckoutDraft = {
+    fulfillment_mode: fulfillmentMode.value,
+    use_wallet: useWallet.value,
     points_to_use: pointsToUse.value,
     coupon_id: couponId.value || undefined,
     items: chosen.value.map(item => ({
@@ -499,8 +716,21 @@ function checkoutDraft(): CheckoutDraft | undefined {
       quantity: item.quantity,
     }))
       .sort((left, right) => left.product_id.localeCompare(right.product_id)),
-    delivery_slots: Object.fromEntries(Object.entries(selectedSlots.value).filter(([id]) => storeIds.has(id)).sort()),
+    delivery_slots: fulfillmentMode.value === 'delivery'
+      ? Object.fromEntries(Object.entries(selectedSlots.value).filter(([id]) => storeIds.has(id)).sort())
+      : {},
   }
+  if (fulfillmentMode.value === 'pickup' && selectedPickupPoint.value) {
+    base.pickup_point_id = selectedPickupPoint.value.id
+    if (recipient.value) base.address_id = recipient.value.id
+    if (pickupContactName.value.trim()) base.pickup_contact_name = pickupContactName.value.trim()
+    if (/^\+?[0-9][0-9 -]{6,30}$/.test(pickupContactPhone.value.trim())) {
+      base.pickup_contact_phone = pickupContactPhone.value.trim()
+    }
+  } else if (recipient.value) {
+    base.address_id = recipient.value.id
+  }
+  return base
 }
 
 function checkoutErrorCode(reason: unknown) {
@@ -779,6 +1009,12 @@ function runPrimaryAction() {
   switch (primaryAction.value) {
     case 'placed': return showPlacedOrder()
     case 'addAddress': return addNewAddress()
+    case 'choosePickup':
+      if (pickupPoints.value.length) {
+        pickupPickerOpen.value = true
+        return scrollTo('#checkout-address')
+      }
+      return switchFulfillmentMode('delivery')
     case 'changeAddress': return openAddressPicker()
     case 'browse': return backToShopping()
     case 'items': return scrollTo('#checkout-items')
@@ -861,10 +1097,17 @@ async function loadCheckout() {
   void paymentCapabilities().then(result => { paymentEnabled.value = result.wechat_pay_enabled })
     .catch(() => { paymentEnabled.value = null })
   try {
-    const [lines, list, account] = await Promise.all([
-      loadItems(checkoutEntry), fetchAddresses(), access === activeToken ? activeAccount : fetchMe().then(result => result.id),
+    const [lines, list, account, pointsResp] = await Promise.all([
+      loadItems(checkoutEntry),
+      fetchAddresses(),
+      access === activeToken ? activeAccount : fetchMe().then(result => result.id),
+      fetchPublicPickupPoints().catch(() => ({ items: [] as PickupPointItem[] })),
     ])
     if (access !== token()) return
+    pickupPoints.value = pointsResp.items.filter(pt => pt.is_active !== false)
+    if (pickupPoints.value.length && !pickupPoints.value.some(pt => pt.id === pickupPointChoice.value)) {
+      pickupPointChoice.value = pickupPoints.value[0].id
+    }
     const accountChanged = !!activeAccount && activeAccount !== account
     if (accountChanged) {
       reviewedQuote.value = null
@@ -961,8 +1204,10 @@ onShow(() => {
   void loadCheckout()
 })
 
-function showPlacedOrder() {
-  const url = paymentPageUrl(placedOrderId.value)
+function showPlacedOrder(paidDirectly = false) {
+  const url = paidDirectly
+    ? '/pages/orders/detail?id=' + encodeURIComponent(placedOrderId.value)
+    : paymentPageUrl(placedOrderId.value)
   const fallback = '/pages/orders/index?created=' + encodeURIComponent(placedOrderId.value)
   uni.redirectTo({ url, fail: () => uni.reLaunch({ url:fallback }) })
 }
@@ -994,7 +1239,15 @@ async function submit() {
     })
     placedOrderId.value = result.id
     if (entry.value.mode === 'cart') void syncCart().catch(() => {})
-    showPlacedOrder()
+    const paidDirectly = result.status === 'paid'
+    if (paidDirectly) {
+      uni.showToast({
+        title: result.pickup_code ? `支付成功 · 自提码 ${result.pickup_code}` : '储值余额支付成功',
+        icon: 'success',
+        duration: 2400,
+      })
+    }
+    showPlacedOrder(paidDirectly)
   } catch (reason) {
     const gate = membershipRequiredError(reason)
     if (gate.blocked) {
@@ -2016,5 +2269,200 @@ async function submit() {
     padding: 0 10px;
     font-size: 13px;
   }
+}
+
+/* Fulfillment switch & local pickup card */
+.fulfillment-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 5px;
+  margin-bottom: 8px;
+}
+.fulfillment-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 8px 6px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #52525b;
+  line-height: 1.25;
+}
+.fulfillment-tab::after {
+  border: 0;
+}
+.fulfillment-tab.active {
+  background: #fff5f6;
+  border-color: rgba(220, 36, 48, 0.28);
+  color: #b91c1c;
+}
+.fulfillment-tab-top {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.fulfillment-tab-title {
+  font-size: 13px;
+  font-weight: 700;
+}
+.fulfillment-tab-sub {
+  font-size: 11px;
+  color: #71717a;
+}
+.fulfillment-tab.active .fulfillment-tab-sub {
+  color: #991b1b;
+}
+.fulfillment-free-pill {
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #15803d;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+}
+.pickup-card {
+  border-color: rgba(21, 128, 61, 0.22);
+  background: linear-gradient(180deg, #f6fef9 0%, #ffffff 42%);
+}
+.pickup-badge {
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: #dcfce7;
+  color: #166534;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.pickup-hours {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  color: #15803d;
+  font-weight: 500;
+}
+.pickup-contact-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 8px 12px 10px;
+  border-top: 1px dashed #e5e7eb;
+}
+.pickup-contact-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.pickup-contact-label {
+  flex: none;
+  font-size: 12px;
+  color: #6b7280;
+}
+.pickup-contact-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: #f4f4f5;
+  font-size: 12px;
+  color: #18181b;
+}
+
+/* Stored-value wallet card */
+.wallet-pay-card {
+  margin-top: 8px;
+  padding: 12px;
+}
+.wallet-pay-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.wallet-pay-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.wallet-pay-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.wallet-pay-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #18181b;
+}
+.wallet-balance-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 11px;
+  font-weight: 700;
+}
+.wallet-empty-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #f4f4f5;
+  color: #71717a;
+  font-size: 11px;
+  font-weight: 600;
+}
+.wallet-pay-tip {
+  font-size: 11.5px;
+  color: #71717a;
+  line-height: 1.4;
+}
+.wallet-pay-tip.ok {
+  color: #15803d;
+  font-weight: 600;
+}
+.wallet-pay-tip.mixed {
+  color: #b45309;
+  font-weight: 600;
+}
+.wallet-toggle-btn {
+  flex: none;
+  min-width: 78px;
+  height: 32px;
+  line-height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid #d4d4d8;
+  background: #ffffff;
+  color: #3f3f46;
+  font-size: 12px;
+  font-weight: 700;
+}
+.wallet-toggle-btn::after {
+  border: 0;
+}
+.wallet-toggle-btn.on {
+  border-color: #15803d;
+  background: #15803d;
+  color: #ffffff;
+}
+.wallet-topup-link {
+  flex: none;
+  padding: 0 8px;
+  height: 30px;
+  line-height: 30px;
+  background: transparent;
+  color: #dc2430;
+  font-size: 12px;
+  font-weight: 700;
+}
+.wallet-topup-link::after {
+  border: 0;
 }
 </style>

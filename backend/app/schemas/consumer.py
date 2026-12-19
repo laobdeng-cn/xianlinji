@@ -5,7 +5,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.schemas.delivery import DeliveryWindowOut
 
 
@@ -91,7 +91,12 @@ class OrderLineIn(BaseModel):
 
 class CheckoutQuoteIn(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
-    address_id: uuid.UUID
+    address_id: uuid.UUID | None = None
+    fulfillment_mode: Literal["delivery", "pickup"] = "delivery"
+    pickup_point_id: uuid.UUID | None = None
+    pickup_contact_name: str | None = Field(default=None, min_length=1, max_length=80)
+    pickup_contact_phone: str | None = Field(default=None, min_length=7, max_length=32, pattern=r"^\+?[0-9][0-9 -]{6,30}$")
+    use_wallet: bool = False
     points_to_use: int = Field(default=0, ge=0, le=100000, strict=True)
     coupon_id: uuid.UUID | None = None
     items: list[OrderLineIn] = Field(min_length=1, max_length=30)
@@ -104,6 +109,14 @@ class CheckoutQuoteIn(BaseModel):
         if len(ids) != len(set(ids)):
             raise ValueError("同一商品不得重复提交，请先合并购物车数量")
         return value
+
+    @model_validator(mode="after")
+    def validate_fulfillment_destination(self):
+        if self.fulfillment_mode == "delivery" and self.address_id is None:
+            raise ValueError("快递或同城配送必须选择收货地址")
+        if self.fulfillment_mode == "pickup" and self.pickup_point_id is None:
+            raise ValueError("本地自提必须选择自提点")
+        return self
 
 
 class CreateOrderIn(CheckoutQuoteIn):
@@ -255,13 +268,21 @@ class OrderOut(BaseModel):
     total_amount: Decimal
     points_applied: int = 0
     coupon_discount: int = 0
+    wallet_applied_cents: int = 0
+    cash_payable_amount: Decimal | None = None
     created_at: datetime
     expires_at: datetime
     paid_at: datetime | None = None
-    payment_method: Literal["wechat"] | None = None
+    payment_method: Literal["wechat", "wallet", "wallet_wechat"] | None = None
     payment_pending_confirmation: bool = False
     payment_requires_review: bool = False
     refund_amount: Decimal | None = None
+    fulfillment_mode: Literal["delivery", "pickup"] = "delivery"
+    pickup_point_name: str | None = None
+    pickup_point_address: str | None = None
+    pickup_hours: str | None = None
+    pickup_code: str | None = None
+    pickup_verified_at: datetime | None = None
     recipient_name: str
     recipient_phone: str
     address_text: str

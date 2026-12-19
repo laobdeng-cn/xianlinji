@@ -64,8 +64,17 @@ export interface AfterSaleRequest {
 }
 export interface DeliveryWindow { id: string; starts_at: string; ends_at: string }
 export type CheckoutDeliveryIssue = 'address_out_of_range' | 'slot_unavailable' | 'no_slots' | 'delivery_paused'
+export interface PickupPointBrief {
+  id: string
+  name: string
+  district: string
+  address: string
+  pickup_hours: string
+  contact_name: string
+  contact_phone: string
+}
 export interface StoreQuote {
-  store_id: string; store_name: string; mode: 'local' | 'legacy' | 'express'
+  store_id: string; store_name: string; mode: 'local' | 'legacy' | 'express' | 'pickup'
   subtotal_amount: string; delivery_fee: string; slots: DeliveryWindow[]
   free_shipping_threshold?: string | null
   free_shipping_applied?: boolean
@@ -80,9 +89,20 @@ export interface CheckoutQuote {
   points_limit?: number; points_applied?: number
   coupon_discount?: number; coupon_id?: string | null
   coupon_points_stackable?: boolean
+  wallet_balance_cents?: number
+  wallet_applied_cents?: number
+  cash_payable_amount?: string | null
+  fulfillment_mode?: 'delivery' | 'pickup'
+  pickup_point?: PickupPointBrief | null
 }
 export interface CheckoutDraft {
-  address_id: string; items: { product_id: string; spec_id?: string | null; quantity: number }[]
+  address_id?: string | null
+  fulfillment_mode?: 'delivery' | 'pickup'
+  pickup_point_id?: string | null
+  pickup_contact_name?: string
+  pickup_contact_phone?: string
+  use_wallet?: boolean
+  items: { product_id: string; spec_id?: string | null; quantity: number }[]
   delivery_slots?: Record<string, string>
   points_to_use?: number
   coupon_id?: string
@@ -127,13 +147,21 @@ export interface ConsumerOrder {
   total_amount: string
   points_applied?: number
   coupon_discount?: number
+  wallet_applied_cents?: number
+  cash_payable_amount?: string | null
   created_at: string
   expires_at: string
   paid_at?: string | null
-  payment_method?: 'wechat' | null
+  payment_method?: 'wechat' | 'wallet' | 'wallet_wechat' | null
   payment_pending_confirmation?: boolean
   payment_requires_review?: boolean
   refund_amount?: string | null
+  fulfillment_mode?: 'delivery' | 'pickup'
+  pickup_point_name?: string | null
+  pickup_point_address?: string | null
+  pickup_hours?: string | null
+  pickup_code?: string | null
+  pickup_verified_at?: string | null
   recipient_name: string
   recipient_phone: string
   address_text: string

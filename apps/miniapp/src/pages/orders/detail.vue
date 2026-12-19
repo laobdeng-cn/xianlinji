@@ -79,8 +79,30 @@
         <text class="notice-retry" @tap="load">重试 ›</text>
       </view>
 
-      <!-- 卡片 2：收货地址卡片 -->
-      <button class="address-panel surface-card" aria-label="查看收货信息" @tap="showAddress">
+      <!-- 卡片 2：本地免费自提核销卡 / 收货地址卡片 -->
+      <view v-if="order.fulfillment_mode === 'pickup'" class="pickup-voucher-card surface-card">
+        <view class="pickup-voucher-head">
+          <view class="pickup-voucher-title-row">
+            <text class="pickup-voucher-tag">本地免费自提</text>
+            <text class="pickup-voucher-state" :class="{ verified: !!order.pickup_verified_at }">
+              {{ order.pickup_verified_at ? '已核销提货' : order.status === 'paid' ? '待到点核销' : '付款后凭码提货' }}
+            </text>
+          </view>
+          <text class="pickup-voucher-point">{{ order.pickup_point_name || '本地自提点' }}</text>
+          <text v-if="order.pickup_point_address" class="pickup-voucher-addr">{{ order.pickup_point_address }}</text>
+          <text v-if="order.pickup_hours" class="pickup-voucher-hours">取货时间：{{ order.pickup_hours }}</text>
+          <text class="pickup-voucher-contact">提货人：{{ order.recipient_name }} · {{ maskedPhone }}</text>
+          <text v-if="order.buyer_note" class="buyer-note">买家留言：{{ order.buyer_note }}</text>
+        </view>
+        <view v-if="order.pickup_code" class="pickup-code-box">
+          <view class="pickup-code-copy">
+            <text class="pickup-code-label">自提核销码</text>
+            <text selectable class="pickup-code-val">{{ order.pickup_code }}</text>
+          </view>
+          <button class="copy-pill" aria-label="复制自提核销码" @tap="copy(order.pickup_code)">复制核销码</button>
+        </view>
+      </view>
+      <button v-else class="address-panel surface-card" aria-label="查看收货信息" @tap="showAddress">
         <image class="addr-pin" src="/static/storefront/icons/region-pin-red.svg" mode="aspectFit" aria-hidden="true" />
         <view class="address-info">
           <view class="address-head">
@@ -188,7 +210,7 @@
             <view v-if="sale.refund" class="refund-progress">
               <text class="refund-progress-title">{{ refundState(sale.refund.status) }}</text>
               <text selectable class="mono-text">退款单号 {{ sale.refund.out_refund_no }}</text>
-              <text v-if="sale.refund.verified_at">微信确认 {{ time(sale.refund.verified_at) }}</text>
+              <text v-if="sale.refund.verified_at">{{ order.payment_method === 'wallet' ? '储值原路退回到账' : '微信确认' }} {{ time(sale.refund.verified_at) }}</text>
               <text v-if="sale.refund.exception_code" class="refund-warning">平台正在核查退款</text>
             </view>
             <view v-for="step in sale.events" :key="step.id" class="sale-history">
@@ -253,13 +275,17 @@
           <text class="sum-key">积分抵扣（{{ order.points_applied }} 积分）</text>
           <text class="sum-val accent">-¥{{ yuan(order.points_applied / 100) }}</text>
         </view>
+        <view v-if="order.wallet_applied_cents" class="summary-row">
+          <text class="sum-key">储值余额抵扣</text>
+          <text class="sum-val accent">-¥{{ yuan(order.wallet_applied_cents / 100) }}</text>
+        </view>
         <view v-if="refundAmount > 0" class="summary-row">
           <text class="sum-key">已退款</text>
           <text class="sum-val accent">-¥{{ yuan(refundAmount) }}</text>
         </view>
         <view class="summary-total">
-          <text class="total-label">{{ order.status === 'paid' ? '实付金额' : order.status === 'pending_payment' ? '应付金额' : '订单金额' }}</text>
-          <text class="total-amount">¥{{ yuan(order.total_amount) }}</text>
+          <text class="total-label">{{ order.status === 'paid' ? '订单实付' : order.status === 'pending_payment' ? (order.wallet_applied_cents ? '剩余现金应付' : '应付金额') : '订单金额' }}</text>
+          <text class="total-amount">¥{{ yuan(order.status === 'pending_payment' && order.cash_payable_amount != null ? order.cash_payable_amount : order.total_amount) }}</text>
         </view>
         <view v-if="refundAmount > 0" class="summary-row refund-net">
           <text class="sum-key">扣除退款后</text>
@@ -281,7 +307,14 @@
         </view>
         <view class="order-meta"><text class="meta-key">下单时间</text><text class="meta-val mono-text">{{ time(order.created_at) }}</text></view>
         <view v-if="order.paid_at" class="order-meta"><text class="meta-key">付款时间</text><text class="meta-val mono-text">{{ time(order.paid_at) }}</text></view>
-        <view v-if="order.payment_method === 'wechat'" class="order-meta"><text class="meta-key">支付方式</text><text class="meta-val">微信支付</text></view>
+        <view v-if="order.payment_method" class="order-meta">
+          <text class="meta-key">支付方式</text>
+          <text class="meta-val">{{ order.payment_method === 'wallet' ? '储值卡余额支付' : order.payment_method === 'wallet_wechat' ? '储值余额 + 微信支付' : '微信支付' }}</text>
+        </view>
+        <view v-if="order.fulfillment_mode === 'pickup'" class="order-meta">
+          <text class="meta-key">履约方式</text>
+          <text class="meta-val">本地免费自提（{{ order.pickup_point_name || '自提点' }}）</text>
+        </view>
       </view>
     </view>
 

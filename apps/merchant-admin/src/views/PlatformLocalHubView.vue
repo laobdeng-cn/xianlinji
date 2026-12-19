@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import ActionConfirmDialog from '../components/ActionConfirmDialog.vue'
+import { money } from '../api/catalog'
 import {
   p2LocalApi,
   type GroupDeliveryMode,
@@ -9,6 +10,7 @@ import {
   type PickupPoint,
   type PickupReservation,
   type PickupReservationStatus,
+  type PlatformPickupOrder,
   type PlatformReferralOverview,
   type Product,
   type Store,
@@ -24,6 +26,7 @@ const confirmDialog = ref<InstanceType<typeof ActionConfirmDialog> | null>(null)
 
 const pickupPoints = ref<PickupPoint[]>([])
 const reservations = ref<PickupReservation[]>([])
+const pickupOrders = ref<PlatformPickupOrder[]>([])
 const inquiries = ref<GroupProcurementInquiry[]>([])
 const referralOverview = ref<PlatformReferralOverview>({
   total_active_members: 0,
@@ -36,6 +39,10 @@ const stores = ref<Store[]>([])
 const products = ref<Product[]>([])
 
 // Filters
+const quickVerifyCode = ref('')
+const verifyingCode = ref(false)
+const pickupOrderKeyword = ref('')
+const pickupOrderStatusFilter = ref<'all' | 'awaiting_fulfillment' | 'completed'>('all')
 const resKeyword = ref('')
 const resStatusFilter = ref<'all' | PickupReservationStatus>('all')
 const inqKeyword = ref('')
@@ -114,9 +121,67 @@ const pendingReservationCount = computed(() =>
   reservations.value.filter(r => r.status === 'reserved').length,
 )
 
+const pendingPickupOrderCount = computed(() =>
+  pickupOrders.value.filter(o => o.status === 'awaiting_fulfillment' && !o.pickup_verified_at).length,
+)
+
 const pendingInquiryCount = computed(() =>
   inquiries.value.filter(i => i.status === 'pending').length,
 )
+
+function pickupOrderRecipientName(row: PlatformPickupOrder): string {
+  return row.recipient?.name || row.recipient_name || row.contact_name || '—'
+}
+
+function pickupOrderRecipientPhone(row: PlatformPickupOrder): string {
+  return row.recipient?.phone || row.recipient_phone || row.contact_phone || ''
+}
+
+function pickupOrderAmountText(row: PlatformPickupOrder): string {
+  return money(row.charge_amount ?? row.total_amount ?? row.charge_yuan ?? '0.00')
+}
+
+function walletYuanText(cents?: number): string {
+  const safe = Math.max(0, Math.round(Number(cents) || 0))
+  return money(`${Math.floor(safe / 100)}.${String(safe % 100).padStart(2, '0')}`)
+}
+
+function pickupOrderPaymentLabel(method?: PlatformPickupOrder['payment_method']): string {
+  if (method === 'wallet') return '储值余额支付'
+  if (method === 'wallet_wechat') return '储值+微信'
+  if (method === 'wechat') return '微信支付'
+  return ''
+}
+
+function pickupOrderStatusMeta(row: PlatformPickupOrder): { label: string; cls: string } {
+  if (row.pickup_verified_at || row.status === 'completed') return { label: '已核销', cls: 'ok' }
+  if (row.status === 'awaiting_fulfillment') return { label: '待核销', cls: 'warn' }
+  if (row.status === 'pending_payment') return { label: '待支付', cls: 'muted' }
+  if (row.status === 'cancelled') return { label: '已取消', cls: 'muted' }
+  if (row.status === 'expired') return { label: '已超时', cls: 'muted' }
+  return { label: row.status, cls: 'muted' }
+}
+
+function canVerifyPickupOrder(row: PlatformPickupOrder): boolean {
+  return row.status === 'awaiting_fulfillment' && !row.pickup_verified_at && Boolean(row.pickup_code)
+}
+
+const filteredPickupOrders = computed(() => {
+  const q = pickupOrderKeyword.value.trim().toUpperCase()
+  return pickupOrders.value.filter(row => {
+    if (pickupOrderStatusFilter.value === 'awaiting_fulfillment' && !(row.status === 'awaiting_fulfillment' && !row.pickup_verified_at)) return false
+    if (pickupOrderStatusFilter.value === 'completed' && !(row.pickup_verified_at || row.status === 'completed')) return false
+    if (!q) return true
+    return (
+      (row.pickup_code || '').toUpperCase().includes(q) ||
+      (row.pickup_point_name || '').toUpperCase().includes(q) ||
+      row.store_name.toUpperCase().includes(q) ||
+      pickupOrderRecipientName(row).toUpperCase().includes(q) ||
+      pickupOrderRecipientPhone(row).toUpperCase().includes(q) ||
+      row.id.toUpperCase().includes(q)
+    )
+  })
+})
 
 const filteredReservations = computed(() => {
   const q = resKeyword.value.trim().toUpperCase()
@@ -198,9 +263,10 @@ async function copyText(text: string, label = '卡号') {
 async function loadAll() {
   loading.value = true
   try {
-    const [ptRes, rvRes, inqRes, refRes, storeRes, prodRes] = await Promise.all([
+    const [ptRes, rvRes, poRes, inqRes, refRes, storeRes, prodRes] = await Promise.all([
       p2LocalApi.listPickupPoints(),
       p2LocalApi.listPickupReservations(),
+      p2LocalApi.listPlatformPickupOrders().catch(() => ({ items: [] as PlatformPickupOrder[] })),
       p2LocalApi.listGroupInquiries(),
       p2LocalApi.getReferralOverview(),
       p2LocalApi.listStores().catch(() => ({ items: [] as Store[], total: 0, limit: 100, offset: 0 })),
@@ -208,6 +274,7 @@ async function loadAll() {
     ])
     pickupPoints.value = ptRes.items
     reservations.value = rvRes.items
+    pickupOrders.value = poRes.items
     inquiries.value = inqRes.items
     referralOverview.value = refRes
     stores.value = storeRes.items
@@ -344,6 +411,44 @@ async function verifyReservation(row: PickupReservation) {
   }
 }
 
+async function submitQuickVerify() {
+  const code = quickVerifyCode.value.trim().toUpperCase()
+  if (!code || verifyingCode.value) return
+  verifyingCode.value = true
+  try {
+    const res = await p2LocalApi.verifyPickupByCode(code)
+    quickVerifyCode.value = ''
+    const kindHint = res.kind === 'reservation' ? '自提预约单' : res.kind === 'order' ? '结算自提订单' : '核销码'
+    pushToast(res.message || `${kindHint}核销成功：${res.pickup_code || code}`, 'success')
+    await loadAll()
+  } catch (err) {
+    pushToast(err instanceof Error ? err.message : '核销码核销失败，请确认核销码是否正确', 'error')
+  } finally {
+    verifyingCode.value = false
+  }
+}
+
+async function verifyPickupOrderRow(row: PlatformPickupOrder) {
+  if (!row.pickup_code || verifyingCode.value) return
+  const accepted = await confirmDialog.value?.ask({
+    title: '确认核销结算自提订单',
+    description: `请核对核销码 ${row.pickup_code}（${pickupOrderRecipientName(row)} · ${row.store_name} · ${pickupOrderAmountText(row)}）。确认已完成现场提货？`,
+    action: '确认核销',
+    destructive: false,
+  })
+  if (!accepted) return
+  verifyingCode.value = true
+  try {
+    const res = await p2LocalApi.verifyPickupByCode(row.pickup_code)
+    pushToast(res.message || `自提订单核销成功：${row.pickup_code}`, 'success')
+    await loadAll()
+  } catch (err) {
+    pushToast(err instanceof Error ? err.message : '自提订单核销失败', 'error')
+  } finally {
+    verifyingCode.value = false
+  }
+}
+
 // ---------- P2-2 Handlers ----------
 function openEditInquiry(row: GroupProcurementInquiry) {
   editingInquiry.value = {
@@ -446,7 +551,7 @@ onMounted(loadAll)
 
     <div class="tab-bar" role="tablist" aria-label="本地熟人私域管理模块">
       <button type="button" role="tab" class="tab-btn" :aria-selected="tab === 'pickup'" :class="{ active: tab === 'pickup' }" @click="tab = 'pickup'">
-        定点自提与核销（{{ pendingReservationCount }} 待核销）
+        定点自提与核销（{{ pendingReservationCount + pendingPickupOrderCount }} 待核销）
       </button>
       <button type="button" role="tab" class="tab-btn" :aria-selected="tab === 'group'" :class="{ active: tab === 'group' }" @click="tab = 'group'">
         单位集采与一键发卡（{{ pendingInquiryCount }} 待报价）
@@ -458,6 +563,26 @@ onMounted(loadAll)
 
     <!-- Tab 1: Local pickup points & reservation verification -->
     <template v-if="tab === 'pickup'">
+      <section class="panel quick-verify-panel" aria-label="快捷核销码核销">
+        <div class="quick-verify-copy">
+          <h2>快捷核销码核销</h2>
+          <span class="muted">兼容自提预约单与结算自提订单，输入 ZT-XXXXXX 一键核销</span>
+        </div>
+        <form class="quick-verify-form" @submit.prevent="submitQuickVerify">
+          <input
+            v-model="quickVerifyCode"
+            class="filter-input quick-verify-input"
+            maxlength="32"
+            placeholder="输入核销码，如 ZT-XXXXXX"
+            aria-label="快捷核销码"
+            :disabled="verifyingCode"
+          />
+          <button type="submit" class="btn-primary" :disabled="verifyingCode || !quickVerifyCode.trim()">
+            {{ verifyingCode ? '核销中…' : '一键核销' }}
+          </button>
+        </form>
+      </section>
+
       <section class="panel">
         <div class="panel-head">
           <h2>新增本地自提点</h2>
@@ -562,6 +687,98 @@ onMounted(loadAll)
                       {{ row.is_active ? '停用' : '启用' }}
                     </button>
                   </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>结算自提订单（{{ pickupOrders.length }}）</h2>
+          <div class="filter-bar">
+            <input v-model="pickupOrderKeyword" class="filter-input" placeholder="搜核销码 / 门店 / 提货人 / 手机号 / 订单号" />
+            <select v-model="pickupOrderStatusFilter" class="filter-select" aria-label="筛选自提订单状态">
+              <option value="all">全部状态</option>
+              <option value="awaiting_fulfillment">待核销</option>
+              <option value="completed">已核销</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table pickup-order-table">
+            <colgroup>
+              <col style="width: 15%" />
+              <col style="width: 17%" />
+              <col style="width: 13%" />
+              <col style="width: 16%" />
+              <col style="width: 15%" />
+              <col style="width: 12%" />
+              <col style="width: 12%" />
+            </colgroup>
+            <thead>
+              <tr>
+                <th>核销码</th>
+                <th>自提点</th>
+                <th>提货人</th>
+                <th>门店</th>
+                <th>金额 / 储值抵扣</th>
+                <th class="center">订单状态</th>
+                <th class="right">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="!filteredPickupOrders.length">
+                <td colspan="7" class="empty-cell">{{ pickupOrders.length ? '当前筛选条件下无匹配结算自提订单。' : '暂无结算自提订单。' }}</td>
+              </tr>
+              <tr v-for="row in filteredPickupOrders" :key="row.id">
+                <td class="pickup-wrap">
+                  <div v-if="row.pickup_code" class="code-cell code-cell-wrap">
+                    <span class="mono-code">{{ row.pickup_code }}</span>
+                    <button type="button" class="copy-mini" @click="copyText(row.pickup_code, '核销码')">复制</button>
+                  </div>
+                  <span v-else class="muted">待支付生成</span>
+                </td>
+                <td class="pickup-wrap">
+                  <strong class="cell-title">{{ row.pickup_point_name || '—' }}</strong>
+                  <div v-if="row.pickup_hours" class="cell-sub">{{ row.pickup_hours }}</div>
+                  <div v-else-if="row.pickup_point_address" class="cell-sub">{{ row.pickup_point_address }}</div>
+                </td>
+                <td class="pickup-wrap">
+                  <div>{{ pickupOrderRecipientName(row) }}</div>
+                  <div v-if="pickupOrderRecipientPhone(row)" class="cell-sub">{{ pickupOrderRecipientPhone(row) }}</div>
+                </td>
+                <td class="pickup-wrap">
+                  <strong class="cell-title">{{ row.store_name }}</strong>
+                  <div class="cell-sub">单号 {{ row.id.slice(0, 8) }} · {{ fmtTime(row.created_at) }}</div>
+                </td>
+                <td class="pickup-wrap">
+                  <strong>{{ pickupOrderAmountText(row) }}</strong>
+                  <div v-if="row.wallet_applied_cents && row.wallet_applied_cents > 0" class="cell-sub wallet-sub">
+                    储值抵扣 {{ walletYuanText(row.wallet_applied_cents) }}
+                  </div>
+                  <div v-if="pickupOrderPaymentLabel(row.payment_method)" class="cell-sub">
+                    <span class="pay-mini-tag" :class="row.payment_method">{{ pickupOrderPaymentLabel(row.payment_method) }}</span>
+                  </div>
+                </td>
+                <td class="center pickup-wrap">
+                  <span class="status-pill" :class="pickupOrderStatusMeta(row).cls">
+                    {{ pickupOrderStatusMeta(row).label }}
+                  </span>
+                  <div v-if="row.pickup_verified_at" class="cell-sub">{{ fmtTime(row.pickup_verified_at) }}</div>
+                </td>
+                <td class="right pickup-wrap">
+                  <button
+                    v-if="canVerifyPickupOrder(row)"
+                    type="button"
+                    class="btn-link strong"
+                    :disabled="verifyingCode"
+                    @click="verifyPickupOrderRow(row)"
+                  >
+                    一键核销
+                  </button>
+                  <span v-else class="muted">—</span>
                 </td>
               </tr>
             </tbody>
@@ -947,6 +1164,20 @@ onMounted(loadAll)
 .tab-btn.active { background: #dc2430; border-color: #dc2430; color: #fff; }
 .panel { background: #fff; border: 1px solid #eceef2; border-radius: 16px; padding: 18px 20px; min-width: 0; }
 .latest-panel { border: 1px dashed #fca5a5; background: #fff7f7; }
+.quick-verify-panel { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; border-color: #fecaca; background: #fff7f7; }
+.quick-verify-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 260px; }
+.quick-verify-copy h2 { margin: 0; font-size: 16px; }
+.quick-verify-form { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.quick-verify-input { width: 240px; font-family: ui-monospace, SFMono-Regular, monospace; letter-spacing: 0.4px; }
+.pickup-order-table { table-layout: fixed; width: 100%; }
+.pickup-order-table th, .pickup-order-table td { white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
+.pickup-order-table th.right, .pickup-order-table td.right { white-space: normal; }
+.pickup-wrap { white-space: normal !important; overflow-wrap: anywhere; word-break: break-word; }
+.code-cell-wrap { flex-wrap: wrap; white-space: normal; }
+.wallet-sub { color: #15803d; font-weight: 500; }
+.pay-mini-tag { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #f3f4f6; color: #374151; }
+.pay-mini-tag.wallet { background: #ecfdf3; color: #15803d; }
+.pay-mini-tag.wallet_wechat { background: #fffbeb; color: #b45309; }
 .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
 .panel-head h2 { margin: 0; font-size: 16px; }
 

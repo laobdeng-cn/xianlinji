@@ -71,6 +71,8 @@ export interface AfterSaleRequest {
   scope: 'items' | 'whole_order'; items: AfterSaleItem[]
   review_note: string | null; reviewed_at: string | null
   events: AfterSaleHistory[]; refund: RefundView | null; funds_settled: boolean; notice: string
+  payment_method?: 'wechat' | 'wallet' | 'wallet_wechat' | null
+  wallet_applied_cents?: number
 }
 export interface MerchantCouponCampaign {
   id: string
@@ -145,6 +147,14 @@ export interface MerchantOrder {
   shipping_carrier: string | null; shipping_tracking: string | null
   shipped_at: string | null; completed_at: string | null
   shipment_reminded_at?: string | null; receipt_due_at?: string | null
+  fulfillment_mode?: 'delivery' | 'pickup'
+  pickup_point_name?: string | null
+  pickup_point_address?: string | null
+  pickup_hours?: string | null
+  pickup_code?: string | null
+  pickup_verified_at?: string | null
+  wallet_applied_cents?: number
+  payment_method?: 'wechat' | 'wallet' | 'wallet_wechat' | null
   live_sources?: LiveSource[]
   wechat_shipping_enabled: boolean
   wechat_shipping: { status: MerchantShippingStatus; synced_at: string | null }
@@ -358,4 +368,9 @@ export const merchantApi = {
   shipOrder: (id: string, carrier: string, tracking_number?: string, shipping_provider_code?: string, batches?: ShipmentBatches) => request<MerchantOrder>(`/orders/${id}/ship`, {
     method: "POST", body: JSON.stringify({ carrier, tracking_number, shipping_provider_code, batches }),
   }),
+  verifyMerchantPickupOrder: (orderId: string, pickupCode?: string) =>
+    request<MerchantOrder>(`/orders/${encodeURIComponent(orderId)}/verify-pickup`, {
+      method: 'POST',
+      body: JSON.stringify(pickupCode?.trim() ? { pickup_code: pickupCode.trim().toUpperCase() } : {}),
+    }),
 }

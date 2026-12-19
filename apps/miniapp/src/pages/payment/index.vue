@@ -95,14 +95,19 @@
             </view>
           </view>
 
+          <view v-if="order.wallet_applied_cents" class="fee-row">
+            <text class="fee-label">储值余额已抵扣</text>
+            <text class="fee-value">-¥{{ yuan(order.wallet_applied_cents / 100) }}</text>
+          </view>
+
           <view class="card-divider" />
 
           <view class="total-row">
-            <text class="total-label">需支付</text>
+            <text class="total-label">{{ order.wallet_applied_cents ? '剩余需微信支付' : '需支付' }}</text>
             <view class="price-inline price-inline--total">
               <text class="total-symbol">¥</text>
-              <text class="total-whole">{{ splitMoney(order.total_amount).whole }}</text>
-              <text class="total-frac">{{ splitMoney(order.total_amount).frac }}</text>
+              <text class="total-whole">{{ splitMoney(order.cash_payable_amount ?? order.total_amount).whole }}</text>
+              <text class="total-frac">{{ splitMoney(order.cash_payable_amount ?? order.total_amount).frac }}</text>
             </view>
           </view>
         </view>
@@ -141,7 +146,7 @@
 
         <view class="pay-cta-wrap">
           <button class="pay-btn-primary" :disabled="!canPay" @tap="pay">
-            立即支付 ¥{{ yuan(order.total_amount) }}
+            立即支付 ¥{{ yuan(order.cash_payable_amount ?? order.total_amount) }}
           </button>
         </view>
 
@@ -287,7 +292,7 @@
             {{ demo ? '返回首页' : '查看订单' }}
           </button>
           <button v-else-if="canPay" class="pay-btn-primary" @tap="phase = 'method'">
-            {{ status === 'failure' ? '重新支付' : '继续支付' }} ¥{{ yuan(order.total_amount) }}
+            {{ status === 'failure' ? '重新支付' : '继续支付' }} ¥{{ yuan(order.cash_payable_amount ?? order.total_amount) }}
           </button>
           <button v-else-if="!demo && order.status === 'pending_payment'" class="pay-btn-primary" disabled>
             {{ capabilityUnknown ? '暂无法确认支付能力' : !enabled ? '当前环境暂未开通微信支付' : '请在微信小程序内完成支付' }}

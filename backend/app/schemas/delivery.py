@@ -72,10 +72,21 @@ class QuoteLineOut(BaseModel):
     unit_price: Decimal
 
 
+class PickupPointBriefOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    name: str
+    district: str
+    address: str
+    pickup_hours: str
+    contact_name: str
+    contact_phone: str
+
+
 class StoreQuoteOut(BaseModel):
     store_id: UUID
     store_name: str
-    mode: Literal["legacy", "local", "express"]
+    mode: Literal["legacy", "local", "express", "pickup"]
     subtotal_amount: Decimal
     points_discount: int = 0
     coupon_discount: int = 0
@@ -98,5 +109,10 @@ class CheckoutQuoteOut(BaseModel):
     points_applied: int = 0
     coupon_discount: int = 0
     coupon_id: UUID | None = None
+    wallet_balance_cents: int = 0
+    wallet_applied_cents: int = 0
+    cash_payable_amount: Decimal | None = None
+    fulfillment_mode: Literal["delivery", "pickup"] = "delivery"
+    pickup_point: PickupPointBriefOut | None = None
     quote_token: str | None = None
     expires_at: datetime | None = None

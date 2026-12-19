@@ -16,6 +16,8 @@ export interface RefundQueueRow {
   request_id:string;merchant_order_id:string;store_name:string;requested_amount:string
   reviewed_at:string|null;refund:RefundView|null
   items: AfterSaleItem[]
+  payment_method?: 'wechat' | 'wallet' | 'wallet_wechat' | null
+  wallet_applied_cents?: number
 }
 export interface RefundQueue {items:RefundQueueRow[];total:number;limit:number;offset:number}
 export interface RefundSubmit {refund:RefundView;note:string}

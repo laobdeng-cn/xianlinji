@@ -21,28 +21,37 @@ from app.models.payment_notification import PaymentNotification
 from app.models.product import Product, ProductSpec
 from app.models.refund import RefundEvent, RefundRecord
 from app.models.store import Store
+from app.models.user import User
 from app.schemas.consumer import CheckoutQuoteIn, CreateOrderIn
-from app.schemas.delivery import CheckoutQuoteOut
+from app.schemas.delivery import CheckoutQuoteOut, PickupPointBriefOut, QuoteLineOut, StoreQuoteOut
 from app.services.after_sales import confirmed_refund
-from app.services.affiliate import eligible_attributions, save_attribution
+from app.services.affiliate import accrue_order_commission, eligible_attributions, save_attribution
 from app.services.catalog import product_catalog, public_product_conditions
 from app.services.checkout_errors import CheckoutError
 from app.services.consumer_inbox import order_message
-from app.services.consumer_points import cash_for_points, checkout_points, coupon_points_stackable, lock_wallet, reserve_points, restore_points
+from app.services.consumer_points import cash_for_points, checkout_points, coupon_points_stackable, lock_wallet, record_redemption, reserve_points, restore_points
 from app.services.coupons import checkout_coupon, finish_coupon, hold_coupon
 from app.services.delivery import (
-    ORDER_HOLD, QUOTE_TTL, CartStore, evaluate_delivery, lock_delivery_stores, quote_amounts, quote_digest, sign_quote, utc_now, verify_quote,
+    ORDER_HOLD, QUOTE_TTL, ZERO, CartStore, evaluate_delivery, lock_delivery_stores, quote_amounts, quote_digest, sign_quote, utc_now, verify_quote,
 )
 from app.services.live import order_live_sources
 from app.services.order_followup import after_sale_count, after_sale_history, after_sale_options, logistics_history
 from app.services.payment_flow import is_unattempted_payment, requires_manual_payment_review
 from app.services.product_trace import packed_batches
 from app.services.shipping_reports import ensure_reportable_checkout
+from app.services.wallet_checkout import (
+    cash_payable_cents,
+    deduct_wallet_for_order,
+    generate_order_pickup_code,
+    get_wallet_balance_cents,
+    resolve_active_pickup_point,
+    restore_wallet_for_order,
+)
 
 
 def fingerprint(payload: CreateOrderIn) -> str:
     data = {
-        "address_id": str(payload.address_id),
+        "address_id": str(payload.address_id) if payload.address_id else None,
         "buyer_note": payload.buyer_note or "",
         "items": sorted((str(row.product_id), str(row.spec_id) if row.spec_id else None, row.quantity) for row in payload.items),
     }
@@ -54,6 +63,16 @@ def fingerprint(payload: CreateOrderIn) -> str:
         data["points_to_use"] = payload.points_to_use
     if payload.coupon_id:
         data["coupon_id"] = str(payload.coupon_id)
+    if payload.fulfillment_mode != "delivery":
+        data["fulfillment_mode"] = payload.fulfillment_mode
+    if payload.pickup_point_id:
+        data["pickup_point_id"] = str(payload.pickup_point_id)
+    if payload.pickup_contact_name:
+        data["pickup_contact_name"] = payload.pickup_contact_name
+    if payload.pickup_contact_phone:
+        data["pickup_contact_phone"] = payload.pickup_contact_phone
+    if payload.use_wallet:
+        data["use_wallet"] = True
     return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -330,18 +349,40 @@ def snapshots(db: Session, orders: list[ConsumerOrder], *, history_limit: int = 
             and order.payment_exception is None
             and order.id not in notified_orders
         )
+        wallet_cents = int(order.wallet_applied_cents or 0)
+        cash_payable = Decimal(cash_payable_cents(order)) / Decimal("100")
+        if order.wx_transaction_id and wallet_cents > 0:
+            payment_method = "wallet_wechat"
+        elif order.wx_transaction_id:
+            payment_method = "wechat"
+        elif order.status == "paid" and wallet_cents > 0:
+            payment_method = "wallet"
+        else:
+            payment_method = None
         output.append({
             "id": order.id, "status": order.status, "total_amount": order.total_amount,
             "points_applied": order.points_applied,
             "coupon_discount": order.coupon_discount,
+            "wallet_applied_cents": wallet_cents,
+            "cash_payable_amount": cash_payable,
             "created_at": order.created_at, "expires_at": order.expires_at,
             "paid_at": order.wx_paid_at or order.paid_at,
-            "payment_method": "wechat" if order.wx_transaction_id else None,
+            "payment_method": payment_method,
             "payment_pending_confirmation": order.status == "pending_payment" and not unattempted,
             "payment_requires_review": order.status == "pending_payment" and requires_manual_payment_review(order),
             "refund_amount": refund_amount,
+            "fulfillment_mode": order.fulfillment_mode or "delivery",
+            "pickup_point_name": order.pickup_point_name_snapshot,
+            "pickup_point_address": order.pickup_point_address_snapshot,
+            "pickup_hours": order.pickup_hours_snapshot,
+            "pickup_code": order.pickup_code,
+            "pickup_verified_at": order.pickup_verified_at,
             "recipient_name": order.recipient_name, "recipient_phone": order.recipient_phone,
-            "address_text": " ".join([order.province, order.city, order.district, order.address_detail]),
+            "address_text": (
+                f"本地自提 · {order.pickup_point_name_snapshot} · {order.pickup_point_address_snapshot}"
+                if order.fulfillment_mode == "pickup" and order.pickup_point_name_snapshot
+                else " ".join([order.province, order.city, order.district, order.address_detail])
+            ),
             "buyer_note": order.buyer_note, "stores": result,
         })
     return output
@@ -351,12 +392,55 @@ def snapshot(db: Session, order: ConsumerOrder, *, history_limit: int = 10, incl
     return snapshots(db, [order], history_limit=history_limit, include_refund_total=include_refund_total)[0]
 
 
+def _evaluate_pickup_quotes(cart: dict[uuid.UUID, CartStore], *, include_delivery_issues: bool = False) -> list[StoreQuoteOut]:
+    quotes: list[StoreQuoteOut] = []
+    for store_id in sorted(cart):
+        group = cart[store_id]
+        lines = [
+            QuoteLineOut(
+                product_id=product.id,
+                spec_id=group.specs[product.id].id if product.id in group.specs else None,
+                spec_label=group.specs[product.id].label if product.id in group.specs else None,
+                name=product.name,
+                unit_price=group.line_price(product),
+            )
+            for product, _ in group.lines
+        ] if include_delivery_issues else []
+        quotes.append(
+            StoreQuoteOut(
+                store_id=store_id,
+                store_name=group.store.name,
+                mode="pickup",
+                subtotal_amount=group.subtotal,
+                delivery_fee=ZERO,
+                free_shipping_threshold=None,
+                free_shipping_applied=True,
+                slots=[],
+                selected_slot_id=None,
+                delivery_issue=None,
+                lines=lines,
+            )
+        )
+    return quotes
+
+
 def checkout_cart(db: Session, user_id: uuid.UUID, payload: CheckoutQuoteIn, *, lock: bool = False):
-    address = db.scalar(select(ConsumerAddress).where(
-        ConsumerAddress.id == payload.address_id, ConsumerAddress.user_id == user_id,
-    ))
-    if not address:
-        raise CheckoutError(404, "address_unavailable", "请选择有效的收货地址")
+    address: ConsumerAddress | None = None
+    pickup_point = None
+    if payload.fulfillment_mode == "pickup":
+        if payload.pickup_point_id is None:
+            raise CheckoutError(409, "pickup_point_required", "请选择本地免费自提点")
+        pickup_point = resolve_active_pickup_point(db, payload.pickup_point_id)
+        if payload.address_id is not None:
+            address = db.scalar(select(ConsumerAddress).where(
+                ConsumerAddress.id == payload.address_id, ConsumerAddress.user_id == user_id,
+            ))
+    else:
+        address = db.scalar(select(ConsumerAddress).where(
+            ConsumerAddress.id == payload.address_id, ConsumerAddress.user_id == user_id,
+        ))
+        if not address:
+            raise CheckoutError(404, "address_unavailable", "请选择有效的收货地址")
 
     cart: dict[uuid.UUID, CartStore] = {}
 
@@ -402,16 +486,20 @@ def checkout_cart(db: Session, user_id: uuid.UUID, payload: CheckoutQuoteIn, *, 
         if chosen_spec is not None:
             group.specs[product.id] = chosen_spec
         group.subtotal += unit_price * line.quantity
-    return address, cart
+    return address, pickup_point, cart
 
 
 def create_quote(db: Session, user_id: uuid.UUID, payload: CheckoutQuoteIn, *,
                  include_delivery_issues: bool = False) -> CheckoutQuoteOut:
-    address, cart = checkout_cart(db, user_id, payload)
+    address, pickup_point, cart = checkout_cart(db, user_id, payload)
     now = utc_now()
-    quotes = evaluate_delivery(db, cart, address, payload.delivery_slots, now=now,
-                               include_delivery_issues=include_delivery_issues)
-    ensure_reportable_checkout(len(quotes), sum(quote.mode == "local" for quote in quotes))
+    if payload.fulfillment_mode == "pickup":
+        quotes = _evaluate_pickup_quotes(cart, include_delivery_issues=include_delivery_issues)
+    else:
+        assert address is not None
+        quotes = evaluate_delivery(db, cart, address, payload.delivery_slots, now=now,
+                                   include_delivery_issues=include_delivery_issues)
+        ensure_reportable_checkout(len(quotes), sum(quote.mode == "local" for quote in quotes))
     goods, fee, total = quote_amounts(quotes)
     points = payload.points_to_use
     _, coupon_lines = checkout_coupon(db, user_id, cart, payload.coupon_id, points, now)
@@ -422,15 +510,44 @@ def create_quote(db: Session, user_id: uuid.UUID, payload: CheckoutQuoteIn, *,
         quote.coupon_discount = sum(coupon_lines.get(product.id, 0) for product, _ in cart[quote.store_id].lines)
     ready = all(not quote.delivery_issue and (quote.mode != "local" or quote.selected_slot_id) for quote in quotes)
     deliverable = all(quote.delivery_issue not in ("address_out_of_range", "delivery_paused") for quote in quotes)
+    net_total = total - cash_for_points(points + coupon_discount) if deliverable else None
+    wallet_balance = get_wallet_balance_cents(db, user_id)
+    if deliverable and net_total is not None:
+        net_cents = int((net_total * Decimal("100")).quantize(Decimal("1")))
+        wallet_applied = min(wallet_balance, net_cents) if payload.use_wallet else 0
+        cash_payable = Decimal(net_cents - wallet_applied) / Decimal("100")
+    else:
+        wallet_applied = 0
+        cash_payable = None
     expires_at = now + QUOTE_TTL if ready else None
-    token = sign_quote(user_id, quote_digest(address, cart, quotes, payload.coupon_id, coupon_lines, allocations), expires_at) if expires_at else None
-    return CheckoutQuoteOut(stores=quotes, goods_amount=goods, delivery_amount=fee if deliverable else None,
-                            total_amount=total - cash_for_points(points + coupon_discount) if deliverable else None,
-                            coupon_points_stackable=coupon_points_stackable(),
-                            points_limit=cap if not payload.coupon_id or coupon_points_stackable() else 0,
-                            points_applied=points,
-                            coupon_id=payload.coupon_id, coupon_discount=coupon_discount,
-                            quote_token=token, expires_at=expires_at)
+    token = sign_quote(
+        user_id,
+        quote_digest(
+            address, cart, quotes, payload.coupon_id, coupon_lines, allocations,
+            fulfillment_mode=payload.fulfillment_mode,
+            pickup_point_id=pickup_point.id if pickup_point else None,
+            wallet_applied_cents=wallet_applied,
+        ),
+        expires_at,
+    ) if expires_at else None
+    return CheckoutQuoteOut(
+        stores=quotes,
+        goods_amount=goods,
+        delivery_amount=fee if deliverable else None,
+        total_amount=net_total,
+        coupon_points_stackable=coupon_points_stackable(),
+        points_limit=cap if not payload.coupon_id or coupon_points_stackable() else 0,
+        points_applied=points,
+        coupon_id=payload.coupon_id,
+        coupon_discount=coupon_discount,
+        wallet_balance_cents=wallet_balance,
+        wallet_applied_cents=wallet_applied,
+        cash_payable_amount=cash_payable,
+        fulfillment_mode=payload.fulfillment_mode,
+        pickup_point=PickupPointBriefOut.model_validate(pickup_point) if pickup_point else None,
+        quote_token=token,
+        expires_at=expires_at,
+    )
 
 
 def create_order(db: Session, user_id: uuid.UUID, payload: CreateOrderIn) -> ConsumerOrder:
@@ -445,24 +562,40 @@ def create_order(db: Session, user_id: uuid.UUID, payload: CreateOrderIn) -> Con
             raise CheckoutError(409, "request_conflict", "相同请求编号不能用于不同的订单内容")
         return existing
 
-    address, cart = checkout_cart(db, user_id, payload, lock=True)
+    address, pickup_point, cart = checkout_cart(db, user_id, payload, lock=True)
     lock_delivery_stores(db, cart.keys())
     now = utc_now()
-    quotes = evaluate_delivery(db, cart, address, payload.delivery_slots, now=now)
-    ensure_reportable_checkout(len(quotes), sum(quote.mode == "local" for quote in quotes))
-    for quote in quotes:
-        if quote.mode == "local" and quote.selected_slot_id is None:
-            code = "slot_required" if quote.slots else "no_slots"
-            raise CheckoutError(409, code, f"请选择【{quote.store_name}】的配送时段并重新报价", store_id=quote.store_id)
+    if payload.fulfillment_mode == "pickup":
+        quotes = _evaluate_pickup_quotes(cart)
+    else:
+        assert address is not None
+        quotes = evaluate_delivery(db, cart, address, payload.delivery_slots, now=now)
+        ensure_reportable_checkout(len(quotes), sum(quote.mode == "local" for quote in quotes))
+        for quote in quotes:
+            if quote.mode == "local" and quote.selected_slot_id is None:
+                code = "slot_required" if quote.slots else "no_slots"
+                raise CheckoutError(409, code, f"请选择【{quote.store_name}】的配送时段并重新报价", store_id=quote.store_id)
     points = payload.points_to_use
     claim, coupon_lines = checkout_coupon(db, user_id, cart, payload.coupon_id, points, now, lock=True)
     coupon_discount = sum(coupon_lines.values())
     _, allocations, earning = checkout_points(db, user_id, cart, points, now, coupon_lines)
+    _, _, total = quote_amounts(quotes)
+    net_total = total - cash_for_points(points + coupon_discount)
+    net_cents = int((net_total * Decimal("100")).quantize(Decimal("1")))
+    expected_wallet = min(get_wallet_balance_cents(db, user_id), net_cents) if payload.use_wallet else 0
     if payload.quote_token:
-        verify_quote(payload.quote_token, user_id, quote_digest(address, cart, quotes, payload.coupon_id, coupon_lines, allocations))
+        verify_quote(
+            payload.quote_token,
+            user_id,
+            quote_digest(
+                address, cart, quotes, payload.coupon_id, coupon_lines, allocations,
+                fulfillment_mode=payload.fulfillment_mode,
+                pickup_point_id=pickup_point.id if pickup_point else None,
+                wallet_applied_cents=expected_wallet,
+            ),
+        )
     elif payload.delivery_slots or points or payload.coupon_id:
         raise CheckoutError(409, "quote_required", "请先获取最新结算报价")
-    _, _, total = quote_amounts(quotes)
 
     promotions = eligible_attributions(db, user_id, payload.promotion_tokens,
                                        {item.product_id for item in payload.items})
@@ -470,19 +603,62 @@ def create_order(db: Session, user_id: uuid.UUID, payload: CreateOrderIn) -> Con
         product.id: group.store.id for group in cart.values() for product, _ in group.lines
     })
     attributed_items = []
+    if payload.fulfillment_mode == "pickup":
+        assert pickup_point is not None
+        user = db.get(User, user_id)
+        recipient_name = (
+            payload.pickup_contact_name
+            or (address.recipient_name if address else None)
+            or (user.nickname if user and user.nickname else None)
+            or "自提会员"
+        )
+        recipient_phone = (
+            payload.pickup_contact_phone
+            or (address.recipient_phone if address else None)
+            or (user.phone if user and user.phone else None)
+            or "自提点现场核验"
+        )
+        province = "本地自提"
+        city = pickup_point.district or "本地"
+        district = pickup_point.name
+        address_detail = pickup_point.address
+        pickup_code = generate_order_pickup_code(db)
+    else:
+        assert address is not None
+        recipient_name = address.recipient_name
+        recipient_phone = address.recipient_phone
+        province = address.province
+        city = address.city
+        district = address.district
+        address_detail = address.detail
+        pickup_code = None
+
     order = ConsumerOrder(
         user_id=user_id, client_request_id=payload.client_request_id, request_fingerprint=digest,
-        total_amount=total - cash_for_points(points + coupon_discount), points_applied=points,
+        total_amount=net_total, points_applied=points,
         coupon_discount=coupon_discount, point_earning_eligible=earning,
+        fulfillment_mode=payload.fulfillment_mode,
+        pickup_point_id=pickup_point.id if pickup_point else None,
+        pickup_point_name_snapshot=pickup_point.name if pickup_point else None,
+        pickup_point_address_snapshot=pickup_point.address if pickup_point else None,
+        pickup_hours_snapshot=pickup_point.pickup_hours if pickup_point else None,
+        pickup_code=pickup_code,
         status="pending_payment", expires_at=now + ORDER_HOLD,
-        recipient_name=address.recipient_name, recipient_phone=address.recipient_phone,
-        province=address.province, city=address.city, district=address.district,
-        address_detail=address.detail, buyer_note=payload.buyer_note,
+        recipient_name=recipient_name, recipient_phone=recipient_phone,
+        province=province, city=city, district=district,
+        address_detail=address_detail, buyer_note=payload.buyer_note,
     )
     db.add(order)
     db.flush()
     reserve_points(db, order, now)
     hold_coupon(claim, order)
+
+    wallet_applied = deduct_wallet_for_order(db, user_id, order, net_cents) if payload.use_wallet else 0
+    fully_wallet_paid = wallet_applied > 0 and wallet_applied >= net_cents
+    initial_child_status = "awaiting_fulfillment" if fully_wallet_paid else "pending_payment"
+    if fully_wallet_paid:
+        order.status = "paid"
+        order.paid_at = now
 
     for quote in quotes:
         store_points = sum(allocations.get(product.id, 0) for product, _ in cart[quote.store_id].lines)
@@ -492,7 +668,7 @@ def create_order(db: Session, user_id: uuid.UUID, payload: CreateOrderIn) -> Con
             store_name_snapshot=quote.store_name, subtotal_amount=quote.subtotal_amount - cash_for_points(store_points + store_coupon),
             points_discount=store_points, coupon_discount=store_coupon,
             delivery_fee=quote.delivery_fee, delivery_slot_id=quote.selected_slot_id,
-            status="pending_payment",
+            status=initial_child_status,
         )
         db.add(child)
         db.flush()
@@ -545,7 +721,14 @@ def create_order(db: Session, user_id: uuid.UUID, payload: CreateOrderIn) -> Con
                 db.delete(row)
             else:
                 row.quantity -= quantities[row.product_id]
-    order_message(db, order, "placed", "订单已创建", "您可在订单详情查看订单并完成付款。")
+    if fully_wallet_paid:
+        accrue_order_commission(db, order.id)
+        record_redemption(db, order)
+        finish_coupon(db, order, paid=True)
+        pickup_hint = f" 自提核销码：{pickup_code}（{pickup_point.name}）。" if pickup_code and pickup_point else ""
+        order_message(db, order, "paid", "储值余额支付成功", f"已使用储值余额全额支付 ¥{net_total:.2f}。{pickup_hint}")
+    else:
+        order_message(db, order, "placed", "订单已创建", "您可在订单详情查看订单并完成付款。")
     return order
 
 
@@ -553,6 +736,13 @@ def close_unpaid_order(db: Session, order: ConsumerOrder, *, expired: bool) -> b
     if order.status != "pending_payment":
         return False
     restore_points(db, order, order.points_applied, kind="release", reference=order.id)
+    if order.wallet_applied_cents > order.wallet_refunded_cents:
+        restore_wallet_for_order(
+            db,
+            order,
+            order.wallet_applied_cents - order.wallet_refunded_cents,
+            note=f"订单{'超时' if expired else '取消'}退回储值余额 #{order.id.hex[:8].upper()}",
+        )
     finish_coupon(db, order, paid=False)
     # Release exactly once; order row must be SELECT ... FOR UPDATE by caller.
     children = db.scalars(select(MerchantOrder).where(MerchantOrder.consumer_order_id == order.id)).all()

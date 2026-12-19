@@ -70,6 +70,41 @@ export interface PickupReservation {
   created_at: string
 }
 
+export interface PlatformPickupOrder {
+  id: string
+  consumer_order_id?: string
+  store_id?: string
+  store_name: string
+  status: string
+  pickup_code: string | null
+  pickup_point_name: string | null
+  pickup_point_address?: string | null
+  pickup_hours?: string | null
+  pickup_verified_at: string | null
+  contact_name?: string | null
+  contact_phone?: string | null
+  recipient_name?: string | null
+  recipient_phone?: string | null
+  recipient?: { name: string; phone: string; address?: string | null; buyer_note?: string | null } | null
+  charge_amount?: string
+  total_amount?: string
+  charge_yuan?: string
+  wallet_applied_cents?: number
+  payment_method?: 'wechat' | 'wallet' | 'wallet_wechat' | null
+  items?: { name: string; unit?: string; quantity: number }[]
+  created_at: string
+}
+
+export interface PickupVerifyCodeResponse {
+  kind?: 'reservation' | 'order' | string
+  pickup_code?: string
+  status?: string
+  message?: string
+  detail?: string
+  order_id?: string
+  reservation_id?: string
+}
+
 export type GroupDeliveryMode = 'cards' | 'pickup' | 'delivery'
 export type GroupInquiryStatus = 'pending' | 'quoted' | 'issued' | 'closed'
 
@@ -158,6 +193,13 @@ export const p2LocalApi = {
   verifyPickupReservation: (resId: string) =>
     request<PickupReservation>(`/pickup-reservations/${encodeURIComponent(resId)}/verify`, 'platform', {
       method: 'POST',
+    }),
+  listPlatformPickupOrders: () =>
+    request<{ items: PlatformPickupOrder[] }>('/pickup-orders', 'platform'),
+  verifyPickupByCode: (pickupCode: string) =>
+    request<PickupVerifyCodeResponse>('/pickup-verify-code', 'platform', {
+      method: 'POST',
+      body: JSON.stringify({ pickup_code: pickupCode.trim().toUpperCase() }),
     }),
 
   // P2-2: Group procurement inquiries & 1-click card issuance
