@@ -21,6 +21,7 @@ from app.core.cache import redis_client
 from app.db.session import SessionLocal
 from app.models.consumer_access import ConsumerSession, ConsumerSessionRevocation
 from app.models.consumer_phone import ConsumerPhoneChallenge
+from app.models.phase4_growth import GiftOrder
 from app.services.live_notifications import queue_live_notifications
 from app.services.wechat_subscribe import dispatch_pending_subscribe_deliveries
 
@@ -87,6 +88,28 @@ def check_heartbeat() -> bool:
         return False
 
 
+def expire_unclaimed_gifts(db: Session, *, batch_size: int = 100, now: datetime | None = None) -> int:
+    """Release reserved inventory and presale quota for expired unclaimed GiftOrder rows."""
+    from app.api.v1.routes.gifts_presale import _restore_gift_inventory
+
+    current = now or datetime.now(timezone.utc)
+    expired_rows = db.scalars(
+        select(GiftOrder)
+        .where(GiftOrder.status == "pending_claim", GiftOrder.expires_at <= current)
+        .order_by(GiftOrder.expires_at)
+        .limit(batch_size)
+        .with_for_update(skip_locked=True)
+    ).all()
+    count = 0
+    for gift in expired_rows:
+        _restore_gift_inventory(db, gift)
+        gift.status = "expired"
+        count += 1
+    if count:
+        db.commit()
+    return count
+
+
 def run_once(
     *,
     dispatch_limit: int = 50,
@@ -96,10 +119,11 @@ def run_once(
     with SessionLocal() as db:
         live_queued = queue_live_notifications(db)
         dispatch = dispatch_pending_subscribe_deliveries(db, limit=dispatch_limit)
+        gifts_expired = expire_unclaimed_gifts(db, batch_size=min(cleanup_batch, 200))
         cleanup = cleanup_expired_auth_artifacts(
             db, batch_size=cleanup_batch, session_retention_days=session_retention_days,
         )
-    stats = {"live_queued": live_queued, "dispatch": dispatch, "cleanup": cleanup}
+    stats = {"live_queued": live_queued, "dispatch": dispatch, "gifts_expired": gifts_expired, "cleanup": cleanup}
     record_heartbeat(stats)
     return stats
 

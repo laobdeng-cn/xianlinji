@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import os
 import jwt
 from jwt import InvalidTokenError
 from typing import Annotated, Literal
@@ -281,25 +282,34 @@ def _is_authorized_studio_host(db: Session, session_id: UUID, raw_token: str | N
         key = jwt_key()
     except HTTPException:
         return False
-    # Accept merchant token owning the session's store
+    # Accept active approved merchant token owning the session's store
     try:
         claims = jwt.decode(raw_token, key, algorithms=["HS256"], audience=TOKEN_AUDIENCE, issuer=TOKEN_ISSUER)
+        uid = UUID(str(claims.get("sub")))
         merchant_id = UUID(str(claims.get("merchant_id")))
         owned = db.scalar(
             select(LiveSession.id)
             .join(Store, LiveSession.store_id == Store.id)
-            .where(LiveSession.id == session_id, Store.merchant_id == merchant_id)
+            .join(Merchant, Store.merchant_id == Merchant.id)
+            .join(User, Merchant.owner_user_id == User.id)
+            .where(
+                LiveSession.id == session_id,
+                Store.merchant_id == merchant_id,
+                Merchant.owner_user_id == uid,
+                Merchant.status == "approved",
+                User.is_active.is_(True),
+            )
         )
         if owned is not None:
             return True
     except (InvalidTokenError, ValueError, TypeError):
         pass
-    # Accept platform admin token
+    # Accept active platform admin token
     try:
         claims = jwt.decode(raw_token, key, algorithms=["HS256"], audience=PLATFORM_AUDIENCE, issuer=TOKEN_ISSUER)
         uid = UUID(str(claims.get("sub")))
         user = db.get(User, uid)
-        if user is not None and user.is_platform_admin:
+        if user is not None and user.is_active and user.is_platform_admin:
             return True
     except (InvalidTokenError, ValueError, TypeError):
         pass
@@ -377,7 +387,13 @@ def rotate_merchant_stream_key(session_id: UUID, db: Db, auth: MerchantAuth):
     row.stream_online = False
     db.commit()
     config = merchant_stream_config(row)
-    live_room_broker.publish_sync(row.id, {"type": "stream_state", "playback": playback_descriptor(row)})
+    live_room_broker.publish_sync(
+        row.id,
+        {
+            "type": "stream_state",
+            "playback": playback_descriptor(row, include_play_token=get_settings().private_membership_gate_enabled),
+        },
+    )
     return config
 
 
@@ -512,12 +528,20 @@ def unmute_viewer(session_id: UUID, user_id: UUID, db: Db, auth: MerchantAuth):
 
 
 def _verify_media_secret(header_secret: str | None, query_secret: str | None = None) -> None:
-    expected = get_settings().live_media_webhook_secret
-    if expected is None:
-        return
-    raw = expected.get_secret_value()
+    settings = get_settings()
+    expected = settings.live_media_webhook_secret
+    raw = expected.get_secret_value().strip() if expected is not None else ""
+    if not raw:
+        allow_empty = (
+            settings.consumer_dev_auth_enabled
+            or os.environ.get("XIANLINJI_PREPROD_SIMULATED") == "1"
+            or os.environ.get("XIANLINJI_RUN_DB_TESTS") == "1"
+        )
+        if allow_empty:
+            return
+        raise HTTPException(503, "live media webhook secret not configured")
     provided = (header_secret or query_secret or "").strip()
-    if raw and not hmac.compare_digest(raw, provided):
+    if not hmac.compare_digest(raw, provided):
         raise HTTPException(401, "invalid media webhook secret")
 
 

@@ -76,18 +76,22 @@ async function load(){
 }
 async function verifyPickupOrder(){
  if(!order.value||busy.value||loading.value||!canVerifyPickup.value)return
- const code = pickupCodeInput.value.trim().toUpperCase() || order.value.pickup_code || ''
+ const code = pickupCodeInput.value.trim().toUpperCase()
+ if (code.length < 4 || code.includes('*')) {
+   shippingError.value = '请先向会员核对并输入完整的自提核销码（如 ZT-XXXXXX）'
+   return
+ }
  const accepted = await confirmDialog.value?.ask({
    title: '确认核销自提订单',
-   description: code ? `请核对核销码 ${code} 与提货人信息，确认已完成现场自提交付？` : '确认买家已完成现场自提交付？',
+   description: `请核对核销码 ${code} 与提货人信息，确认已完成现场自提交付？`,
    action: '确认核销',
  })
  if (!accepted) return
  busy.value=true;shippingError.value='';success.value=''
  try{
-   await merchantApi.verifyMerchantPickupOrder(id, code || undefined)
+   await merchantApi.verifyMerchantPickupOrder(id, code)
    await load()
-   success.value = code ? `已核销自提订单：${code}` : '已核销自提订单'
+   success.value = `已核销自提订单：${code}`
  } catch(e){
    shippingError.value = e instanceof Error ? e.message : '自提核销失败'
  } finally {

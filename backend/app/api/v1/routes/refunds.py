@@ -151,7 +151,19 @@ def submit_refund(request_id: uuid.UUID, db: Db, admin: Admin):
     if existing is not None:
         return {"refund": refund_snapshot(db, existing), "note": "原退款单已存在，不允许重新生成或再次提交"}
 
-    wallet_only = parent.wallet_applied_cents > 0 and cash_payable_cents(parent) == 0 and not parent.wx_transaction_id
+    wallet_rem = int(parent.wallet_applied_cents or 0) - int(parent.wallet_refunded_cents or 0)
+    wx_total = cash_payable_cents(parent)
+    wx_reserved = db.scalar(
+        select(func.coalesce(func.sum(RefundRecord.refund_cents), 0)).where(
+            RefundRecord.consumer_order_id == parent.id,
+            RefundRecord.state != "closed",
+            RefundRecord.original_transaction_id == parent.wx_transaction_id,
+        )
+    ) if parent.wx_transaction_id else 0
+    wx_rem = max(0, wx_total - int(wx_reserved or 0))
+    wallet_only = (parent.wallet_applied_cents > 0 and wx_total == 0 and not parent.wx_transaction_id) or (
+        parent.wallet_applied_cents > 0 and wx_rem == 0 and wallet_rem > 0
+    )
     if wallet_only:
         _ensure_refund_ready(parent, ticket, allow_wallet=True)
         try:
@@ -227,7 +239,7 @@ def submit_refund(request_id: uuid.UUID, db: Db, admin: Admin):
     _ensure_refund_ready(parent, ticket)
     try:
         cents = amount_cents(ticket.requested_amount)
-        total = cash_payable_cents(parent)
+        total = wx_total
         if total < 1:
             raise ValueError("微信实付金额无效")
     except ValueError as exc:
@@ -245,7 +257,9 @@ def submit_refund(request_id: uuid.UUID, db: Db, admin: Admin):
       .where(RefundRecord.consumer_order_id == parent.id)).one()
     if count >= MAX_REFUNDS_PER_PAYMENT:
         raise HTTPException(409, "原支付订单已达到退款笔数上限")
-    if cents + (reserved or 0) > total:
+    wx_part = min(cents, wx_rem)
+    wallet_part = cents - wx_part
+    if wx_part < 1 or wx_part + int(wx_reserved or 0) > total or wallet_part > wallet_rem:
         raise HTTPException(409, "累计已退和待确认的金额将超过原交易金额")
     child = db.get(MerchantOrder, ticket.merchant_order_id)
     if cents + (child_reserved or 0) > child.charge_amount * 100:
@@ -256,7 +270,7 @@ def submit_refund(request_id: uuid.UUID, db: Db, admin: Admin):
         after_sale_request_id=ticket.id, consumer_order_id=parent.id,
         out_refund_no="XLJ" + ticket.id.hex,
         original_transaction_id=parent.wx_transaction_id,
-        refund_cents=cents, total_cents=total,
+        refund_cents=wx_part, total_cents=total,
         state="submitting", requested_at=now,
     )
     db.add(record)

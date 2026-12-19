@@ -1,6 +1,9 @@
 logLevel: info
 logDestinations: [stdout]
 
+# Trust reverse-proxy headers only from local/private Docker bridge networks so per-client IP HLS leases are accurate.
+trustedProxies: ['127.0.0.1/32', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']
+
 authMethod: http
 authHTTPAddress: http://api:8000/api/v1/internal/live/media-auth
 authHTTPExclude:

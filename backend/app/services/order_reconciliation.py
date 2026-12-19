@@ -46,8 +46,13 @@ def reconcile_shop_order(db: Session, parent: ConsumerOrder, child: MerchantOrde
             review = True
             continue
         allowed_totals = {parent.total_amount * 100, cash_payable_cents(parent)}
+        claim_cents = int(case.requested_amount * 100)
+        refund_amount_ok = (
+            record.refund_cents == claim_cents
+            or (0 < record.refund_cents < claim_cents and parent.wallet_applied_cents >= (claim_cents - record.refund_cents))
+        )
         if (record.exception_code or record.total_cents not in allowed_totals
-                or record.refund_cents != case.requested_amount * 100
+                or not refund_amount_ok
                 or record.state in ("abnormal", "verification_required")
                 or (record.state == "succeeded") != (record.verified_at is not None)):
             review = True

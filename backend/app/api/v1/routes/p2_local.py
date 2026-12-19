@@ -221,18 +221,33 @@ def create_pickup_reservation(payload: PickupReservationCreateIn, db: Db, user: 
         raise HTTPException(404, "自提点不存在或已暂停开放")
 
     product = db.scalar(select(Product).where(Product.id == payload.product_id).with_for_update())
-    if product is None or product.status != "on_sale":
+    if product is None or product.deleted_at is not None or product.status != "on_sale":
         raise HTTPException(404, "所选商品不存在或已下架")
-    if product.stock_quantity < payload.quantity:
-        raise HTTPException(409, f"商品当前剩余库存 {product.stock_quantity} 份，不足以预约 {payload.quantity} 份")
+    active_specs = db.scalars(
+        select(ProductSpec)
+        .where(ProductSpec.product_id == product.id, ProductSpec.is_active.is_(True))
+        .order_by(ProductSpec.id)
+        .with_for_update()
+    ).all()
+    if len(active_specs) > 1:
+        raise HTTPException(409, f"多规格商品【{product.name}】请在详情页选择规格后通过「本地免费自提」下单")
+    single_spec = active_specs[0] if len(active_specs) == 1 else None
+    avail_stock = single_spec.stock_quantity if single_spec is not None else product.stock_quantity
+    if avail_stock < payload.quantity:
+        raise HTTPException(409, f"商品当前剩余库存 {avail_stock} 份，不足以预约 {payload.quantity} 份")
 
     today = _today_cn()
     target_date = payload.pickup_date or (today + timedelta(days=1))
     if target_date < today:
         raise HTTPException(400, "自提日期不能早于今天")
 
-    product.stock_quantity -= payload.quantity
-    unit_cents = _price_to_cents(product.price)
+    if single_spec is not None:
+        single_spec.stock_quantity -= payload.quantity
+        product.stock_quantity = single_spec.stock_quantity
+        unit_cents = _price_to_cents(single_spec.price)
+    else:
+        product.stock_quantity -= payload.quantity
+        unit_cents = _price_to_cents(product.price)
     res = PickupReservation(
         user_id=user.id,
         pickup_point_id=point.id,
@@ -384,6 +399,8 @@ def platform_verify_pickup_by_code(payload: PickupCodeVerifyIn, db: Db, admin: A
         db.refresh(res)
         return {
             "kind": "reservation",
+            "paid": False,
+            "payment_notice": "该单为线下预约自提单（未线上付款），请现场核对收款后再交付商品",
             "reservation": _serialize_reservation(res, db.get(PickupPoint, res.pickup_point_id), db.get(Product, res.product_id)),
         }
 
@@ -481,6 +498,8 @@ def platform_patch_group_inquiry(inquiry_id: UUID, payload: GroupInquiryPatchIn,
     row = db.scalar(select(GroupProcurementInquiry).where(GroupProcurementInquiry.id == inquiry_id).with_for_update())
     if row is None:
         raise HTTPException(404, "集采需求单不存在")
+    if row.status in ("issued", "closed"):
+        raise HTTPException(409, "该集采需求单已发卡或已关闭，请勿重复生成提货卡")
     for k, v in payload.model_dump(exclude_unset=True).items():
         setattr(row, k, v)
     db.commit()
@@ -493,6 +512,8 @@ def platform_issue_cards_for_inquiry(inquiry_id: UUID, payload: GroupInquiryIssu
     row = db.scalar(select(GroupProcurementInquiry).where(GroupProcurementInquiry.id == inquiry_id).with_for_update())
     if row is None:
         raise HTTPException(404, "集采需求单不存在")
+    if row.status in ("issued", "closed"):
+        raise HTTPException(409, "该集采需求单已发卡或已关闭，请勿重复生成提货卡")
 
     target_prod_id = payload.product_id or row.product_id
     if target_prod_id is None:

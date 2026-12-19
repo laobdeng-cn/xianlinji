@@ -189,6 +189,11 @@ def create_gift_order(payload: GiftCreateIn, db: Db, user: Consumer):
         spec_label = spec.label
         unit = spec.unit
     else:
+        has_active_spec = db.scalar(
+            select(ProductSpec.id).where(ProductSpec.product_id == product.id, ProductSpec.is_active.is_(True)).limit(1)
+        )
+        if has_active_spec is not None:
+            raise HTTPException(409, f"请选择商品【{product.name}】的具体规格后再发起赠礼")
         if product.stock_quantity < payload.quantity:
             raise HTTPException(409, f"商品库存不足（剩余 {product.stock_quantity}）")
         product.stock_quantity -= payload.quantity
@@ -278,6 +283,8 @@ def claim_gift_order(gift_code: str, payload: GiftClaimIn, db: Db, user: Consume
     if gift.status == "cancelled":
         raise HTTPException(409, "送礼人已撤回这份礼盒")
     if gift.status != "pending_claim" or gift.expires_at <= now:
+        if gift.status == "pending_claim":
+            _restore_gift_inventory(db, gift)
         gift.status = "expired"
         db.commit()
         raise HTTPException(409, "该赠礼卡片已超过 7 天领取有效期")
@@ -292,11 +299,24 @@ def claim_gift_order(gift_code: str, payload: GiftClaimIn, db: Db, user: Consume
     gift.recipient_district = payload.recipient_district
     gift.recipient_address_line = payload.recipient_address_line
 
-    # Auto-grant private-domain membership to non-member recipients ("送礼即邀约")
+    # Auto-grant private-domain membership to non-member recipients ("送礼即邀约"),
+    # respecting the sender's invite_quota to prevent unbounded quota bypass.
     settings = get_settings()
+    sender_mem = (
+        db.scalar(select(ConsumerMembership).where(ConsumerMembership.user_id == gift.sender_user_id).with_for_update())
+        if gift.sender_user_id != user.id
+        else None
+    )
+    sender_has_quota = (
+        sender_mem is not None
+        and sender_mem.status == "active"
+        and sender_mem.invites_used < sender_mem.invite_quota
+    )
     mem = db.scalar(select(ConsumerMembership).where(ConsumerMembership.user_id == user.id).with_for_update())
     auto_granted = False
-    if mem is None or membership_status(mem, now) not in ("active", "suspended"):
+    if (mem is None or membership_status(mem, now) not in ("active", "suspended")) and (
+        gift.sender_user_id == user.id or sender_has_quota
+    ):
         term = timedelta(days=max(30, settings.consumer_membership_days))
         if mem is None:
             mem = ConsumerMembership(
@@ -315,6 +335,8 @@ def claim_gift_order(gift_code: str, payload: GiftClaimIn, db: Db, user: Consume
             mem.expires_at = now + term
             if mem.invited_by_user_id is None and gift.sender_user_id != user.id:
                 mem.invited_by_user_id = gift.sender_user_id
+        if sender_mem is not None and sender_has_quota:
+            sender_mem.invites_used += 1
         db.flush()
         ensure_personal_invite_code(db, user.id, now)
         if settings.private_invite_welcome_points > 0:
@@ -338,17 +360,8 @@ def claim_gift_order(gift_code: str, payload: GiftClaimIn, db: Db, user: Consume
     return result
 
 
-@router.post("/consumer/gifts/{gift_code}/cancel")
-def cancel_gift_order(gift_code: str, db: Db, user: Consumer):
-    cleaned = gift_code.strip().upper()
-    gift = db.scalar(select(GiftOrder).where(GiftOrder.gift_code == cleaned).with_for_update())
-    if gift is None:
-        raise HTTPException(404, "未找到该赠礼卡片")
-    if gift.sender_user_id != user.id:
-        raise HTTPException(403, "仅送礼人本人可撤回未领取的礼盒")
-    if gift.status != "pending_claim":
-        raise HTTPException(409, "当前状态不可撤回")
-
+def _restore_gift_inventory(db: Session, gift: GiftOrder) -> Product | None:
+    """Atomically return reserved inventory and presale counter for a cancelled or expired gift."""
     product = db.scalar(select(Product).where(Product.id == gift.product_id).with_for_update())
     if product is not None:
         if gift.product_spec_id:
@@ -360,6 +373,21 @@ def cancel_gift_order(gift_code: str, db: Db, user: Consumer):
             product.stock_quantity += gift.quantity
         if product.is_presale:
             product.presale_sold_count = max(0, product.presale_sold_count - gift.quantity)
+    return product
+
+
+@router.post("/consumer/gifts/{gift_code}/cancel")
+def cancel_gift_order(gift_code: str, db: Db, user: Consumer):
+    cleaned = gift_code.strip().upper()
+    gift = db.scalar(select(GiftOrder).where(GiftOrder.gift_code == cleaned).with_for_update())
+    if gift is None:
+        raise HTTPException(404, "未找到该赠礼卡片")
+    if gift.sender_user_id != user.id:
+        raise HTTPException(403, "仅送礼人本人可撤回未领取的礼盒")
+    if gift.status != "pending_claim":
+        raise HTTPException(409, "当前状态不可撤回")
+
+    product = _restore_gift_inventory(db, gift)
 
     gift.status = "cancelled"
     db.commit()

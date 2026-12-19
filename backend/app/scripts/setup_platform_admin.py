@@ -16,7 +16,7 @@ from app.scripts.setup_merchant import create_secret_if_needed
 
 
 def main():
-    parser = argparse.ArgumentParser(description="创建独立的鲜邻集平台审核员账号")
+    parser = argparse.ArgumentParser(description="创建独立的自戎贡耕平台审核员账号")
     parser.add_argument("--apply", action="store_true", help="明确同意创建特权账号")
     args = parser.parse_args()
     if not args.apply:
@@ -34,7 +34,7 @@ def main():
         db.add(User(email=email, nickname="平台资质审核员", is_platform_admin=True, password_hash=hash_password(password)))
     if create_secret_if_needed():
         print("已在 backend/.env 生成 JWT_SECRET（不会上传到 GitHub）")
-    print(f"审核员 {email} 创建成功。请访问 http://localhost:5174/platform-review")
+    print(f"审核员 {email} 创建成功。请访问管理端 /platform-review 登录。")
 
 
 if __name__ == "__main__":

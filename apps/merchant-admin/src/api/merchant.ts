@@ -368,9 +368,9 @@ export const merchantApi = {
   shipOrder: (id: string, carrier: string, tracking_number?: string, shipping_provider_code?: string, batches?: ShipmentBatches) => request<MerchantOrder>(`/orders/${id}/ship`, {
     method: "POST", body: JSON.stringify({ carrier, tracking_number, shipping_provider_code, batches }),
   }),
-  verifyMerchantPickupOrder: (orderId: string, pickupCode?: string) =>
+  verifyMerchantPickupOrder: (orderId: string, pickupCode: string) =>
     request<MerchantOrder>(`/orders/${encodeURIComponent(orderId)}/verify-pickup`, {
       method: 'POST',
-      body: JSON.stringify(pickupCode?.trim() ? { pickup_code: pickupCode.trim().toUpperCase() } : {}),
+      body: JSON.stringify({ pickup_code: pickupCode.trim().toUpperCase() }),
     }),
 }

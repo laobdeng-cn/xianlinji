@@ -471,9 +471,24 @@ def checkout_cart(db: Session, user_id: uuid.UUID, payload: CheckoutQuoteIn, *, 
             unit_price = chosen_spec.price
             display_label = f"{product.name}（{chosen_spec.label}）"
         else:
+            has_active_spec = db.scalar(
+                select(ProductSpec.id).where(
+                    ProductSpec.product_id == product.id, ProductSpec.is_active.is_(True)
+                ).limit(1)
+            )
+            if has_active_spec is not None:
+                raise CheckoutError(409, "spec_required", f"请选择商品【{product.name}】的具体规格后再结算",
+                                    product_id=product.id, store_id=store.id)
             available_stock = product.stock_quantity
             unit_price = product.price
             display_label = product.name
+
+        if payload.fulfillment_mode == "pickup" and pickup_point is not None and store.id != pickup_point.store_id:
+            raise CheckoutError(
+                409, "pickup_store_mismatch",
+                f"商品【{product.name}】所属店铺不支持在【{pickup_point.name}】自提，请切换对应自提点或选择配送",
+                product_id=product.id, store_id=store.id,
+            )
 
         if available_stock == 0:
             raise CheckoutError(409, "product_sold_out", f"商品【{display_label}】已售罄",
@@ -753,10 +768,7 @@ def close_unpaid_order(db: Session, order: ConsumerOrder, *, expired: bool) -> b
             quantities[line.product_id] += line.quantity
             if line.spec_id is not None:
                 spec_quantities[line.spec_id] += line.quantity
-    for spec_id in sorted(spec_quantities, key=lambda value: value.int):
-        spec = db.scalar(select(ProductSpec).where(ProductSpec.id == spec_id).with_for_update())
-        if spec is not None:
-            spec.stock_quantity += spec_quantities[spec_id]
+    # Lock Product BEFORE ProductSpec (identical to checkout_cart) to prevent ABBA deadlocks.
     for product_id in sorted(quantities, key=lambda value: value.int):
         product = db.scalar(select(Product).where(Product.id == product_id).with_for_update())
         if product is None:
@@ -769,6 +781,10 @@ def close_unpaid_order(db: Session, order: ConsumerOrder, *, expired: bool) -> b
             delta=quantities[product_id], quantity_before=before, quantity_after=after,
             reason=f"订单{'超时' if expired else '取消'}释放 {order.id}",
         ))
+    for spec_id in sorted(spec_quantities, key=lambda value: value.int):
+        spec = db.scalar(select(ProductSpec).where(ProductSpec.id == spec_id).with_for_update())
+        if spec is not None:
+            spec.stock_quantity += spec_quantities[spec_id]
     order.status = "expired" if expired else "cancelled"
     order.closed_at = datetime.now(timezone.utc)
     for child in children:

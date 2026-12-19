@@ -29,7 +29,7 @@ flowchart LR
   end
 
   subgraph Data["隔离数据层 (data internal network)"]
-    PG["PostgreSQL 17<br/>70 份 Alembic 迁移 (0001 ~ 0070)"]
+    PG["PostgreSQL 17<br/>71 份 Alembic 迁移 (0001 ~ 0071)"]
     RD["Redis 8<br/>缓存 / 限流 / 播放租约 / 队列"]
   end
 
@@ -109,7 +109,7 @@ flowchart LR
 
 | 层级 | 技术选型 |
 | --- | --- |
-| 后端 API & 实时引擎 | Python 3.13、FastAPI（`api/v1/router.py` 共 **31 个路由模块**、37 组路由挂载）、SQLAlchemy 2、Alembic（**70 份迁移版本** `0001 ~ 0070`）、Pydantic v2、WebSocket、S3 SigV4 对象存储（OSS/COS/R2） |
+| 后端 API & 实时引擎 | Python 3.13、FastAPI（`api/v1/router.py` 共 **31 个路由模块**、37 组路由挂载）、SQLAlchemy 2、Alembic（**71 份迁移版本** `0001 ~ 0071`）、Pydantic v2、WebSocket、S3 SigV4 对象存储（OSS/COS/R2） |
 | 数据与缓存 | PostgreSQL 17、Redis 8 |
 | 消费者端 | uni-app（Vue 3 + TypeScript + Vite 5），支持 `mp-weixin`（**11 主包页 + 18 分包 / 30 页**，共 41 页）与 H5（`hls.js`） |
 | 商家 / 平台双后台 | Vue 3.5、TypeScript、Pinia、Vue Router 5、Vite 8、Vitest、`hls.js` |
@@ -123,7 +123,7 @@ flowchart LR
 ```text
 xianlinji/
 ├── backend/                     # FastAPI 后端、Alembic 迁移、后台 Worker 与 pytest 套件
-│   ├── alembic/versions/        # 0001 ~ 0070 共 70 份数据库迁移脚本
+│   ├── alembic/versions/        # 0001 ~ 0071 共 71 份数据库迁移脚本
 │   ├── app/
 │   │   ├── api/v1/
 │   │   │   ├── router.py        # 聚合 31 个核心路由模块（37 组路由挂载）
@@ -214,8 +214,12 @@ mkdir -p backend/.private/prod-keys && chmod 700 backend/.private/prod-keys
 # 2. 执行上线前强制配置预检
 bash infra/scripts/prod-preflight.sh infra/.env.prod
 
-# 3. 启动完整生产栈（自动执行 0001~0070 迁移并签发 Let's Encrypt HTTPS 证书）
+# 3. 启动完整生产栈（自动执行 0001~0071 迁移并签发 Let's Encrypt HTTPS 证书）
 docker compose --env-file infra/.env.prod -f infra/compose.prod.yaml up -d --build
+
+# 4. 幂等开服初始化（预置分类、储值档位与首批私域创始邀请码）
+docker compose --env-file infra/.env.prod -f infra/compose.prod.yaml \
+  exec api python -m app.scripts.bootstrap_production --apply --founder-code ZRGG2026 --founder-quota 50
 
 # 如未使用云直播 CDN，可按需启用自建 MediaMTX 流媒体服务：
 # docker compose --env-file infra/.env.prod -f infra/compose.prod.yaml --profile self-hosted-live up -d --build

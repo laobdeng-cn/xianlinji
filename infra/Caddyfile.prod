@@ -31,6 +31,7 @@
     handle /api/* {
         reverse_proxy api:8000 {
             header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
             header_up X-Forwarded-Proto {scheme}
         }
     }
@@ -66,14 +67,15 @@
         max_size 50MB
     }
 
-    # Block interactive Swagger docs in production
-    @blocked_docs path /docs /docs/* /redoc /redoc/* /openapi.json
+    # Block interactive Swagger docs and internal webhook routes in production
+    @blocked_docs path /docs /docs/* /redoc /redoc/* /openapi.json /api/v1/internal/* /api/v1/dev/* /api/v1/ops/*
     respond @blocked_docs 403
 
     # Reverse proxy admin SPA + API (admin-web nginx handles /api/*, /health*, and SPA fallback)
     handle {
         reverse_proxy admin-web:80 {
             header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
             header_up X-Forwarded-Proto {scheme}
         }
     }

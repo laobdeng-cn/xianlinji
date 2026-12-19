@@ -130,7 +130,18 @@ def _default_invite_coupon_ids(db: Session, now: datetime) -> tuple[UUID | None,
 def ensure_personal_invite_code(db: Session, user_id: UUID, now: datetime | None = None) -> MemberInviteCode | None:
     """Ensure an active member owns one personal invite code governed by their invite_quota."""
     now = now or utc_now()
-    membership = db.get(ConsumerMembership, user_id)
+    existing = db.scalar(
+        select(MemberInviteCode).where(
+            MemberInviteCode.kind == "member",
+            MemberInviteCode.owner_user_id == user_id,
+        )
+    )
+    if existing is not None:
+        return existing
+    # Serialize first-time creation on the member's row to prevent concurrent GET IntegrityError 500s.
+    membership = db.scalar(
+        select(ConsumerMembership).where(ConsumerMembership.user_id == user_id).with_for_update()
+    )
     if membership is None or membership.status != "active" or membership.expires_at <= now:
         return None
     existing = db.scalar(

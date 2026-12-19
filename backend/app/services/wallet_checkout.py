@@ -9,14 +9,16 @@ from decimal import Decimal
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.models.logistics import LogisticsEvent
 from app.models.order import ConsumerOrder, MerchantOrder
 from app.models.phase5_p1 import ConsumerWalletAccount, ConsumerWalletLedger
 from app.models.phase6_p2 import PickupPoint, PickupReservation
+from app.services.after_sales import shipment_blocked_by_after_sale
 from app.services.consumer_inbox import order_message
-from app.services.consumer_points import award_receipt_points
+from app.services.consumer_points import award_receipt_points, lock_wallet
 
 _PICKUP_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 
@@ -43,14 +45,15 @@ def get_wallet_balance_cents(db: Session, user_id: uuid.UUID) -> int:
 
 
 def _lock_wallet_account(db: Session, user_id: uuid.UUID, *, create: bool = True) -> ConsumerWalletAccount | None:
-    acct = db.scalar(
+    if create:
+        db.execute(
+            pg_insert(ConsumerWalletAccount)
+            .values(user_id=user_id, balance_cents=0, principal_cents=0, bonus_cents=0)
+            .on_conflict_do_nothing(index_elements=[ConsumerWalletAccount.user_id])
+        )
+    return db.scalar(
         select(ConsumerWalletAccount).where(ConsumerWalletAccount.user_id == user_id).with_for_update()
     )
-    if acct is None and create:
-        acct = ConsumerWalletAccount(user_id=user_id, balance_cents=0, principal_cents=0, bonus_cents=0)
-        db.add(acct)
-        db.flush()
-    return acct
 
 
 def deduct_wallet_for_order(db: Session, user_id: uuid.UUID, order: ConsumerOrder, requested_cents: int) -> int:
@@ -102,15 +105,17 @@ def restore_wallet_for_order(
     if refund_cents <= 0 or remaining <= 0 or applied_total <= 0:
         return 0
     actual = min(int(refund_cents), remaining)
+    # Lock User row before ConsumerWalletAccount to match checkout's lock order and prevent ABBA deadlocks.
+    lock_wallet(db, order.user_id)
     acct = _lock_wallet_account(db, order.user_id, create=True)
     assert acct is not None
 
-    if actual == applied_total and already_refunded == 0:
-        principal_restore = int(order.wallet_principal_cents)
-        bonus_restore = int(order.wallet_bonus_cents)
-    else:
-        principal_restore = (actual * int(order.wallet_principal_cents)) // applied_total
-        bonus_restore = actual - principal_restore
+    # Prefix-difference allocation guarantees sum(principal_restore) == wallet_principal_cents across N partial refunds.
+    orig_principal = int(order.wallet_principal_cents)
+    before_principal = (already_refunded * orig_principal) // applied_total
+    after_principal = ((already_refunded + actual) * orig_principal) // applied_total
+    principal_restore = after_principal - before_principal
+    bonus_restore = actual - principal_restore
 
     acct.principal_cents += principal_restore
     acct.bonus_cents += bonus_restore
@@ -180,6 +185,8 @@ def verify_order_pickup(
     for child in children:
         if restrict_store_ids is not None and child.store_id not in restrict_store_ids:
             continue
+        if db.scalar(select(shipment_blocked_by_after_sale(child.id))):
+            raise HTTPException(409, "该自提订单存在处理中售后或已全额退款，禁止核销提货")
         if child.status in ("awaiting_fulfillment", "shipped"):
             child.shipping_carrier = "本地自提"
             child.shipping_tracking = order.pickup_code

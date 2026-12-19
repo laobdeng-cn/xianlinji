@@ -119,26 +119,7 @@ const verifyingId = ref('')
 const verifyError = ref('')
 async function verifyPickup(row: MerchantOrder) {
   if (verifyingId.value || !canVerifyPickup(row)) return
-  const codeText = row.pickup_code ? `（核销码 ${row.pickup_code}）` : ''
-  const accepted = await confirmDialog.value?.ask({
-    title: '确认核销自提订单',
-    description: `请核对提货人与商品${codeText}。确认已完成现场自提交付？`,
-    action: '确认核销',
-    destructive: false,
-  })
-  if (!accepted) return
-  verifyingId.value = row.id
-  verifyError.value = ''
-  notice.value = ''
-  try {
-    await merchantApi.verifyMerchantPickupOrder(row.id, row.pickup_code || undefined)
-    notice.value = row.pickup_code ? `已核销自提订单：${row.pickup_code}` : '已核销自提订单。'
-    await load()
-  } catch (reason) {
-    verifyError.value = reason instanceof Error ? reason.message : '核销自提订单失败'
-  } finally {
-    verifyingId.value = ''
-  }
+  await router.push('/orders/' + row.id)
 }
 
 const shipmentDialog = ref<HTMLDialogElement | null>(null)

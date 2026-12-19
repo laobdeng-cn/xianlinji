@@ -21,8 +21,7 @@ x-backend-app: &backend-app
   environment:
     XIANLINJI_PREPROD_SIMULATED: "0"
     CONSUMER_DEV_AUTH_ENABLED: "false"
-    AFFILIATE_MANUAL_PAYOUT_ENABLED: "false"
-    AFFILIATE_SANDBOX_PAYOUT_ENABLED: "false"
+    WALLET_DEMO_TOPUP_ENABLED: "false"
     POSTGRES_USER: ${POSTGRES_USER:-zironggonggeng}
     POSTGRES_DB: ${POSTGRES_DB:-zironggonggeng}
     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in infra/.env.prod}
@@ -82,7 +81,6 @@ services:
         target: /run/wechat-pay
         read_only: true
       - catalog_media:/srv/xianlinji/.private/product-images
-      - live_replay_media:/srv/xianlinji/.private/live-replays
       - qualification_evidence:/srv/xianlinji/.private/qualification-evidence
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -209,7 +207,6 @@ volumes:
   postgres_data: {}
   redis_data: {}
   catalog_media: {}
-  live_replay_media: {}
   qualification_evidence: {}
   caddy_data: {}
   caddy_config: {}

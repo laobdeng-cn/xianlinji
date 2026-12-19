@@ -21,6 +21,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.db.session import SessionLocal
 from app.models.order import ConsumerOrder
 from app.models.order_expiry_event import OrderExpiryEvent
@@ -248,6 +249,15 @@ def main() -> None:
             log.info("履约跟进：刷新承运商轨迹 %s 个，自动确认收货 %s 个", tracking_updated, auto_received)
         if configured():
             log.info("主动查单结果 %s", scan_pending_payments(args.batch_size))
+        if get_settings().wechat_shipping_enabled:
+            from app.scripts.report_wechat_shipping import run_once as report_shipping_once
+
+            try:
+                shipping_stats = report_shipping_once(limit=min(args.batch_size, 100))
+                if any(shipping_stats.values()):
+                    log.info("微信发货信息上报结果 %s", shipping_stats)
+            except Exception:
+                log.exception("微信发货信息上报本轮异常，下轮将重试")
         print(
             f"本次已释放 {stats['expired']} 个超时订单，"
             f"确认付款 {stats['paid']}，保留待核查 {stats['held']}，异常 {stats['error']}。",

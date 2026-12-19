@@ -17,6 +17,7 @@ from app.services.affiliate_settlement import lock_child_promoters
 from app.services.consumer_points import reconcile_refund_points
 from app.services.consumer_inbox import sale_message
 from app.services.shipping_reports import enqueue_shipping_report
+from app.services.wallet_checkout import cash_payable_cents, restore_wallet_for_order
 from app.services.wechat_time import provider_time
 
 PROVIDER_STATES = {"PROCESSING": "processing", "SUCCESS": "succeeded",
@@ -66,12 +67,17 @@ def apply_refund_evidence(db: Session, record: RefundRecord, order: ConsumerOrde
     amount = data.get("amount")
     claim = db.get(AfterSaleRequest, record.after_sale_request_id)
     child = db.get(MerchantOrder, claim.merchant_order_id) if claim else None
+    claim_cents = int(claim.requested_amount * 100) if claim is not None else -1
+    wallet_part = claim_cents - record.refund_cents if claim is not None else -1
+    wallet_rem = int(order.wallet_applied_cents or 0) - int(order.wallet_refunded_cents or 0)
+    expected_wx_total = cash_payable_cents(order)
     if (not isinstance(state, str) or state not in PROVIDER_STATES
             or order.status != "paid" or not order.paid_at
             or record.consumer_order_id != order.id or child is None or child.consumer_order_id != order.id
             or record.original_transaction_id != order.wx_transaction_id
-            or record.total_cents != order.total_amount * 100
-            or record.refund_cents != claim.requested_amount * 100
+            or record.total_cents != expected_wx_total
+            or wallet_part < 0
+            or (record.verified_at is None and wallet_part > wallet_rem)
             or claim.requested_amount > child.charge_amount
             or data.get("out_refund_no") != record.out_refund_no
             or data.get("transaction_id") != record.original_transaction_id
@@ -114,11 +120,25 @@ def apply_refund_evidence(db: Session, record: RefundRecord, order: ConsumerOrde
     record.state = target
     if target == "succeeded" and record.verified_at is None:
         record.verified_at = datetime.now(timezone.utc)
+        if wallet_part > 0:
+            restore_wallet_for_order(
+                db,
+                order,
+                wallet_part,
+                note=f"混合支付售后退回储值余额 #{claim.id.hex[:8].upper()}",
+                reference_id=str(claim.id),
+            )
         lock_child_promoters(db, claim.merchant_order_id)
-        reverse_refunded_commission(db, order.id, record.after_sale_request_id, record.refund_cents)
+        reverse_refunded_commission(db, order.id, record.after_sale_request_id, claim_cents)
         db.flush()
         reconcile_refund_points(db, order, claim)
-        sale_message(db, order, claim, "settled", "退款已完成", f"支付渠道已确认退款 ¥{claim.requested_amount}。")
+        if wallet_part > 0:
+            sale_message(
+                db, order, claim, "settled", "退款已完成",
+                f"微信已确认退款 ¥{record.refund_cents / 100:.2f}，另 ¥{wallet_part / 100:.2f} 已原路退回储值钱包。",
+            )
+        else:
+            sale_message(db, order, claim, "settled", "退款已完成", f"支付渠道已确认退款 ¥{claim.requested_amount}。")
         enqueue_shipping_report(db, order)
     record.exception_code = None
     add_refund_event(db, record, source, target, actor, event_id)

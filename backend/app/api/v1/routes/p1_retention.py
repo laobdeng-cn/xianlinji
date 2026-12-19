@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import secrets
+import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated
 from uuid import UUID
@@ -10,6 +12,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -17,6 +20,7 @@ from app.core.consumer_auth import get_current_consumer, get_optional_consumer
 from app.core.security import get_current_platform_admin
 from app.db.session import get_db
 from app.models.consumer_membership import ConsumerMembership
+from app.models.inventory_movement import InventoryMovement
 from app.models.phase5_p1 import (
     ConsumerSubscription,
     ConsumerWalletAccount,
@@ -28,7 +32,7 @@ from app.models.phase5_p1 import (
 from app.models.product import Product, ProductSpec
 from app.models.store import Store
 from app.models.user import User
-from app.services.consumer_points import award_bonus_points
+from app.services.consumer_points import award_bonus_points, lock_wallet
 from app.services.private_membership import (
     ensure_personal_invite_code,
     membership_status,
@@ -57,14 +61,18 @@ def _yuan_str(cents: int) -> str:
 
 
 def _get_or_create_wallet(db: Session, user_id: UUID, *, lock: bool = False) -> ConsumerWalletAccount:
+    if lock:
+        lock_wallet(db, user_id)
+    db.execute(
+        pg_insert(ConsumerWalletAccount)
+        .values(user_id=user_id, balance_cents=0, principal_cents=0, bonus_cents=0)
+        .on_conflict_do_nothing(index_elements=[ConsumerWalletAccount.user_id])
+    )
     stmt = select(ConsumerWalletAccount).where(ConsumerWalletAccount.user_id == user_id)
     if lock:
         stmt = stmt.with_for_update()
     acct = db.scalar(stmt)
-    if acct is None:
-        acct = ConsumerWalletAccount(user_id=user_id, balance_cents=0, principal_cents=0, bonus_cents=0)
-        db.add(acct)
-        db.flush()
+    assert acct is not None
     return acct
 
 
@@ -125,7 +133,14 @@ def _serialize_sub(s: ConsumerSubscription) -> dict:
     }
 
 
-def _serialize_card(c: RedemptionCard, product: Product | None = None, store: Store | None = None, *, viewer_is_member: bool = False) -> dict:
+def _serialize_card(
+    c: RedemptionCard,
+    product: Product | None = None,
+    store: Store | None = None,
+    *,
+    viewer_is_member: bool = False,
+    include_recipient: bool = True,
+) -> dict:
     now = _utc_now()
     eff_status = c.status
     if eff_status == "unused" and c.expires_at <= now:
@@ -149,8 +164,8 @@ def _serialize_card(c: RedemptionCard, product: Product | None = None, store: St
         "status": eff_status,
         "expires_at": c.expires_at,
         "redeemed_at": c.redeemed_at,
-        "recipient_name": c.recipient_name,
-        "recipient_address": c.recipient_address,
+        "recipient_name": c.recipient_name if include_recipient else None,
+        "recipient_address": c.recipient_address if include_recipient else None,
         "grants_membership_on_redeem": not viewer_is_member,
         "membership_auto_granted": c.membership_auto_granted,
         "created_at": c.created_at,
@@ -243,8 +258,17 @@ def get_my_wallet(db: Db, user: Consumer, response: Response):
 def consumer_wallet_topup(payload: WalletTopupIn, db: Db, user: Consumer):
     require_private_member_access(db, user, action_label="储值充值")
     settings = get_settings()
-    if settings.wechat_pay_enabled:
-        raise HTTPException(409, "正式微信支付环境请通过微信支付储值下单完成入账")
+    demo_allowed = (
+        not settings.wechat_pay_enabled
+        and (
+            settings.wallet_demo_topup_enabled
+            or settings.consumer_dev_auth_enabled
+            or os.environ.get("XIANLINJI_PREPROD_SIMULATED") == "1"
+            or os.environ.get("XIANLINJI_RUN_DB_TESTS") == "1"
+        )
+    )
+    if not demo_allowed:
+        raise HTTPException(409, "正式环境已关闭免支付储值入账，请联系专属管家或通过微信支付充值")
 
     tier = db.scalar(select(StoredValueTier).where(StoredValueTier.id == payload.tier_id, StoredValueTier.is_active.is_(True)))
     if tier is None:
@@ -376,31 +400,32 @@ def list_my_subscriptions(db: Db, user: Consumer, response: Response):
 @router.post("/consumer/subscriptions", status_code=201)
 def create_subscription(payload: SubscribeIn, db: Db, user: Consumer):
     require_private_member_access(db, user, action_label="开通周期购")
+    if not payload.use_wallet:
+        raise HTTPException(409, "周期购当前仅支持储值余额全额开通，请先充值储值钱包")
     plan = db.scalar(select(SubscriptionPlan).where(SubscriptionPlan.id == payload.plan_id, SubscriptionPlan.is_active.is_(True)))
     if plan is None:
         raise HTTPException(404, "周期购套餐不存在或已下线")
 
-    if payload.use_wallet:
-        acct = _get_or_create_wallet(db, user.id, lock=True)
-        if acct.balance_cents < plan.price_cents:
-            raise HTTPException(
-                409,
-                f"储值余额不足（当前 ¥{_yuan_str(acct.balance_cents)}，套餐需 ¥{_yuan_str(plan.price_cents)}），请先充值",
-            )
-        acct.balance_cents -= plan.price_cents
-        prin_deduct = min(acct.principal_cents, plan.price_cents)
-        acct.principal_cents -= prin_deduct
-        acct.bonus_cents = max(0, acct.bonus_cents - (plan.price_cents - prin_deduct))
-        db.add(
-            ConsumerWalletLedger(
-                user_id=user.id,
-                kind="consume",
-                delta_cents=-plan.price_cents,
-                balance_after_cents=acct.balance_cents,
-                reference_id=str(plan.id),
-                note=f"开通周期购 · {plan.title}",
-            )
+    acct = _get_or_create_wallet(db, user.id, lock=True)
+    if acct.balance_cents < plan.price_cents:
+        raise HTTPException(
+            409,
+            f"储值余额不足（当前 ¥{_yuan_str(acct.balance_cents)}，套餐需 ¥{_yuan_str(plan.price_cents)}），请先充值",
         )
+    acct.balance_cents -= plan.price_cents
+    prin_deduct = min(acct.principal_cents, plan.price_cents)
+    acct.principal_cents -= prin_deduct
+    acct.bonus_cents = max(0, acct.bonus_cents - (plan.price_cents - prin_deduct))
+    db.add(
+        ConsumerWalletLedger(
+            user_id=user.id,
+            kind="consume",
+            delta_cents=-plan.price_cents,
+            balance_after_cents=acct.balance_cents,
+            reference_id=str(plan.id),
+            note=f"开通周期购 · {plan.title}",
+        )
+    )
 
     sub = ConsumerSubscription(
         user_id=user.id,
@@ -598,7 +623,11 @@ def preview_redemption_card(card_code: str, db: Db, response: Response, viewer: 
     if card is None:
         raise HTTPException(404, "提货卡编号不存在，请核对后重试")
     is_mem = bool(viewer and membership_status(db.get(ConsumerMembership, viewer.id)) == "active")
-    return _serialize_card(card, db.get(Product, card.product_id), db.get(Store, card.store_id), viewer_is_member=is_mem)
+    is_owner = bool(viewer and (viewer.is_platform_admin or (card.redeemed_by_user_id and viewer.id == card.redeemed_by_user_id)))
+    return _serialize_card(
+        card, db.get(Product, card.product_id), db.get(Store, card.store_id),
+        viewer_is_member=is_mem, include_recipient=is_owner,
+    )
 
 
 @router.post("/consumer/redemption-cards/{card_code}/redeem")
@@ -617,17 +646,33 @@ def redeem_corporate_card(card_code: str, payload: RedeemCardIn, db: Db, user: C
         raise HTTPException(409, "该提货卡已过期")
 
     product = db.scalar(select(Product).where(Product.id == card.product_id).with_for_update())
-    if product is not None:
-        if card.product_spec_id:
-            spec = db.scalar(select(ProductSpec).where(ProductSpec.id == card.product_spec_id).with_for_update())
-            if spec is not None:
-                if spec.stock_quantity < card.quantity:
-                    raise HTTPException(409, "当前礼盒库存暂时不足，请联系专属管家优先调货")
-                spec.stock_quantity -= card.quantity
-                all_specs = db.scalars(select(ProductSpec).where(ProductSpec.product_id == product.id)).all()
-                product.stock_quantity = sum(max(0, s.stock_quantity) for s in all_specs if s.is_active)
-        elif product.stock_quantity >= card.quantity:
-            product.stock_quantity -= card.quantity
+    if product is None or product.deleted_at is not None:
+        raise HTTPException(409, "提货卡绑定商品已下架或不存在，请联系专属管家处理")
+    qty_before = product.stock_quantity
+    if card.product_spec_id:
+        spec = db.scalar(select(ProductSpec).where(ProductSpec.id == card.product_spec_id).with_for_update())
+        if spec is None or not spec.is_active:
+            raise HTTPException(409, "提货卡绑定商品规格已停用，请联系专属管家处理")
+        if spec.stock_quantity < card.quantity:
+            raise HTTPException(409, "当前礼盒库存暂时不足，请联系专属管家优先调货")
+        spec.stock_quantity -= card.quantity
+        all_specs = db.scalars(select(ProductSpec).where(ProductSpec.product_id == product.id)).all()
+        product.stock_quantity = sum(max(0, s.stock_quantity) for s in all_specs if s.is_active)
+    else:
+        if product.stock_quantity < card.quantity:
+            raise HTTPException(409, "当前礼盒库存暂时不足，请联系专属管家优先调货")
+        product.stock_quantity -= card.quantity
+    db.add(
+        InventoryMovement(
+            product_id=product.id,
+            actor_user_id=user.id,
+            request_id=uuid.uuid4(),
+            delta=-card.quantity,
+            quantity_before=qty_before,
+            quantity_after=product.stock_quantity,
+            reason=f"提货卡兑换 {card.card_code}",
+        )
+    )
 
     card.status = "redeemed"
     card.redeemed_by_user_id = user.id

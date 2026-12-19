@@ -109,7 +109,7 @@ else
 fi
 
 # 4. Production safety flags
-for flag in CONSUMER_DEV_AUTH_ENABLED AFFILIATE_MANUAL_PAYOUT_ENABLED AFFILIATE_SANDBOX_PAYOUT_ENABLED; do
+for flag in CONSUMER_DEV_AUTH_ENABLED WALLET_DEMO_TOPUP_ENABLED AFFILIATE_MANUAL_PAYOUT_ENABLED AFFILIATE_SANDBOX_PAYOUT_ENABLED; do
   val=$(get_env "$flag" | tr '[:upper:]' '[:lower:]')
   if [[ "$val" == "true" || "$val" == "1" ]]; then
     fail "生产安全红线违规：${flag} 必须为 false（当前：${val}）"
@@ -194,6 +194,13 @@ if is_placeholder "$LIVE_HLS"; then
   warn "LIVE_HLS_PUBLIC_BASE 仍为占位符，请在上线前配置云直播拉流域名或启用 --profile self-hosted-live"
 else
   pass "直播拉流入口：$LIVE_HLS"
+fi
+
+LIVE_SECRET=$(get_env LIVE_MEDIA_WEBHOOK_SECRET)
+if is_placeholder "$LIVE_SECRET" || [[ ! "$LIVE_SECRET" =~ ^[A-Za-z0-9_-]{24,128}$ ]]; then
+  fail "LIVE_MEDIA_WEBHOOK_SECRET 未配置或不符合安全格式（须为 24~128 位字母/数字/_/-，请用 openssl rand -hex 24 生成）"
+else
+  pass "LIVE_MEDIA_WEBHOOK_SECRET 强度与 URL 安全字符校验通过（${#LIVE_SECRET} 字符）"
 fi
 
 # 10. Optional Live HTTPS checks

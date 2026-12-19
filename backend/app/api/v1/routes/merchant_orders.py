@@ -98,7 +98,10 @@ def detail(
         "pickup_point_name": (parent.pickup_point_name_snapshot if parent else None),
         "pickup_point_address": (parent.pickup_point_address_snapshot if parent else None),
         "pickup_hours": (parent.pickup_hours_snapshot if parent else None),
-        "pickup_code": (parent.pickup_code if (parent and paid) else None),
+        "pickup_code": (
+            (parent.pickup_code if parent.pickup_verified_at is not None else f"ZT-****{parent.pickup_code[-2:]}")
+            if (parent and paid and parent.pickup_code) else None
+        ),
         "pickup_verified_at": (parent.pickup_verified_at if parent else None),
         "wallet_applied_cents": int(parent.wallet_applied_cents or 0) if parent else 0,
         "payment_method": (
@@ -251,19 +254,19 @@ def ship_order(merchant_order_id: uuid.UUID, payload: ShipmentIn, db: Db, auth: 
 
 class MerchantPickupVerifyIn(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    pickup_code: str | None = Field(default=None, min_length=4, max_length=24)
+    pickup_code: str = Field(min_length=4, max_length=24)
 
 
 @router.post("/{merchant_order_id}/verify-pickup")
-def verify_pickup_order(merchant_order_id: uuid.UUID, db: Db, auth: Auth, payload: MerchantPickupVerifyIn | None = None):
+def verify_pickup_order(merchant_order_id: uuid.UUID, payload: MerchantPickupVerifyIn, db: Db, auth: Auth):
     visible = authorized_order(db, auth, merchant_order_id)
     parent = db.scalar(select(ConsumerOrder).where(ConsumerOrder.id == visible.consumer_order_id).with_for_update())
     row = db.scalar(select(MerchantOrder).where(MerchantOrder.id == merchant_order_id)
                     .with_for_update().execution_options(populate_existing=True))
     if parent is None or row is None:
         raise HTTPException(404, "订单不存在")
-    if payload and payload.pickup_code and parent.pickup_code and payload.pickup_code.upper() != parent.pickup_code.upper():
-        raise HTTPException(409, "输入的自提核销码与本订单不匹配")
+    if not parent.pickup_code or payload.pickup_code.upper() != parent.pickup_code.upper():
+        raise HTTPException(409, "输入的自提核销码与本订单不匹配，请向会员核对完整核销码")
     verify_order_pickup(db, parent, actor_user_id=auth.user.id, restrict_store_ids={row.store_id})
     db.commit()
     db.refresh(row)

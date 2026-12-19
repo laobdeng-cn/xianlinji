@@ -82,7 +82,7 @@ openssl rand -hex 24
 # 1. 上线前强制配置核验（存在红线问题会自动阻断退出）
 bash infra/scripts/prod-preflight.sh infra/.env.prod
 
-# 2. 构建并启动完整生产栈（自动执行数据库 0070 迁移 + 签发 HTTPS 证书）
+# 2. 构建并启动完整生产栈（自动执行数据库 0071 迁移 + 签发 HTTPS 证书）
 docker compose --env-file infra/.env.prod -f infra/compose.prod.yaml up -d --build
 
 # 3. 查看所有容器健康状态
@@ -101,7 +101,16 @@ docker compose --env-file infra/.env.prod -f infra/compose.prod.yaml ps
    docker compose --env-file infra/.env.prod -f infra/compose.prod.yaml \
      exec -it api python -m app.scripts.setup_platform_admin --apply
    ```
-2. **登录平台运营中心**：浏览器访问 `https://admin.your-domain.com/platform-review`（或 `/platform-storefront`）。
+2. **执行幂等开服初始化**（自动预置默认商品分类、储值卡档位与首批私域创始邀请码，不含任何演示脏数据）：
+   ```bash
+   # 先预演确认变更
+   docker compose --env-file infra/.env.prod -f infra/compose.prod.yaml \
+     exec api python -m app.scripts.bootstrap_production --founder-code ZRGG2026 --founder-quota 50
+   # 确认无误后加 --apply 正式写入
+   docker compose --env-file infra/.env.prod -f infra/compose.prod.yaml \
+     exec api python -m app.scripts.bootstrap_production --apply --founder-code ZRGG2026 --founder-quota 50
+   ```
+3. **登录平台运营中心**：浏览器访问 `https://admin.your-domain.com/platform-review`（或 `/platform-storefront`）。
 3. **发放首批私域创始邀请码**：进入左侧 **「私域会员与邀请」**（`/platform-membership`），签发创始渠道邀请码（例如 `ZRGG2026`，配置可用次数、新人积分与无门槛礼券）。
 4. **配置首页活动轮播与热搜词**：进入 **「首页运营与自检」**（`/platform-storefront`），上传首期应季农产 Banner 头图、配置热搜标签，并点击 **「生产上线就绪自检」** 确认关键项全部为绿色就绪。
 

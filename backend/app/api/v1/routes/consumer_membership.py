@@ -444,7 +444,9 @@ def platform_patch_invite(invite_id: UUID, payload: PlatformInvitePatchIn, db: D
     if payload.max_uses is not None:
         row.max_uses = payload.max_uses
         if row.kind == "member" and row.owner_user_id is not None:
-            om = db.get(ConsumerMembership, row.owner_user_id)
+            om = db.scalar(
+                select(ConsumerMembership).where(ConsumerMembership.user_id == row.owner_user_id).with_for_update()
+            )
             if om is not None:
                 om.invite_quota = payload.max_uses
     db.commit()
