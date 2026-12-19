@@ -300,7 +300,7 @@ const merchantPortalSub = computed(() => {
   if (merchantSessionReady.value) {
     return '已登录商家工作台 · 点击快速切换进入'
   }
-  return '合作农户 / 商家专属 · 手机管货改价与扫码核销'
+  return '合作农户专属 · 手机改价补库与核销'
 })
 const merchantPortalCta = computed(() => {
   if (merchantPortalReady.value) return '进入工作台'

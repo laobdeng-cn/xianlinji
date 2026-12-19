@@ -603,7 +603,9 @@ onPullDownRefresh(async () => {
   color: #18181b;
 }
 .sheet-close {
-  padding: 2px 10px;
+  margin: 0;
+  flex: none;
+  padding: 0 12px;
   height: 28px;
   line-height: 28px;
   border-radius: 999px;
@@ -696,6 +698,8 @@ onPullDownRefresh(async () => {
   padding-top: 4px;
 }
 .photo-btn {
+  margin: 0;
+  flex: none;
   height: 34px;
   line-height: 32px;
   padding: 0 12px;
@@ -721,6 +725,8 @@ onPullDownRefresh(async () => {
   font-size: 12.5px;
 }
 .save-btn {
+  margin: 4px 0 0;
+  width: 100%;
   height: 44px;
   line-height: 44px;
   border-radius: 999px;

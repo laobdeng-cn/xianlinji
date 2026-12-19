@@ -272,6 +272,8 @@ onPullDownRefresh(async () => {
   color: #14532d;
 }
 .scan-pill {
+  margin: 0;
+  flex: none;
   height: 28px;
   line-height: 28px;
   padding: 0 12px;
@@ -300,6 +302,7 @@ onPullDownRefresh(async () => {
   text-transform: uppercase;
 }
 .verify-btn {
+  margin: 0;
   flex: none;
   height: 38px;
   line-height: 38px;
@@ -475,6 +478,8 @@ onPullDownRefresh(async () => {
   color: #18181b;
 }
 .act-btn.primary {
+  margin: 0;
+  flex: none;
   height: 32px;
   line-height: 32px;
   padding: 0 14px;

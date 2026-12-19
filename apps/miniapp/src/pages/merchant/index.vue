@@ -28,8 +28,8 @@
               <text class="hero-pill qual">{{ overview.qualification_status === 'approved' ? '资质已认证' : '资质待完善' }}</text>
             </view>
             <text class="store-name">{{ overview.business_name }}</text>
-            <text class="store-sub">
-              {{ overview.stores.map(s => s.name).join(' · ') || '自戎贡耕合作门店' }}
+            <text v-if="storeSubText" class="store-sub">
+              {{ storeSubText }}
             </text>
           </view>
           <button class="switch-buyer-btn" @tap="backToBuyer">切回买家端</button>
@@ -118,7 +118,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import AccountPageHeader from '@/components/AccountPageHeader.vue'
 import {
@@ -133,6 +133,17 @@ import {
 const loading = ref(false)
 const errorText = ref('')
 const overview = ref<MerchantMobileOverview | null>(null)
+const storeSubText = computed(() => {
+  const ov = overview.value
+  if (!ov) return ''
+  const names = ov.stores.map(s => s.name.trim()).filter(Boolean)
+  if (!names.length) return '自戎贡耕合作门店'
+  const joined = names.join(' · ')
+  if (joined === ov.business_name.trim()) {
+    return `共 ${names.length} 家合作门店 · 手机与电脑端实时同步`
+  }
+  return joined
+})
 
 function roleLabel(role: string) {
   if (role === 'host') return '主播场控'
@@ -196,13 +207,13 @@ function scanPickup() {
 }
 
 function backToBuyer() {
-  uni.switchTab({ url: '/pages/mine/index' })
+  uni.reLaunch({ url: '/pages/mine/index' })
 }
 
 function logoutMerchant() {
   clearMerchantSession()
   uni.showToast({ title: '已退出商家会话', icon: 'none' })
-  uni.switchTab({ url: '/pages/mine/index' })
+  uni.reLaunch({ url: '/pages/mine/index' })
 }
 
 onShow(() => {
@@ -299,6 +310,7 @@ onPullDownRefresh(async () => {
   opacity: 0.88;
 }
 .switch-buyer-btn {
+  margin: 0;
   flex: none;
   height: 30px;
   line-height: 28px;
@@ -349,6 +361,7 @@ onPullDownRefresh(async () => {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  cursor: pointer;
 }
 .scan-copy {
   flex: 1;
@@ -398,6 +411,7 @@ onPullDownRefresh(async () => {
   font-size: 12.5px;
   color: #15803d;
   font-weight: 600;
+  cursor: pointer;
 }
 .kpi-grid {
   display: grid;
@@ -405,6 +419,7 @@ onPullDownRefresh(async () => {
   gap: 8px;
 }
 .kpi-tile {
+  margin: 0;
   padding: 10px 4px;
   border-radius: 12px;
   background: #f8fafc;
