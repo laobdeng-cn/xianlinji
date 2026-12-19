@@ -130,6 +130,17 @@ export const qualificationApi = {
   downloadOwn: (id: string, doc: QualificationDocument) => download(`/qualification/${id}/documents/${doc.id}`, 'merchant', doc.original_filename),
 }
 
+export interface MerchantOnboardingInviteItem {
+  id: string
+  code: string
+  label: string
+  max_uses: number
+  used_count: number
+  is_active: boolean
+  expires_at: string | null
+  created_at?: string
+}
+
 export const platformApi = {
   liveSessions: (page: number, status: LiveStatus | '') =>
     request<LivePage<LiveSummary>>('/live/sessions?' + liveQuery(page, status ? { status } : {}), 'platform'),
@@ -177,4 +188,15 @@ export const platformApi = {
     if (!response.ok) throw new ApiError(response.status, `图片读取失败（HTTP ${response.status}）`)
     return await response.blob()
   },
+  merchantInvites: (limit = 50) =>
+    request<{ items: MerchantOnboardingInviteItem[] }>(`/merchant-invites?limit=${limit}`, 'platform'),
+  createMerchantInvite: (payload: { label: string; max_uses: number; expires_days: number }) =>
+    request<MerchantOnboardingInviteItem>('/merchant-invites', 'platform', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  disableMerchantInvite: (inviteId: string) =>
+    request<{ id: string; is_active: boolean }>(`/merchant-invites/${encodeURIComponent(inviteId)}/disable`, 'platform', {
+      method: 'POST',
+    }),
 }

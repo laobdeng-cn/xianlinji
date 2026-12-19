@@ -6,8 +6,8 @@ import AppIcon from '../components/AppIcon.vue'
 import ActionConfirmDialog from '../components/ActionConfirmDialog.vue'
 import {
   clearPlatformToken, platformApi, platformSession, setPlatformToken,
-  type ApplicationStatus, type ProductQueueItem, type ProductReviewDetail,
-  type QualificationApplication, type QueueItem,
+  type ApplicationStatus, type MerchantOnboardingInviteItem, type ProductQueueItem,
+  type ProductReviewDetail, type QualificationApplication, type QueueItem,
 } from '../api/qualification'
 import type { ProductReviewEvent, ProductReviewStatus } from '../api/merchant'
 
@@ -18,7 +18,7 @@ const loading = ref(false)
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
-const tab = ref<'qualification' | 'products'>('qualification')
+const tab = ref<'qualification' | 'products' | 'invites'>('qualification')
 const filter = ref<ApplicationStatus | 'all'>('submitted')
 const productFilter = ref<ProductReviewStatus | 'all'>('pending')
 const items = ref<QueueItem[]>([])
@@ -27,6 +27,12 @@ const productItems = ref<ProductQueueItem[]>([])
 const productDetail = ref<ProductReviewDetail | null>(null)
 const productEvents = ref<ProductReviewEvent[]>([])
 const productImages = ref<string[]>([])
+const merchantInvites = ref<MerchantOnboardingInviteItem[]>([])
+const inviteLabel = ref('')
+const inviteMaxUses = ref(1)
+const inviteExpiresDays = ref(30)
+const inviteSubmitting = ref(false)
+const copiedCode = ref('')
 const detailLoading = ref(false)
 const confirmDialog = ref<InstanceType<typeof ActionConfirmDialog> | null>(null)
 let queueRequest = 0
@@ -97,27 +103,101 @@ async function load() {
     if (tab.value === 'qualification') {
       const response = await platformApi.queue(filter.value)
       if (request === queueRequest) items.value = response.items
-    } else {
+    } else if (tab.value === 'products') {
       const response = await platformApi.products(productFilter.value)
       if (request === queueRequest) productItems.value = response.items
+    } else {
+      const response = await platformApi.merchantInvites(50)
+      if (request === queueRequest) merchantInvites.value = response.items
     }
   } catch (reason) {
     if (request === queueRequest) {
       items.value = []
       productItems.value = []
-      error.value = reason instanceof Error ? reason.message : '审核列表加载失败'
+      merchantInvites.value = []
+      error.value = reason instanceof Error ? reason.message : '数据加载失败'
     }
   } finally {
     if (request === queueRequest) loading.value = false
   }
 }
 
-function switchTab(next: 'qualification' | 'products') {
+function switchTab(next: 'qualification' | 'products' | 'invites') {
   if (busy.value || next === tab.value) return
   tab.value = next
   queueKeyword.value = ''
   notice.value = ''
+  error.value = ''
   void load()
+}
+
+function inviteStatusInfo(inv: MerchantOnboardingInviteItem): { label: string; cls: string } {
+  if (!inv.is_active) return { label: '已停用', cls: 'rejected' }
+  if (inv.expires_at && Date.parse(inv.expires_at) <= Date.now()) return { label: '已过期', cls: 'rejected' }
+  if (inv.used_count >= inv.max_uses) return { label: '名额已满', cls: 'draft' }
+  return { label: '生效中', cls: 'approved' }
+}
+
+async function createInvite() {
+  if (inviteSubmitting.value || busy.value) return
+  const label = inviteLabel.value.trim()
+  if (label.length < 2) {
+    error.value = '请填写合作农户 / 基地备注名称（至少 2 个字）'
+    return
+  }
+  const maxUses = Math.max(1, Math.min(50, Math.floor(Number(inviteMaxUses.value) || 1)))
+  const expiresDays = Math.max(1, Math.min(365, Math.floor(Number(inviteExpiresDays.value) || 30)))
+  inviteSubmitting.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const created = await platformApi.createMerchantInvite({ label, max_uses: maxUses, expires_days: expiresDays })
+    inviteLabel.value = ''
+    inviteMaxUses.value = 1
+    inviteExpiresDays.value = 30
+    notice.value = `定向入驻码 ${created.code} 已签发，可点击复制发给受邀合作农户。`
+    await load()
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '签发入驻码失败'
+  } finally {
+    inviteSubmitting.value = false
+  }
+}
+
+async function copyInviteCode(code: string) {
+  try {
+    await navigator.clipboard.writeText(code)
+    copiedCode.value = code
+    notice.value = `已复制定向入驻码 ${code}`
+    setTimeout(() => {
+      if (copiedCode.value === code) copiedCode.value = ''
+    }, 2200)
+  } catch {
+    notice.value = `请手动复制入驻码：${code}`
+  }
+}
+
+async function disableInvite(inv: MerchantOnboardingInviteItem) {
+  if (busy.value || !inv.is_active) return
+  const accepted = await confirmDialog.value?.ask({
+    title: '停用定向入驻码',
+    description: `停用 ${inv.code}（${inv.label}）后，尚未使用的名额将立即失效，不影响已解锁并提交资质的农户。`,
+    action: '确认停用',
+    destructive: true,
+  })
+  if (!accepted) return
+  busy.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    await platformApi.disableMerchantInvite(inv.id)
+    notice.value = `入驻码 ${inv.code} 已停用。`
+    await load()
+  } catch (reason) {
+    error.value = reason instanceof Error ? reason.message : '停用失败'
+  } finally {
+    busy.value = false
+  }
 }
 
 async function select(item: QueueItem) {
@@ -284,8 +364,99 @@ onUnmounted(() => {
         <div class="review-tabs" aria-label="审核类型">
           <button type="button" :disabled="busy" :aria-pressed="tab === 'qualification'" :class="{ 'review-tab--active': tab === 'qualification' }" @click="switchTab('qualification')"><AppIcon name="shield" :size="17" />商家资质</button>
           <button type="button" :disabled="busy" :aria-pressed="tab === 'products'" :class="{ 'review-tab--active': tab === 'products' }" @click="switchTab('products')"><AppIcon name="package" :size="17" />商品上架</button>
+          <button type="button" :disabled="busy" :aria-pressed="tab === 'invites'" :class="{ 'review-tab--active': tab === 'invites' }" @click="switchTab('invites')"><AppIcon name="store" :size="17" />定向入驻码</button>
         </div>
-        <div class="review-layout">
+
+        <!-- Tab 3：定向合作农户入驻码管理 -->
+        <div v-if="tab === 'invites'" class="invites-layout">
+          <section class="panel invite-issue-panel">
+            <div class="panel-header"><h2>签发定向合作农户入驻码</h2></div>
+            <form class="invite-form" @submit.prevent="createInvite">
+              <p class="invite-intro">自戎贡耕商家入驻实行<strong>严格定向邀请制</strong>，不对外公开开放。签发后将 <code>MCH-XXXXXX</code> 发给受邀农户，即可在小程序内拍照提交资质审核。</p>
+              <label class="form-field">
+                <span>合作农户 / 基地备注名称（必填）</span>
+                <input v-model="inviteLabel" type="text" maxlength="120" placeholder="例如：宜宾南溪绿源生态家庭农场" :disabled="inviteSubmitting" required />
+              </label>
+              <div class="invite-form-grid">
+                <label class="form-field">
+                  <span>可用名额（1 ~ 50）</span>
+                  <input v-model.number="inviteMaxUses" type="number" min="1" max="50" :disabled="inviteSubmitting" />
+                </label>
+                <label class="form-field">
+                  <span>有效天数（1 ~ 365 天）</span>
+                  <input v-model.number="inviteExpiresDays" type="number" min="1" max="365" :disabled="inviteSubmitting" />
+                </label>
+              </div>
+              <button type="submit" class="primary-button invite-submit-btn" :disabled="inviteSubmitting">
+                {{ inviteSubmitting ? '签发中…' : '签发定向入驻码（MCH-XXXXXX）' }}
+              </button>
+            </form>
+            <div class="invite-steps">
+              <h3>定向入驻协作流程</h3>
+              <ol>
+                <li>平台运营在此签发并复制 <strong>MCH-XXXXXX</strong> 定向入驻码发给合作农场负责人；</li>
+                <li>负责人在微信小程序「我的 → 商家工作台 → 受邀合作农户入驻」输入邀请码并拍照上传证明；</li>
+                <li>提交后自动进入本页左侧「商家资质」待审核队列，核验通过后一键开通店铺。</li>
+              </ol>
+            </div>
+          </section>
+
+          <section class="panel invite-list-panel">
+            <div class="panel-header">
+              <h2>已签发定向入驻码</h2>
+              <span v-if="!loading" class="queue-size">{{ merchantInvites.length }} 条</span>
+            </div>
+            <div v-if="loading" class="state-placeholder">正在加载定向入驻码…</div>
+            <div v-else-if="!merchantInvites.length" class="state-placeholder">
+              <span class="review-empty"><AppIcon name="store" :size="23" />暂未签发定向入驻码，请在左侧生成首个合作农户邀请码</span>
+            </div>
+            <div v-else class="invite-table-wrap">
+              <table class="invite-table">
+                <thead>
+                  <tr>
+                    <th>入驻邀请码</th>
+                    <th>合作农户 / 基地备注</th>
+                    <th>使用进度</th>
+                    <th>有效期至</th>
+                    <th>状态</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="inv in merchantInvites" :key="inv.id">
+                    <td><code class="invite-code-pill">{{ inv.code }}</code></td>
+                    <td class="invite-label-cell">{{ inv.label }}</td>
+                    <td class="mono-num">{{ inv.used_count }} / {{ inv.max_uses }}</td>
+                    <td class="mono-num">{{ inv.expires_at ? new Date(inv.expires_at).toLocaleDateString('zh-CN') : '长期有效' }}</td>
+                    <td>
+                      <span :class="['workflow-status', inviteStatusInfo(inv).cls]">
+                        {{ inviteStatusInfo(inv).label }}
+                      </span>
+                    </td>
+                    <td>
+                      <div class="invite-row-actions">
+                        <button type="button" class="mini-copy-btn" @click="copyInviteCode(inv.code)">
+                          {{ copiedCode === inv.code ? '已复制' : '复制' }}
+                        </button>
+                        <button
+                          v-if="inv.is_active"
+                          type="button"
+                          class="mini-danger-btn"
+                          :disabled="busy"
+                          @click="disableInvite(inv)"
+                        >
+                          停用
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <div v-else class="review-layout">
           <section class="panel review-list">
             <div class="panel-header"><h2>审核状态</h2><span v-if="!loading" class="queue-size">{{ tab === 'qualification' ? shownApplications.length : shownProducts.length }} 条</span></div>
             <div class="review-filter">
@@ -476,4 +647,29 @@ onUnmounted(() => {
 .review-gallery a { display: block; }
 .review-gallery a img { display: block; width: 100%; height: 110px; object-fit: contain; background: #f5f5f7; border-radius: 8px; }
 .review-gallery figcaption { margin-top: 4px; font-size: 12px; color: var(--muted); }
+
+.invites-layout { display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); gap: 18px; align-items: start; }
+@media (max-width: 1024px) { .invites-layout { grid-template-columns: minmax(0, 1fr); } }
+.invite-issue-panel .panel-header, .invite-list-panel .panel-header { min-height: 56px; padding: 14px 18px; background: #fafafa; }
+.invite-issue-panel .panel-header h2, .invite-list-panel .panel-header h2 { margin: 0; font-size: 16px; color: #1a1a1a; }
+.invite-form { padding: 18px; display: grid; gap: 14px; }
+.invite-intro { margin: 0; font-size: 13px; color: #555555; line-height: 1.6; }
+.invite-intro code { padding: 1px 6px; border-radius: 6px; background: #fff2f3; color: #dc2430; font-weight: 700; }
+.invite-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.invite-submit-btn { width: 100%; justify-content: center; }
+.invite-steps { margin: 0 18px 18px; padding: 14px 16px; border-radius: 12px; background: #f8f8fa; border: 1px solid #ececf1; }
+.invite-steps h3 { margin: 0 0 8px; font-size: 13px; font-weight: 700; color: #1a1a1a; }
+.invite-steps ol { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 12px; color: #666666; line-height: 1.5; }
+.invite-table-wrap { overflow-x: auto; padding: 4px 18px 18px; }
+.invite-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.invite-table th { text-align: left; padding: 10px 8px; color: #8c8c8c; font-size: 12px; font-weight: 600; border-bottom: 1px solid #ececf1; white-space: nowrap; }
+.invite-table td { padding: 12px 8px; border-bottom: 1px solid #f2f2f6; vertical-align: middle; color: #1a1a1a; }
+.invite-code-pill { display: inline-block; padding: 4px 10px; border-radius: 8px; background: #fff2f3; color: #dc2430; font-weight: 800; font-size: 13px; letter-spacing: 0.4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.invite-label-cell { max-width: 220px; overflow-wrap: anywhere; font-weight: 600; }
+.mono-num { font-variant-numeric: tabular-nums; white-space: nowrap; color: #555555; }
+.invite-row-actions { display: flex; gap: 6px; align-items: center; }
+.mini-copy-btn { padding: 4px 10px; border-radius: 999px; border: 1px solid #f0b2b6; background: #fff4f5; color: #dc2430; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.mini-copy-btn:hover { background: #dc2430; color: #ffffff; border-color: #dc2430; }
+.mini-danger-btn { padding: 4px 10px; border-radius: 999px; border: 1px solid #e2e3ea; background: #ffffff; color: #666666; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.mini-danger-btn:hover { border-color: #dc2430; color: #dc2430; }
 </style>
