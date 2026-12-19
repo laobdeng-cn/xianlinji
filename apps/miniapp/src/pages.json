@@ -336,8 +336,8 @@
           "style": {
             "navigationStyle": "custom",
             "navigationBarTitleText": "商家登录",
-            "navigationBarBackgroundColor": "#f4f6f4",
-            "backgroundColor": "#f4f6f4"
+            "navigationBarBackgroundColor": "#f5f5f7",
+            "backgroundColor": "#f5f5f7"
           }
         },
         {
@@ -345,8 +345,8 @@
           "style": {
             "navigationStyle": "custom",
             "navigationBarTitleText": "商家工作台",
-            "navigationBarBackgroundColor": "#14532d",
-            "backgroundColor": "#f4f6f4",
+            "navigationBarBackgroundColor": "#f5f5f7",
+            "backgroundColor": "#f5f5f7",
             "enablePullDownRefresh": true
           }
         },
@@ -355,8 +355,8 @@
           "style": {
             "navigationStyle": "custom",
             "navigationBarTitleText": "商品快改",
-            "navigationBarBackgroundColor": "#14532d",
-            "backgroundColor": "#f4f6f4",
+            "navigationBarBackgroundColor": "#f5f5f7",
+            "backgroundColor": "#f5f5f7",
             "enablePullDownRefresh": true
           }
         },
@@ -365,8 +365,8 @@
           "style": {
             "navigationStyle": "custom",
             "navigationBarTitleText": "订单与核销",
-            "navigationBarBackgroundColor": "#14532d",
-            "backgroundColor": "#f4f6f4",
+            "navigationBarBackgroundColor": "#f5f5f7",
+            "backgroundColor": "#f5f5f7",
             "enablePullDownRefresh": true
           }
         }

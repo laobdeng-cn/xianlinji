@@ -268,9 +268,11 @@ onPullDownRefresh(async () => {
 }
 .store-hero {
   border-radius: 16px;
-  padding: 16px;
-  background: linear-gradient(135deg, #1b4332 0%, #2d6a4f 100%);
-  color: #ffffff;
+  padding: 18px 16px 16px;
+  background: linear-gradient(135deg, #27221c 0%, #171411 100%);
+  border: 1px solid rgba(243, 212, 140, 0.24);
+  box-shadow: 0 8px 22px rgba(20, 16, 12, 0.14);
+  color: #fff8ed;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -286,7 +288,7 @@ onPullDownRefresh(async () => {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
 }
 .hero-pills {
   display: flex;
@@ -294,31 +296,37 @@ onPullDownRefresh(async () => {
   gap: 6px;
 }
 .hero-pill {
-  padding: 2px 8px;
+  padding: 2px 9px;
   border-radius: 999px;
   font-size: 10.5px;
   font-weight: 700;
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(243, 212, 140, 0.16);
+  color: #f3d48c;
+}
+.hero-pill.qual {
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 248, 237, 0.9);
 }
 .store-name {
   font-size: 19px;
   font-weight: 800;
   line-height: 1.25;
+  color: #fff8ed;
 }
 .store-sub {
   font-size: 12px;
-  opacity: 0.88;
+  color: rgba(243, 212, 140, 0.78);
 }
 .switch-buyer-btn {
   margin: 0;
   flex: none;
   height: 30px;
   line-height: 28px;
-  padding: 0 11px;
+  padding: 0 12px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.45);
-  background: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
+  border: 1px solid rgba(243, 212, 140, 0.45);
+  background: rgba(243, 212, 140, 0.12);
+  color: #f3d48c;
   font-size: 12px;
   font-weight: 600;
 }
@@ -329,7 +337,7 @@ onPullDownRefresh(async () => {
   display: flex;
   align-items: center;
   padding-top: 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.18);
+  border-top: 1px solid rgba(243, 212, 140, 0.18);
 }
 .today-cell {
   flex: 1;
@@ -341,22 +349,24 @@ onPullDownRefresh(async () => {
 .today-val {
   font-size: 17px;
   font-weight: 800;
+  color: #f3d48c;
   font-variant-numeric: tabular-nums;
 }
 .today-label {
   font-size: 11px;
-  opacity: 0.85;
+  color: rgba(255, 248, 237, 0.72);
 }
 .today-divider {
   width: 1px;
   height: 24px;
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(243, 212, 140, 0.2);
 }
 .scan-banner {
-  padding: 14px 16px;
-  border-radius: 14px;
-  background: linear-gradient(90deg, #dcfce7 0%, #f0fdf4 100%);
-  border: 1px solid rgba(21, 128, 61, 0.25);
+  padding: 15px 16px;
+  border-radius: 16px;
+  background: #ffffff;
+  border: 1px solid rgba(220, 36, 48, 0.14);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.025);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -368,34 +378,34 @@ onPullDownRefresh(async () => {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 .scan-title {
   font-size: 15px;
   font-weight: 800;
-  color: #14532d;
+  color: #1a1a1a;
 }
 .scan-sub {
   font-size: 12px;
-  color: #166534;
+  color: #8c8c8c;
 }
 .scan-cta {
   flex: none;
-  padding: 7px 14px;
+  padding: 7px 16px;
   border-radius: 999px;
-  background: #15803d;
+  background: linear-gradient(90deg, #e83844 0%, #d92431 100%);
   color: #ffffff;
   font-size: 13px;
   font-weight: 700;
 }
 .section-card {
   background: #ffffff;
-  border-radius: 14px;
-  border: 1px solid #ececf0;
-  padding: 14px;
+  border-radius: 16px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.025);
+  padding: 15px 16px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 .section-head {
   display: flex;
@@ -403,13 +413,13 @@ onPullDownRefresh(async () => {
   justify-content: space-between;
 }
 .section-title {
-  font-size: 15px;
+  font-size: 15.5px;
   font-weight: 800;
-  color: #18181b;
+  color: #1a1a1a;
 }
 .section-refresh {
   font-size: 12.5px;
-  color: #15803d;
+  color: #dc2430;
   font-weight: 600;
   cursor: pointer;
 }
@@ -422,8 +432,8 @@ onPullDownRefresh(async () => {
   margin: 0;
   padding: 10px 4px;
   border-radius: 12px;
-  background: #f8fafc;
-  border: 1px solid #f1f5f9;
+  background: #f6f7f9;
+  border: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -456,11 +466,12 @@ onPullDownRefresh(async () => {
   gap: 8px;
 }
 .action-item {
+  margin: 0;
   width: 100%;
-  padding: 12px;
+  padding: 12px 14px;
   border-radius: 12px;
-  background: #fafafa;
-  border: 1px solid #ececf0;
+  background: #f6f7f9;
+  border: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -496,12 +507,14 @@ onPullDownRefresh(async () => {
   margin-top: 4px;
 }
 .ghost-btn {
-  height: 40px;
-  line-height: 38px;
+  margin: 0;
+  width: 100%;
+  height: 42px;
+  line-height: 40px;
   border-radius: 999px;
-  border: 1px solid #d4d4d8;
+  border: 1px solid #e4e4e7;
   background: #ffffff;
-  color: #52525b;
+  color: #666666;
   font-size: 13.5px;
   font-weight: 600;
 }

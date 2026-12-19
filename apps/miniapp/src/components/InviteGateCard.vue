@@ -9,7 +9,7 @@
     <text class="gate-sub">{{ subtitle }}</text>
 
     <view v-if="suspended" class="gate-suspended" role="alert">
-      <text class="gate-suspended-text">您的会员资格当前已被暂停，请联系专属管家或平台核实恢复。</text>
+      <text class="gate-suspended-text">您的会员资格当前已被暂停，请联系平台客服核实恢复。</text>
     </view>
 
     <template v-else>

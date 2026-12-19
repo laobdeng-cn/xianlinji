@@ -177,43 +177,48 @@ onShow(() => {
   gap: 12px;
 }
 .hero-card {
-  padding: 18px 16px;
+  padding: 20px 18px;
   border-radius: 16px;
-  background: linear-gradient(135deg, #1b4332 0%, #2d6a4f 100%);
+  background: linear-gradient(135deg, #27221c 0%, #171411 100%);
+  border: 1px solid rgba(243, 212, 140, 0.24);
+  box-shadow: 0 8px 22px rgba(20, 16, 12, 0.14);
   color: #ffffff;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
 }
 .hero-badge {
   align-self: flex-start;
-  padding: 2px 8px;
+  padding: 3px 10px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(243, 212, 140, 0.16);
+  border: 1px solid rgba(243, 212, 140, 0.32);
+  color: #f3d48c;
   font-size: 11px;
   font-weight: 700;
 }
 .hero-title {
   font-size: 20px;
   font-weight: 800;
+  color: #fff8ed;
 }
 .hero-sub {
   font-size: 12.5px;
-  opacity: 0.9;
-  line-height: 1.45;
+  color: rgba(248, 241, 229, 0.78);
+  line-height: 1.5;
 }
 .card {
   background: #ffffff;
-  border-radius: 14px;
-  border: 1px solid #ececf0;
+  border-radius: 16px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.025);
   padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 .quick-enter-card {
-  border-color: rgba(21, 128, 61, 0.3);
-  background: linear-gradient(180deg, #f0fdf4 0%, #ffffff 55%);
+  border: 1px solid rgba(220, 36, 48, 0.16);
+  background: linear-gradient(180deg, #fff6f7 0%, #ffffff 55%);
 }
 .quick-head {
   display: flex;
@@ -221,16 +226,16 @@ onShow(() => {
   justify-content: space-between;
 }
 .quick-tag {
-  padding: 2px 8px;
+  padding: 2px 9px;
   border-radius: 999px;
-  background: #15803d;
-  color: #ffffff;
+  background: #231e18;
+  color: #f3d48c;
   font-size: 11px;
   font-weight: 700;
 }
 .quick-role {
   font-size: 12px;
-  color: #166534;
+  color: #dc2430;
   font-weight: 600;
 }
 .quick-name {
@@ -290,8 +295,8 @@ onShow(() => {
   flex: none;
 }
 .checkbox.checked {
-  background: #15803d;
-  border-color: #15803d;
+  background: #dc2430;
+  border-color: #dc2430;
 }
 .bind-text {
   font-size: 12.5px;
@@ -311,7 +316,7 @@ onShow(() => {
   height: 44px;
   line-height: 44px;
   border-radius: 999px;
-  background: #1b4332;
+  background: linear-gradient(90deg, #e83844 0%, #d92431 100%);
   color: #ffffff;
   font-size: 15px;
   font-weight: 700;
@@ -320,13 +325,13 @@ onShow(() => {
   border: 0;
 }
 .tips-card {
-  padding: 12px 14px;
-  border-radius: 12px;
+  padding: 14px 16px;
+  border-radius: 16px;
   background: #ffffff;
-  border: 1px solid #ececf0;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.025);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
 }
 .tips-title {
   font-size: 12.5px;

@@ -666,23 +666,24 @@
   align-items: center;
   justify-content: space-between;
   gap: 16rpx;
-  background: linear-gradient(135deg, #f3faf5 0%, #ffffff 68%);
-  border: 1px solid rgba(21, 128, 61, 0.16);
 }
 
-.merchant-portal-badge {
+.merchant-portal-icon-box {
   width: 56rpx;
   height: 56rpx;
   border-radius: 16rpx;
-  background: linear-gradient(135deg, #166534 0%, #15803d 100%);
-  color: #ffffff;
-  font-size: 28rpx;
-  font-weight: 800;
+  background: #fff4f5;
+  border: 1px solid rgba(220, 36, 48, 0.14);
   display: flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  box-shadow: 0 6rpx 14rpx rgba(21, 128, 61, 0.22);
+}
+
+.merchant-portal-icon {
+  width: 34rpx;
+  height: 34rpx;
+  display: block;
 }
 
 .merchant-portal-title-row {
@@ -696,8 +697,8 @@
   flex: none;
   padding: 2rpx 12rpx;
   border-radius: 999rpx;
-  background: rgba(21, 128, 61, 0.12);
-  color: #15803d;
+  background: #231e18;
+  color: #f3d48c;
   font-size: 19rpx;
   font-weight: 700;
 }
@@ -707,9 +708,9 @@
   height: 54rpx;
   padding: 0 22rpx;
   border-radius: 999rpx;
-  border: 2rpx solid #15803d;
+  border: 2rpx solid #dc2430;
   background: #ffffff;
-  color: #15803d;
+  color: #dc2430;
   font-size: 23rpx;
   font-weight: 600;
   display: inline-flex;
@@ -719,17 +720,8 @@
 
 .merchant-portal-btn--active {
   border-color: transparent;
-  background: linear-gradient(90deg, #166534 0%, #15803d 100%);
+  background: linear-gradient(90deg, #e83844 0%, #d92431 100%);
   color: #ffffff;
-}
-
-.chevron-green {
-  width: 9rpx;
-  height: 9rpx;
-  border-top: 2.4rpx solid #15803d;
-  border-right: 2.4rpx solid #15803d;
-  transform: rotate(45deg);
-  flex: none;
 }
 
 .farm-card {

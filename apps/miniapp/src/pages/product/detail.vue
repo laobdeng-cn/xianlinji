@@ -391,10 +391,18 @@
           <text class="dock-label">{{ favoriteSaved ? '已收藏' : '收藏' }}</text>
         </button>
 
-        <button class="dock-icon-btn" aria-label="联系专属会员管家" @tap="conciergeOpen = true">
+        <!-- #ifdef MP-WEIXIN -->
+        <button class="dock-icon-btn" aria-label="联系客服" open-type="contact">
           <image class="dock-svg" src="/static/storefront/icons/mine-srv-headset.svg" mode="aspectFit" aria-hidden="true" />
-          <text class="dock-label">管家</text>
+          <text class="dock-label">客服</text>
         </button>
+        <!-- #endif -->
+        <!-- #ifndef MP-WEIXIN -->
+        <button class="dock-icon-btn" aria-label="联系客服" @tap="openHelp">
+          <image class="dock-svg" src="/static/storefront/icons/mine-srv-headset.svg" mode="aspectFit" aria-hidden="true" />
+          <text class="dock-label">客服</text>
+        </button>
+        <!-- #endif -->
 
         <button class="dock-icon-btn" aria-label="查看购物车" @tap="openCart">
           <view class="dock-cart-wrap">
@@ -456,14 +464,6 @@
       </view>
     </view>
 
-    <ConciergeSheet
-      :open="conciergeOpen"
-      :name="store?.concierge_name"
-      :wechat="store?.concierge_wechat"
-      :phone="store?.concierge_phone"
-      @close="conciergeOpen = false"
-    />
-
     <!-- P0-2：送给好友定制抽屉 -->
     <view v-if="giftSheetOpen && product" class="coupon-sheet-mask" @tap="giftSheetOpen = false">
       <view class="gift-sheet" @tap.stop>
@@ -500,7 +500,6 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { onLoad, onPageScroll, onShareAppMessage, onShareTimeline, onShow } from '@dcloudio/uni-app'
 import ProductCover from '@/components/ProductCover.vue'
-import ConciergeSheet from '@/components/ConciergeSheet.vue'
 import ReviewStars from '@/components/ReviewStars.vue'
 import { CatalogApiError, fetchProduct, fetchStore, fetchStoreShippingPolicy, imageUrl, requestCatalog, yuan, type Product, type Store, type StoreShippingPolicy } from '@/services/api'
 import { isLoggedIn, type ProductBatchTrace } from '@/services/consumer'
@@ -574,8 +573,8 @@ const productId = ref('')
 const product = ref<Product | null>(null)
 const selectedSpecId = ref('')
 const shippingPolicy = ref<StoreShippingPolicy | null>(null)
-const conciergeOpen = ref(false)
 const giftSheetOpen = ref(false)
+function openHelp() { uni.navigateTo({ url: '/pages/support/help' }) }
 const giftCreating = ref(false)
 const blessingPresets = [
   '山野好味，与君同享',

@@ -141,6 +141,7 @@ import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import AccountPageHeader from '@/components/AccountPageHeader.vue'
 import ProductCover from '@/components/ProductCover.vue'
 import { API_BASE, yuan } from '@/services/api'
+import { storefrontPhotos } from '@/services/storefront-media'
 import {
   clearMerchantSession,
   fetchMerchantProducts,
@@ -183,8 +184,10 @@ const visibleProducts = computed(() => {
 })
 
 function coverUrl(item: MerchantProductItem): string | null {
-  if (!item.image_url) return null
-  return item.image_url.startsWith('http') ? item.image_url : API_BASE + item.image_url
+  if (item.image_url) {
+    return item.image_url.startsWith('http') ? item.image_url : API_BASE + item.image_url
+  }
+  return storefrontPhotos({ id: item.id, image_url: null, image_urls: [] })[0] || null
 }
 
 function reviewText(st: string) {
@@ -405,12 +408,13 @@ onPullDownRefresh(async () => {
   font-size: 13.5px;
 }
 .search-btn {
+  margin: 0;
   flex: none;
   height: 36px;
   line-height: 36px;
-  padding: 0 16px;
+  padding: 0 18px;
   border-radius: 999px;
-  background: #1b4332;
+  background: linear-gradient(90deg, #e83844 0%, #d92431 100%);
   color: #ffffff;
   font-size: 13px;
   font-weight: 700;
@@ -423,14 +427,15 @@ onPullDownRefresh(async () => {
   gap: 6px;
 }
 .tab-pill {
+  margin: 0;
   flex: 1;
   height: 30px;
   line-height: 28px;
   padding: 0 6px;
   border-radius: 999px;
   background: #ffffff;
-  border: 1px solid #e4e4e7;
-  color: #52525b;
+  border: 1px solid #ececf0;
+  color: #666666;
   font-size: 12px;
   font-weight: 600;
 }
@@ -438,8 +443,8 @@ onPullDownRefresh(async () => {
   border: 0;
 }
 .tab-pill.active {
-  background: #1b4332;
-  border-color: #1b4332;
+  background: #dc2430;
+  border-color: #dc2430;
   color: #ffffff;
 }
 .prod-list {
@@ -456,9 +461,9 @@ onPullDownRefresh(async () => {
 }
 .prod-card {
   background: #ffffff;
-  border-radius: 14px;
-  border: 1px solid #ececf0;
-  padding: 12px;
+  border-radius: 16px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.025);
+  padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -549,14 +554,15 @@ onPullDownRefresh(async () => {
   border-top: 1px solid #f4f4f5;
 }
 .act-btn {
+  margin: 0;
   flex: 1;
   height: 32px;
   line-height: 30px;
   padding: 0 8px;
   border-radius: 999px;
   background: #ffffff;
-  border: 1px solid #d4d4d8;
-  color: #3f3f46;
+  border: 1px solid #d5d6da;
+  color: #333333;
   font-size: 12px;
   font-weight: 600;
 }
@@ -564,13 +570,13 @@ onPullDownRefresh(async () => {
   border: 0;
 }
 .act-btn.warn {
-  border-color: rgba(217, 119, 6, 0.35);
-  color: #b45309;
-  background: #fffbeb;
+  border-color: #f0b2b6;
+  color: #dc2430;
+  background: #fff4f5;
 }
 .act-btn.primary {
-  border-color: #1b4332;
-  background: #1b4332;
+  border-color: transparent;
+  background: linear-gradient(90deg, #e83844 0%, #d92431 100%);
   color: #ffffff;
 }
 .sheet-mask {
@@ -702,11 +708,11 @@ onPullDownRefresh(async () => {
   flex: none;
   height: 34px;
   line-height: 32px;
-  padding: 0 12px;
+  padding: 0 14px;
   border-radius: 999px;
-  border: 1px solid #1b4332;
-  background: #f0fdf4;
-  color: #166534;
+  border: 1px solid #e56870;
+  background: #fff4f5;
+  color: #dc2430;
   font-size: 12px;
   font-weight: 700;
 }
@@ -730,7 +736,7 @@ onPullDownRefresh(async () => {
   height: 44px;
   line-height: 44px;
   border-radius: 999px;
-  background: #1b4332;
+  background: linear-gradient(90deg, #e83844 0%, #d92431 100%);
   color: #ffffff;
   font-size: 15px;
   font-weight: 700;

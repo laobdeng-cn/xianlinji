@@ -253,13 +253,14 @@ onPullDownRefresh(async () => {
 }
 .verify-card {
   margin: 10px 12px 8px;
-  padding: 12px 14px;
-  border-radius: 14px;
-  background: linear-gradient(180deg, #f0fdf4 0%, #ffffff 65%);
-  border: 1px solid rgba(21, 128, 61, 0.25);
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: #ffffff;
+  border: 1px solid rgba(220, 36, 48, 0.14);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.025);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 .verify-head {
   display: flex;
@@ -267,19 +268,20 @@ onPullDownRefresh(async () => {
   justify-content: space-between;
 }
 .verify-title {
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 800;
-  color: #14532d;
+  color: #1a1a1a;
 }
 .scan-pill {
   margin: 0;
   flex: none;
   height: 28px;
-  line-height: 28px;
+  line-height: 26px;
   padding: 0 12px;
   border-radius: 999px;
-  background: #15803d;
-  color: #ffffff;
+  border: 1px solid #e56870;
+  background: #fff4f5;
+  color: #dc2430;
   font-size: 12px;
   font-weight: 700;
 }
@@ -295,8 +297,8 @@ onPullDownRefresh(async () => {
   height: 38px;
   padding: 0 12px;
   border-radius: 10px;
-  background: #ffffff;
-  border: 1px solid #d4d4d8;
+  background: #f6f7f9;
+  border: 1px solid #ececf0;
   font-size: 14px;
   font-weight: 700;
   text-transform: uppercase;
@@ -306,9 +308,9 @@ onPullDownRefresh(async () => {
   flex: none;
   height: 38px;
   line-height: 38px;
-  padding: 0 16px;
-  border-radius: 10px;
-  background: #1b4332;
+  padding: 0 18px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #e83844 0%, #d92431 100%);
   color: #ffffff;
   font-size: 13.5px;
   font-weight: 700;
@@ -331,14 +333,15 @@ onPullDownRefresh(async () => {
   padding: 4px 12px 8px;
 }
 .tab-pill {
+  margin: 0;
   flex: 1;
   height: 30px;
   line-height: 28px;
   padding: 0 4px;
   border-radius: 999px;
   background: #ffffff;
-  border: 1px solid #e4e4e7;
-  color: #52525b;
+  border: 1px solid #ececf0;
+  color: #666666;
   font-size: 11.5px;
   font-weight: 600;
 }
@@ -346,8 +349,8 @@ onPullDownRefresh(async () => {
   border: 0;
 }
 .tab-pill.active {
-  background: #1b4332;
-  border-color: #1b4332;
+  background: #dc2430;
+  border-color: #dc2430;
   color: #ffffff;
 }
 .ord-list {
@@ -364,9 +367,9 @@ onPullDownRefresh(async () => {
 }
 .ord-card {
   background: #ffffff;
-  border-radius: 14px;
-  border: 1px solid #ececf0;
-  padding: 12px;
+  border-radius: 16px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.025);
+  padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -484,7 +487,7 @@ onPullDownRefresh(async () => {
   line-height: 32px;
   padding: 0 14px;
   border-radius: 999px;
-  background: #1b4332;
+  background: linear-gradient(90deg, #e83844 0%, #d92431 100%);
   color: #ffffff;
   font-size: 12px;
   font-weight: 700;

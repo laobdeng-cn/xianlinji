@@ -160,25 +160,12 @@
         </view>
       </view>
 
-      <!-- 专属会员管家白卡（私域1对1服务） -->
-      <view class="mine-card merchant-card" @tap="conciergeOpen = true">
-        <view class="merchant-left">
-          <image class="merchant-icon" src="/static/storefront/icons/mine-srv-headset.svg" mode="aspectFit" aria-hidden="true" />
-          <view class="merchant-copy">
-            <text class="merchant-title">专属会员管家</text>
-            <text class="merchant-sub">1对1选品顾问 · 礼盒定制与售后直通</text>
-          </view>
-        </view>
-        <button class="merchant-btn" @tap.stop="conciergeOpen = true">
-          <text>联系管家</text>
-          <view class="chevron-red" aria-hidden="true" />
-        </button>
-      </view>
-
-      <!-- 合作商家工作台独立入口 -->
+      <!-- 合作商家工作台入口（与小程序白卡 + 朱红体系保持一致） -->
       <view class="mine-card merchant-portal-card" @tap="openMerchantWorkbench">
         <view class="merchant-left">
-          <view class="merchant-portal-badge" aria-hidden="true">商</view>
+          <view class="merchant-portal-icon-box" aria-hidden="true">
+            <image class="merchant-portal-icon" src="/static/storefront/icons/pay-store.svg" mode="aspectFit" />
+          </view>
           <view class="merchant-copy">
             <view class="merchant-portal-title-row">
               <text class="merchant-title">{{ merchantPortalTitle }}</text>
@@ -194,7 +181,7 @@
           @tap.stop="openMerchantWorkbench"
         >
           <text>{{ merchantEntering ? '进入中…' : merchantPortalCta }}</text>
-          <view :class="merchantPortalReady ? 'chevron-white' : 'chevron-green'" aria-hidden="true" />
+          <view :class="merchantPortalReady ? 'chevron-white' : 'chevron-red'" aria-hidden="true" />
         </button>
       </view>
 
@@ -213,7 +200,6 @@
     </view>
 
     <BottomNav current="mine" home-style :cart-badge="cartItems" />
-    <ConciergeSheet :open="conciergeOpen" @close="conciergeOpen = false" />
   </view>
 </template>
 
@@ -221,7 +207,6 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import BottomNav from '@/components/BottomNav.vue'
-import ConciergeSheet from '@/components/ConciergeSheet.vue'
 import ProductCover from '@/components/ProductCover.vue'
 import { fetchStore } from '@/services/api'
 import { caseUrl } from '@/services/after-sale-ui'
@@ -246,7 +231,6 @@ import { readPreferences } from '@/services/settings'
 import { marketHero, storefrontCover } from '@/services/storefront-media'
 
 const navTop = ref(0)
-const conciergeOpen = ref(false)
 const navHeight = ref(44)
 const capsuleSpace = ref(16)
 // #ifdef MP-WEIXIN
@@ -348,7 +332,7 @@ const services = [
   { key: 'referral', label: '老带新榜', icon: 'mine-srv-follow' },
   { key: 'addresses', label: '收货地址', icon: 'mine-srv-pin' },
   { key: 'favorites', label: '我的收藏', icon: 'mine-srv-heart' },
-  { key: 'contact', label: '专属管家', icon: 'mine-srv-headset' },
+  { key: 'contact', label: '联系客服', icon: 'mine-srv-headset' },
   { key: 'security', label: '账号与安全', icon: 'mine-srv-shield' },
   { key: 'help', label: '帮助中心', icon: 'mine-srv-help' },
 ] as const
@@ -504,7 +488,7 @@ function openService(key: Service) {
     case 'card': return uni.navigateTo({ url: '/pages/club/wallet?tab=card' })
     case 'addresses': return goProtected('/pages/address/index')
     case 'security': return uni.navigateTo({ url: securityHome })
-    case 'contact': conciergeOpen.value = true; return
+    case 'contact': return uni.navigateTo({ url: '/pages/support/help' })
     case 'favorites': return uni.navigateTo({ url: '/pages/mine/favorites' })
     case 'help': return uni.navigateTo({ url: '/pages/support/help' })
   }
