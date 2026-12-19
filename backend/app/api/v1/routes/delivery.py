@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.security import MerchantIdentity, get_current_merchant
+from app.core.security import MerchantIdentity, get_current_merchant, require_merchant_roles
 from app.db.session import get_db
 from app.models.delivery import DeliveryRule, DeliverySlot
 from app.models.store import Store
@@ -46,6 +46,7 @@ def get_delivery(store_id: UUID, db: Db, auth: Auth):
 
 @router.put("/{store_id}/delivery", response_model=DeliveryRuleIn)
 def save_delivery(store_id: UUID, payload: DeliveryRuleIn, db: Db, auth: Auth):
+    require_merchant_roles(auth, "owner")
     require_store(db, auth, store_id, lock=True)
     rule = db.get(DeliveryRule, store_id)
     if rule is None:
@@ -59,6 +60,7 @@ def save_delivery(store_id: UUID, payload: DeliveryRuleIn, db: Db, auth: Auth):
 
 @router.post("/{store_id}/delivery/slots", response_model=DeliverySlotOut, status_code=201)
 def add_slot(store_id: UUID, payload: DeliverySlotIn, db: Db, auth: Auth):
+    require_merchant_roles(auth, "owner")
     require_store(db, auth, store_id, lock=True)
     if db.get(DeliveryRule, store_id) is None:
         raise HTTPException(409, "请先保存配送规则")
@@ -76,6 +78,7 @@ def add_slot(store_id: UUID, payload: DeliverySlotIn, db: Db, auth: Auth):
 
 @router.patch("/{store_id}/delivery/slots/{slot_id}", response_model=DeliverySlotOut)
 def update_slot(store_id: UUID, slot_id: UUID, payload: DeliverySlotPatch, db: Db, auth: Auth):
+    require_merchant_roles(auth, "owner")
     require_store(db, auth, store_id, lock=True)
     slot = db.scalar(select(DeliverySlot).where(DeliverySlot.id == slot_id, DeliverySlot.store_id == store_id))
     if slot is None:

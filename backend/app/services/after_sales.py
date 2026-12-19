@@ -7,7 +7,7 @@ from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.after_sales import AfterSaleItem, AfterSaleRequest
-from app.models.order import MerchantOrder, OrderItem
+from app.models.order import ConsumerOrder, MerchantOrder, OrderItem
 from app.models.refund import RefundRecord
 
 MAX_REFUNDS_PER_PAYMENT = 50
@@ -31,10 +31,23 @@ def confirmed_refund():
 
 
 def full_refund(child_id):
-    return exists(select(AfterSaleRequest.id).join(
-        RefundRecord, RefundRecord.after_sale_request_id == AfterSaleRequest.id,
-    ).where(AfterSaleRequest.merchant_order_id == child_id, ~item_case(AfterSaleRequest.id), confirmed_refund(),
-            RefundRecord.refund_cents == AfterSaleRequest.requested_amount * 100))
+    return exists(
+        select(AfterSaleRequest.id)
+        .join(RefundRecord, RefundRecord.after_sale_request_id == AfterSaleRequest.id)
+        .join(ConsumerOrder, ConsumerOrder.id == RefundRecord.consumer_order_id)
+        .where(
+            AfterSaleRequest.merchant_order_id == child_id,
+            ~item_case(AfterSaleRequest.id),
+            confirmed_refund(),
+            or_(
+                RefundRecord.refund_cents == AfterSaleRequest.requested_amount * 100,
+                and_(
+                    ConsumerOrder.wallet_applied_cents > 0,
+                    RefundRecord.refund_cents + ConsumerOrder.wallet_refunded_cents >= AfterSaleRequest.requested_amount * 100,
+                ),
+            ),
+        )
+    )
 
 
 def refunded_items(item_ids, *, exclude_case: UUID | None = None):

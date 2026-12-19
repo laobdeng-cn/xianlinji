@@ -13,12 +13,13 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.models.logistics import LogisticsEvent
-from app.models.order import ConsumerOrder, MerchantOrder
+from app.models.order import ConsumerOrder, MerchantOrder, OrderItem
 from app.models.phase5_p1 import ConsumerWalletAccount, ConsumerWalletLedger
 from app.models.phase6_p2 import PickupPoint, PickupReservation
-from app.services.after_sales import shipment_blocked_by_after_sale
+from app.services.after_sales import shipment_blocked_by_after_sale, shipped_or_remaining
 from app.services.consumer_inbox import order_message
 from app.services.consumer_points import award_receipt_points, lock_wallet
+from app.services.shipping_reports import enqueue_shipping_report
 
 _PICKUP_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 
@@ -188,6 +189,10 @@ def verify_order_pickup(
         if db.scalar(select(shipment_blocked_by_after_sale(child.id))):
             raise HTTPException(409, "该自提订单存在处理中售后或已全额退款，禁止核销提货")
         if child.status in ("awaiting_fulfillment", "shipped"):
+            lines = db.scalars(select(OrderItem).where(OrderItem.merchant_order_id == child.id).order_by(OrderItem.id)).all()
+            quantities = shipped_or_remaining(db, child, lines)
+            for line in lines:
+                line.shipped_quantity = quantities[line.id]
             child.shipping_carrier = "本地自提"
             child.shipping_tracking = order.pickup_code
             if child.shipped_at is None:
@@ -212,8 +217,13 @@ def verify_order_pickup(
             )
             completed_children.append(child)
 
+    if not completed_children:
+        raise HTTPException(409, f"核销码 {order.pickup_code} 无可核销的商品子单或已完成核销")
+
     if all(child.status == "completed" for child in children):
         order.pickup_verified_at = now
+    if order.wx_transaction_id and cash_payable_cents(order) > 0:
+        enqueue_shipping_report(db, order)
 
     return {
         "kind": "order",

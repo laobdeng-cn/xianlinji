@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.api.v1.routes.order_followup import lock_pair
 from app.core import product_images
 from app.core.consumer_auth import get_current_consumer
-from app.core.security import MerchantIdentity, get_current_merchant, get_current_platform_admin
+from app.core.security import MerchantIdentity, get_current_merchant, get_current_platform_admin, require_merchant_roles
 from app.db.session import get_db
 from app.models.consumer_review import ConsumerReview, ConsumerReviewImage
 from app.models.merchant import Merchant
@@ -247,6 +247,7 @@ def merchant_reviews(db: Db, auth: Seller, offset: int = Query(0, ge=0)):
 
 @router.put("/merchant/consumer-reviews/{item_id}/reply")
 def reply_review(item_id: UUID, payload: ReplyIn, db: Db, auth: Seller):
+    require_merchant_roles(auth, "owner")
     row = db.scalar(select(ConsumerReview).join(OrderItem).join(MerchantOrder).join(Store).where(
         ConsumerReview.order_item_id == item_id, Store.merchant_id == auth.merchant.id, ConsumerReview.status == "published",
     ).with_for_update(of=ConsumerReview))

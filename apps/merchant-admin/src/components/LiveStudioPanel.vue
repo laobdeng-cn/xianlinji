@@ -89,7 +89,7 @@ const wsStatusLabel = computed(() => {
 function couponLabel(c: LiveCouponOption): string {
   const min = (c.minimum_cents / 100).toFixed(0)
   if (c.discount_bps) {
-    const fold = ((10000 - c.discount_bps) / 1000).toFixed(1).replace(/\.0$/, '')
+    const fold = (c.discount_bps / 1000).toFixed(1).replace(/\.0$/, '')
     return `${c.title}（满¥${min}享${fold}折）`
   }
   const off = (c.discount_cents / 100).toFixed(0)

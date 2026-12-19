@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 from uuid import UUID
@@ -255,13 +256,48 @@ def platform_production_readiness(_admin: Admin):
         {
             "key": "private_membership_gate",
             "title": "私域会员推荐邀请制门禁",
-            "status": "ready" if s.private_membership_gate_enabled else "warn",
+            "status": "ready" if s.private_membership_gate_enabled else "blocked",
             "detail": (
                 f"已开启（默认名额 {s.private_invite_default_quota} · 新人 {s.private_invite_welcome_points} 积分 · 推荐人 {s.private_invite_inviter_points} 积分）"
                 if s.private_membership_gate_enabled
-                else "当前未开启，访客可直接下单与看播"
+                else "当前未开启，未激活访客可直接下单与看播（生产上线前必须开启）"
             ),
             "action": "生产环境保持 PRIVATE_MEMBERSHIP_GATE_ENABLED=true",
+        },
+        {
+            "key": "production_safety_flags",
+            "title": "生产环境测试/演示开关关闭核查",
+            "status": (
+                "blocked"
+                if (
+                    s.consumer_dev_auth_enabled
+                    or s.wallet_demo_topup_enabled
+                    or s.social_gift_enabled
+                    or os.environ.get("XIANLINJI_PREPROD_SIMULATED") == "1"
+                )
+                else "ready"
+            ),
+            "detail": (
+                "检测到未关闭的测试或演示开关："
+                + "、".join(
+                    label
+                    for flag, label in (
+                        (s.consumer_dev_auth_enabled, "CONSUMER_DEV_AUTH_ENABLED"),
+                        (s.wallet_demo_topup_enabled, "WALLET_DEMO_TOPUP_ENABLED"),
+                        (s.social_gift_enabled, "SOCIAL_GIFT_ENABLED"),
+                        (os.environ.get("XIANLINJI_PREPROD_SIMULATED") == "1", "XIANLINJI_PREPROD_SIMULATED"),
+                    )
+                    if flag
+                )
+                if (
+                    s.consumer_dev_auth_enabled
+                    or s.wallet_demo_topup_enabled
+                    or s.social_gift_enabled
+                    or os.environ.get("XIANLINJI_PREPROD_SIMULATED") == "1"
+                )
+                else "开发登录、演示充值、未接入实付的社交赠礼及预发布模拟开关均已安全关闭"
+            ),
+            "action": "生产环境确保上述测试/演示环境变量全部关闭",
         },
         {
             "key": "object_storage",

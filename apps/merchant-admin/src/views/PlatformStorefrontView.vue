@@ -28,12 +28,7 @@ const editingBanner = ref<{
   sort_order: number
 } | null>(null)
 
-const confirmDialog = ref<{
-  open: boolean
-  title: string
-  description: string
-  action: (() => Promise<void>) | null
-}>({ open: false, title: '', description: '', action: null })
+const confirmDialog = ref<InstanceType<typeof ActionConfirmDialog> | null>(null)
 
 const presetImages = [
   { label: '当季草莓庄园图', url: '/static/storefront/strawberry-gallery-banner.jpg' },
@@ -170,25 +165,18 @@ async function uploadImage(row: StorefrontBanner, event: Event) {
   }
 }
 
-function askDeleteBanner(row: StorefrontBanner) {
-  confirmDialog.value = {
-    open: true,
+async function askDeleteBanner(row: StorefrontBanner) {
+  const accepted = await confirmDialog.value?.ask({
     title: '删除首页 Banner',
     description: `确定删除活动「${row.title}」吗？删除后首页轮播将立即移除该项。`,
-    action: async () => {
-      await storefrontCmsApi.deleteBanner(row.id)
-      pushToast('已删除 Banner', 'success')
-      await loadAll()
-    },
-  }
-}
-
-async function runConfirm() {
-  const fn = confirmDialog.value.action
-  confirmDialog.value.open = false
-  if (!fn) return
+    action: '确认删除',
+    destructive: true,
+  })
+  if (!accepted) return
   try {
-    await fn()
+    await storefrontCmsApi.deleteBanner(row.id)
+    pushToast('已删除 Banner', 'success')
+    await loadAll()
   } catch (err) {
     pushToast(err instanceof Error ? err.message : '操作失败', 'error')
   }
@@ -377,15 +365,7 @@ onMounted(loadAll)
       </section>
     </template>
 
-    <ActionConfirmDialog
-      :open="confirmDialog.open"
-      :title="confirmDialog.title"
-      :description="confirmDialog.description"
-      confirm-label="确认删除"
-      :danger="true"
-      @cancel="confirmDialog.open = false"
-      @confirm="runConfirm"
-    />
+    <ActionConfirmDialog ref="confirmDialog" />
   </section>
 </template>
 

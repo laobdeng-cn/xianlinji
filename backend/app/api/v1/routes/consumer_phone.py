@@ -20,7 +20,7 @@ from app.core.config import get_settings
 from app.core.consumer_auth import (
     ConsumerCredential, create_consumer_token, get_consumer_credential, get_current_consumer, unauthorized,
 )
-from app.core.security import jwt_key
+from app.core.security import client_ip, jwt_key
 from app.db.session import get_db
 from app.models.consumer_access import ConsumerSessionRevocation
 from app.models.consumer_phone import ConsumerPhoneChallenge
@@ -117,7 +117,7 @@ def _send_sms(phone: str, code: str, purpose: str, reference: uuid.UUID) -> None
 def _reserve_send(request: Request, phone: str) -> None:
     prefix = "xianlinji:consumer:sms:"
     phone_key = _phone_digest(phone)
-    peer = request.client.host if request.client else "unknown"
+    peer = client_ip(request)
     try:
         allowed = redis_client.eval(_RESERVE_SEND, 3, prefix + "wait:" + phone_key, prefix + "phone:" + phone_key,
                                     prefix + "ip:" + _digest("ip", peer), RESEND_AFTER)

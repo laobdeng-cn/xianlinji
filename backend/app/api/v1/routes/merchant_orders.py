@@ -211,6 +211,8 @@ def ship_order(merchant_order_id: uuid.UUID, payload: ShipmentIn, db: Db, auth: 
                     .with_for_update().execution_options(populate_existing=True))
     if parent is None or row is None or parent.status != "paid":
         raise HTTPException(409, "订单未验证支付成功，禁止发货")
+    if parent.fulfillment_mode == "pickup":
+        raise HTTPException(409, "本地自提订单请使用核销码核销，不可走快递发货")
     same_carrier = (row.shipping_provider_code == payload.shipping_provider_code if row.shipping_provider_code
                     else row.shipping_carrier == payload.carrier)
     if row.status == "shipped" and same_carrier and row.shipping_tracking == payload.tracking_number:
@@ -260,6 +262,7 @@ class MerchantPickupVerifyIn(BaseModel):
 
 @router.post("/{merchant_order_id}/verify-pickup")
 def verify_pickup_order(merchant_order_id: uuid.UUID, payload: MerchantPickupVerifyIn, db: Db, auth: Auth):
+    require_merchant_roles(auth, "owner", "verifier")
     visible = authorized_order(db, auth, merchant_order_id)
     parent = db.scalar(select(ConsumerOrder).where(ConsumerOrder.id == visible.consumer_order_id).with_for_update())
     row = db.scalar(select(MerchantOrder).where(MerchantOrder.id == merchant_order_id)

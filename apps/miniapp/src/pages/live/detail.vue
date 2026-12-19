@@ -295,7 +295,7 @@ async function requestLiveRemind() {
 function formatCouponSummary(c: LiveCouponBanner): string {
   const min = (c.minimum_cents / 100).toFixed(0)
   if (c.discount_bps) {
-    const fold = ((10000 - c.discount_bps) / 1000).toFixed(1).replace(/\.0$/, '')
+    const fold = (c.discount_bps / 1000).toFixed(1).replace(/\.0$/, '')
     return `满${min}享${fold}折`
   }
   return `满${min}减${(c.discount_cents / 100).toFixed(0)}`

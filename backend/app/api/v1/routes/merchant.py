@@ -14,7 +14,9 @@ from sqlalchemy.orm import Session
 
 from app.core.cache import redis_client
 from app.core import product_images
-from app.core.security import MerchantIdentity, create_access_token, get_current_merchant, hash_password, verify_password
+from app.core.security import (
+    MerchantIdentity, client_ip, create_access_token, get_current_merchant, hash_password, require_merchant_roles, verify_password,
+)
 from app.db.session import get_db
 from app.models.category import Category
 from app.models.inventory_movement import InventoryMovement
@@ -46,7 +48,7 @@ def _attempt_key(email: str, remote_ip: str) -> str:
 def login(payload: LoginIn, request: Request, db: DbSession):
     # Redis-backed lockout: 5 failed attempts in a 15-minute window per email/IP.
     email = payload.email.strip().lower()
-    key = _attempt_key(email, request.client.host if request.client else "unknown")
+    key = _attempt_key(email, client_ip(request))
     try:
         failures = int(redis_client.get(key) or 0)
     except RedisError as exc:
@@ -138,6 +140,7 @@ def list_my_products(
 
 @router.post("/products", response_model=MerchantProductOut, status_code=201)
 def create_product(payload: ProductCreateIn, db: DbSession, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     store = db.scalar(select(Store).where(Store.id == payload.store_id, Store.merchant_id == auth.merchant.id))
     if store is None:
         raise HTTPException(status_code=404, detail="所属店铺不存在")
@@ -167,6 +170,7 @@ def get_my_product(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
 
 @router.patch("/products/{product_id}", response_model=MerchantProductOut)
 def update_product(product_id: uuid.UUID, payload: ProductUpdateIn, db: DbSession, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     product = _my_product(db, auth.merchant.id, product_id, lock=True)
     if product.review_status == "pending":
         raise HTTPException(status_code=409, detail="商品审核中不能修改资料，如需修改请等待审核结果")
@@ -192,6 +196,7 @@ def update_product(product_id: uuid.UUID, payload: ProductUpdateIn, db: DbSessio
 
 @router.delete("/products/{product_id}", status_code=204)
 def delete_product(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     product = _my_product(db, auth.merchant.id, product_id, lock=True)
     if product.review_status == "pending":
         raise HTTPException(status_code=409, detail="审核中的商品不能删除")
@@ -213,6 +218,7 @@ def _invalidate_approval(db: Session, product: Product, actor_id: uuid.UUID, not
 
 @router.post("/products/{product_id}/image", response_model=MerchantProductOut)
 def upload_product_image(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth, file: UploadFile = File(...)):
+    require_merchant_roles(auth, "owner")
     product = _my_product(db, auth.merchant.id, product_id, lock=True)
     if product.review_status == "pending":
         raise HTTPException(status_code=409, detail="审核中的商品不能更换图片")
@@ -255,6 +261,7 @@ def save_product_gallery(
     product_id: uuid.UUID, db: DbSession, auth: MerchantAuth, layout: str = Form(..., max_length=2048),
     files: list[UploadFile] | None = File(None),
 ):
+    require_merchant_roles(auth, "owner")
     product = _my_product(db, auth.merchant.id, product_id, lock=True)
     if product.review_status == "pending":
         raise HTTPException(status_code=409, detail="商品审核期间不能修改相册")
@@ -298,6 +305,7 @@ def save_product_gallery(
 
 @router.post("/products/{product_id}/submit-review", response_model=MerchantProductOut)
 def submit_product_review(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     product = _my_product(db, auth.merchant.id, product_id, lock=True)
     if auth.merchant.qualification_status != "approved":
         raise HTTPException(status_code=403, detail="请先通过商家资质认证")
@@ -321,6 +329,7 @@ def submit_product_review(product_id: uuid.UUID, db: DbSession, auth: MerchantAu
 
 @router.post("/products/{product_id}/publish", response_model=MerchantProductOut)
 def publish_product(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     product = _my_product(db, auth.merchant.id, product_id, lock=True)
     if product.review_status != "approved" or auth.merchant.qualification_status != "approved":
         raise HTTPException(status_code=403, detail="商品与商家资质均审核通过后才能上架")
@@ -339,6 +348,7 @@ def publish_product(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
 
 @router.post("/products/{product_id}/unpublish", response_model=MerchantProductOut)
 def unpublish_product(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     product = _my_product(db, auth.merchant.id, product_id, lock=True)
     if product.status == "on_sale":
         product.status = "off_sale"
@@ -358,6 +368,7 @@ def review_events(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
 
 @router.post("/products/{product_id}/inventory", response_model=InventoryMovementOut, status_code=201)
 def adjust_inventory(product_id: uuid.UUID, payload: StockAdjustIn, db: DbSession, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     product = _my_product(db, auth.merchant.id, product_id, lock=True)
     previous = db.scalar(select(InventoryMovement).where(
         InventoryMovement.product_id == product.id,
@@ -404,6 +415,10 @@ def _sync_product_from_specs(db: Session, product: Product) -> None:
         .order_by(ProductSpec.is_default.desc(), ProductSpec.sort_order, ProductSpec.created_at)
     ).all()
     if not active_specs:
+        total_specs = db.scalar(select(func.count(ProductSpec.id)).where(ProductSpec.product_id == product.id)) or 0
+        if total_specs > 0:
+            product.stock_quantity = 0
+            product.status = "off_sale"
         return
     product.price = min(s.price for s in active_specs)
     product.stock_quantity = sum(s.stock_quantity for s in active_specs)
@@ -424,7 +439,10 @@ def list_product_specs(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth)
 
 @router.post("/products/{product_id}/specs", response_model=ProductSpecOut, status_code=201)
 def create_product_spec(product_id: uuid.UUID, payload: ProductSpecCreateIn, db: DbSession, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     product = _my_product(db, auth.merchant.id, product_id, lock=True)
+    if product.review_status == "pending":
+        raise HTTPException(status_code=409, detail="商品审核中不能新增规格")
     if payload.list_price is not None and payload.list_price < payload.price:
         raise HTTPException(status_code=422, detail="划线价不能低于销售价")
     if payload.is_default:
@@ -451,7 +469,10 @@ def update_product_spec(
     db: DbSession,
     auth: MerchantAuth,
 ):
+    require_merchant_roles(auth, "owner")
     product = _my_product(db, auth.merchant.id, product_id, lock=True)
+    if product.review_status == "pending":
+        raise HTTPException(status_code=409, detail="商品审核中不能修改规格")
     spec = db.scalar(
         select(ProductSpec)
         .where(ProductSpec.id == spec_id, ProductSpec.product_id == product.id)
@@ -464,11 +485,14 @@ def update_product_spec(
     next_list_price = updates.get("list_price", spec.list_price)
     if next_list_price is not None and next_list_price < next_price:
         raise HTTPException(status_code=422, detail="划线价不能低于销售价")
+    price_changed = "price" in updates and updates["price"] != spec.price
     if updates.get("is_default"):
         for existing in db.scalars(select(ProductSpec).where(ProductSpec.product_id == product.id, ProductSpec.id != spec.id)):
             existing.is_default = False
     for key, value in updates.items():
         setattr(spec, key, value)
+    if price_changed and product.review_status == "approved":
+        _invalidate_approval(db, product, auth.user.id, "商家修改了已审核商品规格售价")
     try:
         db.flush()
     except IntegrityError as exc:
@@ -482,7 +506,10 @@ def update_product_spec(
 
 @router.delete("/products/{product_id}/specs/{spec_id}", status_code=204)
 def delete_product_spec(product_id: uuid.UUID, spec_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     product = _my_product(db, auth.merchant.id, product_id, lock=True)
+    if product.review_status == "pending":
+        raise HTTPException(status_code=409, detail="商品审核中不能删除规格")
     spec = db.scalar(
         select(ProductSpec)
         .where(ProductSpec.id == spec_id, ProductSpec.product_id == product.id)

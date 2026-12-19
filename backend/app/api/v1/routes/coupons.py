@@ -11,7 +11,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.core.consumer_auth import get_current_consumer
-from app.core.security import MerchantIdentity, get_current_merchant, get_current_platform_admin
+from app.core.security import MerchantIdentity, get_current_merchant, get_current_platform_admin, require_merchant_roles
 from app.db.session import get_db
 from app.models.category import Category
 from app.models.coupon import CouponCampaign, CouponClaim
@@ -251,6 +251,7 @@ def merchant_campaigns(db: Db, auth: MerchantAuth, offset: int = Query(0, ge=0))
 
 @router.post(MERCHANT, status_code=201)
 def publish_merchant_campaign(payload: MerchantCampaignIn, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     store = db.scalar(select(Store).where(Store.id == payload.store_id, Store.merchant_id == auth.merchant.id))
     if store is None:
         raise HTTPException(404, "店铺不存在或无权操作")

@@ -101,7 +101,10 @@ export async function request<T>(path: string, scope: 'merchant' | 'platform', o
     const body = await response.json().catch(() => ({})) as { detail?: string | { msg?: string }[] }
     const message = typeof body.detail === 'string' ? body.detail : Array.isArray(body.detail)
       ? body.detail.map((item) => item.msg || '字段校验失败').join('；') : `请求失败（HTTP ${response.status}）`
-    if (scope === 'platform' && response.status === 401 && platformSession.token) clearPlatformToken()
+    if (scope === 'platform' && response.status === 401 && platformSession.token) {
+      clearPlatformToken()
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('platform-auth-expired'))
+    }
     throw new ApiError(response.status, message)
   }
   if (response.status === 204) return undefined as T

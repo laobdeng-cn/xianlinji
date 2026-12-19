@@ -74,7 +74,8 @@ export interface PlatformPickupOrder {
   id: string
   consumer_order_id?: string
   store_id?: string
-  store_name: string
+  store_name?: string
+  stores?: string[]
   status: string
   pickup_code: string | null
   pickup_point_name: string | null
@@ -90,6 +91,7 @@ export interface PlatformPickupOrder {
   total_amount?: string
   charge_yuan?: string
   wallet_applied_cents?: number
+  wallet_applied_yuan?: string
   payment_method?: 'wechat' | 'wallet' | 'wallet_wechat' | null
   items?: { name: string; unit?: string; quantity: number }[]
   created_at: string
@@ -101,6 +103,7 @@ export interface PickupVerifyCodeResponse {
   status?: string
   message?: string
   detail?: string
+  payment_notice?: string
   order_id?: string
   reservation_id?: string
 }

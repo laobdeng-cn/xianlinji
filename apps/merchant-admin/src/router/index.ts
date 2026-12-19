@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { merchantSession } from '../api/merchant'
+import { platformSession } from '../api/qualification'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -38,7 +39,12 @@ const router = createRouter({
 })
 
 router.beforeEach((to) => {
-  if (typeof to.name === 'string' && to.name.startsWith('platform-')) return
+  if (typeof to.name === 'string' && to.name.startsWith('platform-')) {
+    if (to.name !== 'platform-review' && !platformSession.token) {
+      return { name: 'platform-review', query: { redirect: to.fullPath } }
+    }
+    return
+  }
   if (to.name !== 'login' && !merchantSession.token) return { name: 'login', query: { redirect: to.fullPath } }
   if (to.name === 'login' && merchantSession.token) return { name: 'dashboard' }
 })

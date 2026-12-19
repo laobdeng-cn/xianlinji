@@ -30,7 +30,7 @@ from app.core.security import (
 from app.db.session import SessionLocal, get_db
 from app.models.coupon import CouponCampaign
 from app.models.live import LiveComment, LiveRoomMute, LiveSession
-from app.models.merchant import Merchant
+from app.models.merchant import Merchant, MerchantStaffBinding
 from app.models.product import Product
 from app.models.store import Store
 from app.models.user import User
@@ -283,26 +283,36 @@ def _is_authorized_studio_host(db: Session, session_id: UUID, raw_token: str | N
         key = jwt_key()
     except HTTPException:
         return False
-    # Accept active approved merchant token owning the session's store
+    # Accept active approved merchant token (owner or bound host/owner staff) owning the session's store
     try:
         claims = jwt.decode(raw_token, key, algorithms=["HS256"], audience=TOKEN_AUDIENCE, issuer=TOKEN_ISSUER)
         uid = UUID(str(claims.get("sub")))
         merchant_id = UUID(str(claims.get("merchant_id")))
-        owned = db.scalar(
-            select(LiveSession.id)
-            .join(Store, LiveSession.store_id == Store.id)
-            .join(Merchant, Store.merchant_id == Merchant.id)
-            .join(User, Merchant.owner_user_id == User.id)
+        session_merchant = db.scalar(
+            select(Merchant)
+            .join(Store, Store.merchant_id == Merchant.id)
+            .join(LiveSession, LiveSession.store_id == Store.id)
             .where(
                 LiveSession.id == session_id,
                 Store.merchant_id == merchant_id,
-                Merchant.owner_user_id == uid,
                 Merchant.status == "approved",
-                User.is_active.is_(True),
             )
         )
-        if owned is not None:
-            return True
+        if session_merchant is not None:
+            actor = db.get(User, uid)
+            if actor is not None and actor.is_active:
+                if session_merchant.owner_user_id == uid:
+                    return True
+                staff = db.scalar(
+                    select(MerchantStaffBinding.id).where(
+                        MerchantStaffBinding.merchant_id == session_merchant.id,
+                        MerchantStaffBinding.user_id == uid,
+                        MerchantStaffBinding.is_active.is_(True),
+                        MerchantStaffBinding.role.in_(("owner", "host")),
+                    )
+                )
+                if staff is not None:
+                    return True
     except (InvalidTokenError, ValueError, TypeError):
         pass
     # Accept active platform admin token
@@ -371,6 +381,7 @@ async def live_room_websocket(websocket: WebSocket, session_id: UUID):
 
 @router.get("/merchant/live/sessions/{session_id}/stream-config")
 def get_merchant_stream_config(session_id: UUID, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner", "host")
     row, _ = _owned_session(db, auth.merchant.id, session_id, lock=True)
     had_key = bool(row.stream_key)
     config = merchant_stream_config(row)
@@ -401,6 +412,7 @@ def rotate_merchant_stream_key(session_id: UUID, db: Db, auth: MerchantAuth):
 
 @router.get("/merchant/live/sessions/{session_id}/room-state")
 def get_merchant_room_state(session_id: UUID, db: Db, auth: MerchantAuth, response: Response):
+    require_merchant_roles(auth, "owner", "host")
     response.headers["Cache-Control"] = "no-store"
     row, store_name = _owned_session(db, auth.merchant.id, session_id)
     state = _build_room_state(db, row, store_name)

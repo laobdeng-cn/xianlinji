@@ -22,8 +22,8 @@ from app.core.cache import redis_client
 from app.core.config import BACKEND_DIR, get_settings
 from app.core.consumer_auth import get_current_consumer
 from app.core.security import (
-    MerchantIdentity, create_platform_access_token, get_current_merchant,
-    get_current_platform_admin, hash_password, verify_password,
+    MerchantIdentity, client_ip, create_platform_access_token, get_current_merchant,
+    get_current_platform_admin, hash_password, require_merchant_roles, verify_password,
 )
 from app.db.session import get_db
 from app.models.merchant import Merchant
@@ -108,6 +108,7 @@ def my_qualifications(db: DbSession, auth: MerchantAuth):
 
 @merchant_router.post("", response_model=ApplicationOut, status_code=201)
 def start_application(payload: ApplicationCreateIn, db: DbSession, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     merchant = db.scalar(select(Merchant).where(Merchant.id == auth.merchant.id).with_for_update())
     if merchant.qualification_status == "approved":
         raise HTTPException(status_code=409, detail="商家已完成认证，无需重复提交")
@@ -131,6 +132,7 @@ def upload_document(
     application_id: uuid.UUID, db: DbSession, auth: MerchantAuth,
     document_type: str = Form(...), file: UploadFile = File(...),
 ):
+    require_merchant_roles(auth, "owner")
     application = _owned(db, auth.merchant.id, application_id, lock=True)
     if application.status != "draft":
         raise HTTPException(status_code=409, detail="只能上传到未提交的申请")
@@ -186,6 +188,7 @@ def upload_document(
 
 @merchant_router.delete("/{application_id}/documents/{document_id}", status_code=204)
 def remove_document(application_id: uuid.UUID, document_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     application = _owned(db, auth.merchant.id, application_id, lock=True)
     if application.status != "draft":
         raise HTTPException(status_code=409, detail="已提交的证明材料不可删除")
@@ -205,6 +208,7 @@ def download_own_document(application_id: uuid.UUID, document_id: uuid.UUID, db:
 
 @merchant_router.post("/{application_id}/submit", response_model=ApplicationOut)
 def submit_application(application_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     application = _owned(db, auth.merchant.id, application_id, lock=True)
     if application.status != "draft":
         raise HTTPException(status_code=409, detail="该申请已提交，不能重复提交")
@@ -323,7 +327,7 @@ def submit_consumer_application(application_id: uuid.UUID, db: DbSession, user: 
 @platform_router.post("/auth/login", response_model=TokenOut)
 def platform_login(payload: LoginIn, request: Request, db: DbSession):
     email = payload.email.strip().lower()
-    ip = request.client.host if request.client else "unknown"
+    ip = client_ip(request)
     key = "xianlinji:platform:fail:" + hashlib.sha256(f"{email}|{ip}".encode()).hexdigest()
     try:
         if int(redis_client.get(key) or 0) >= 5:
@@ -429,7 +433,7 @@ def activate_onboarded_merchant(
     merchant_id: uuid.UUID,
     db: DbSession,
     admin: PlatformAuth,
-    activate_store: bool = Query(default=False),
+    activate_store: bool = Query(default=True),
 ):
     merchant = db.scalar(select(Merchant).where(Merchant.id == merchant_id).with_for_update())
     if merchant is None:

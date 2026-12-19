@@ -69,7 +69,8 @@ async function load(){
  loading.value=true;error.value=''
  try{
   order.value=await merchantApi.orderDetail(id)
-  pickupCodeInput.value = order.value.pickup_code || ''
+  const rawCode = order.value.pickup_code || ''
+  pickupCodeInput.value = rawCode && !rawCode.includes('*') ? rawCode : ''
  }
  catch(e){error.value=e instanceof Error?e.message:'订单加载失败'}
  finally{loading.value=false}
@@ -312,8 +313,8 @@ onMounted(load)
           </div>
           <form v-if="canVerifyPickup" class="action-form" @submit.prevent="verifyPickupOrder">
             <h3>核销自提</h3>
-            <label class="form-field">核销码（选填核对）
-              <input v-model="pickupCodeInput" maxlength="32" placeholder="如 ZT-XXXXXX" :disabled="busy || loading" />
+            <label class="form-field">自提核销码（必填，请向提货人核对完整核销码）
+              <input v-model="pickupCodeInput" maxlength="32" placeholder="请输入买家出示的完整核销码，如 ZT-XXXXXX" :disabled="busy || loading" />
             </label>
             <p class="hint">核对买家提供的核销码与提货人身份后点击核销。</p>
             <p v-if="shippingError" class="alert-error" role="alert">{{ shippingError }}</p>

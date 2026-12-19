@@ -7,7 +7,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import func, or_, select, true
+from sqlalchemy import case as sa_case, func, or_, select, true
 from sqlalchemy.orm import Session, aliased
 
 from app.models.after_sales import AfterSaleEvent, AfterSaleItem, AfterSaleRequest, AfterSaleReturnEvent
@@ -242,11 +242,21 @@ def snapshots(db: Session, orders: list[ConsumerOrder], *, history_limit: int = 
     if include_refund_total:
         paid_ids = [o.id for o in orders if o.status == "paid"]
         if paid_ids:
-            for oid, total_cents in db.execute(select(
-                RefundRecord.consumer_order_id, func.sum(RefundRecord.refund_cents),
-            ).where(
-                RefundRecord.consumer_order_id.in_(paid_ids), confirmed_refund(),
-            ).group_by(RefundRecord.consumer_order_id)).all():
+            for oid, total_cents in db.execute(
+                select(
+                    RefundRecord.consumer_order_id,
+                    func.sum(
+                        sa_case(
+                            (ConsumerOrder.wallet_applied_cents > 0, AfterSaleRequest.requested_amount * 100),
+                            else_=RefundRecord.refund_cents,
+                        )
+                    ),
+                )
+                .join(AfterSaleRequest, AfterSaleRequest.id == RefundRecord.after_sale_request_id)
+                .join(ConsumerOrder, ConsumerOrder.id == RefundRecord.consumer_order_id)
+                .where(RefundRecord.consumer_order_id.in_(paid_ids), confirmed_refund())
+                .group_by(RefundRecord.consumer_order_id)
+            ).all():
                 refund_cents_by_order[oid] = int(total_cents or 0)
 
     open_statuses = {"requested", "awaiting_return", "return_in_transit", "return_received", "approved_pending_refund"}
@@ -301,7 +311,13 @@ def snapshots(db: Session, orders: list[ConsumerOrder], *, history_limit: int = 
                     if case.status in open_statuses and not (rec is not None and (confirmed or rec.state == "closed")):
                         active = True
                     if confirmed:
-                        if not items and Decimal(rec.refund_cents) == case.requested_amount * 100:
+                        if not items and (
+                            Decimal(rec.refund_cents) == case.requested_amount * 100
+                            or (
+                                int(order.wallet_applied_cents or 0) > 0
+                                and Decimal(rec.refund_cents + int(order.wallet_refunded_cents or 0)) >= case.requested_amount * 100
+                            )
+                        ):
                             full = True
                         for entry in items:
                             refunded_qty[entry["order_item_id"]] += entry["quantity"]

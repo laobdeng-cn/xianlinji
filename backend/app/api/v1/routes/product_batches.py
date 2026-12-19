@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.security import MerchantIdentity, get_current_merchant, get_current_platform_admin
+from app.core.security import MerchantIdentity, get_current_merchant, get_current_platform_admin, require_merchant_roles
 from app.db.session import get_db
 from app.models.product import Product
 from app.models.product_batch import ProductBatch, ProductBatchEvent
@@ -98,6 +98,7 @@ def merchant_batches(product_id: UUID, db: Db, auth: MerchantAuth):
 
 @router.post(MERCHANT, status_code=201)
 def new_batch(product_id: UUID, payload: BatchIn, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     product = owned_product(db, product_id, auth)
     batch = ProductBatch(product_id=product.id, **payload.model_dump())
     db.add(batch)
@@ -107,6 +108,7 @@ def new_batch(product_id: UUID, payload: BatchIn, db: Db, auth: MerchantAuth):
 
 @router.put(MERCHANT + "/{batch_id}")
 def change_batch(product_id: UUID, batch_id: UUID, payload: BatchIn, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     product = owned_product(db, product_id, auth)
     batch = batch_for_write(db, batch_id, product_id)
     if batch.status not in ("draft", "rejected", "withdrawn"):
@@ -121,6 +123,7 @@ def change_batch(product_id: UUID, batch_id: UUID, payload: BatchIn, db: Db, aut
 
 @router.post(MERCHANT + "/{batch_id}/status")
 def merchant_batch_status(product_id: UUID, batch_id: UUID, payload: MerchantTransition, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     product = owned_product(db, product_id, auth)
     batch = batch_for_write(db, batch_id, product_id)
     expected, target = (("draft", "rejected", "withdrawn"), "pending") if payload.action == "submit" else (("pending", "published"), "withdrawn")

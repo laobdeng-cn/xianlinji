@@ -224,8 +224,10 @@ def update_staff_role(binding_id: uuid.UUID, payload: StaffRoleUpdateIn, db: Db,
     )
     if binding is None:
         raise HTTPException(404, "员工绑定记录不存在")
-    if binding.role == "owner" or binding.user_id == auth.merchant.owner_user_id:
-        raise HTTPException(409, "店主角色不可降级")
+    if binding.user_id == auth.merchant.owner_user_id or binding.user_id == auth.user.id:
+        raise HTTPException(409, "主店主或当前登录账号不可降级")
+    if binding.role == "owner" and auth.user.id != auth.merchant.owner_user_id:
+        raise HTTPException(403, "仅主店主可调整其他管理员绑定的角色")
     binding.role = payload.role
     if payload.label is not None:
         binding.label = payload.label
@@ -249,8 +251,10 @@ def remove_staff_binding(binding_id: uuid.UUID, db: Db, auth: MerchantAuth):
     )
     if binding is None:
         raise HTTPException(404, "员工绑定记录不存在")
-    if binding.role == "owner" or binding.user_id == auth.merchant.owner_user_id:
-        raise HTTPException(409, "不能移除店主绑定")
+    if binding.user_id == auth.merchant.owner_user_id or binding.user_id == auth.user.id:
+        raise HTTPException(409, "不能移除主店主或当前登录账号的绑定")
+    if binding.role == "owner" and auth.user.id != auth.merchant.owner_user_id:
+        raise HTTPException(403, "仅主店主可解除其他管理员绑定")
     binding.is_active = False
     db.commit()
 

@@ -121,8 +121,24 @@ const pendingReservationCount = computed(() =>
   reservations.value.filter(r => r.status === 'reserved').length,
 )
 
+function isPendingPickupOrder(row: PlatformPickupOrder): boolean {
+  return (row.status === 'paid' || row.status === 'awaiting_fulfillment') && !row.pickup_verified_at
+}
+
+function pickupOrderStoreText(row: PlatformPickupOrder): string {
+  if (Array.isArray(row.stores) && row.stores.length) return row.stores.join('、')
+  return row.store_name || '—'
+}
+
+function pickupOrderWalletText(row: PlatformPickupOrder): string {
+  if (row.wallet_applied_cents && row.wallet_applied_cents > 0) return walletYuanText(row.wallet_applied_cents)
+  const yuanNum = Number(row.wallet_applied_yuan ?? 0)
+  if (Number.isFinite(yuanNum) && yuanNum > 0) return money(yuanNum.toFixed(2))
+  return ''
+}
+
 const pendingPickupOrderCount = computed(() =>
-  pickupOrders.value.filter(o => o.status === 'awaiting_fulfillment' && !o.pickup_verified_at).length,
+  pickupOrders.value.filter(o => isPendingPickupOrder(o)).length,
 )
 
 const pendingInquiryCount = computed(() =>
@@ -155,7 +171,7 @@ function pickupOrderPaymentLabel(method?: PlatformPickupOrder['payment_method'])
 
 function pickupOrderStatusMeta(row: PlatformPickupOrder): { label: string; cls: string } {
   if (row.pickup_verified_at || row.status === 'completed') return { label: '已核销', cls: 'ok' }
-  if (row.status === 'awaiting_fulfillment') return { label: '待核销', cls: 'warn' }
+  if (row.status === 'paid' || row.status === 'awaiting_fulfillment') return { label: '待核销', cls: 'warn' }
   if (row.status === 'pending_payment') return { label: '待支付', cls: 'muted' }
   if (row.status === 'cancelled') return { label: '已取消', cls: 'muted' }
   if (row.status === 'expired') return { label: '已超时', cls: 'muted' }
@@ -163,19 +179,19 @@ function pickupOrderStatusMeta(row: PlatformPickupOrder): { label: string; cls: 
 }
 
 function canVerifyPickupOrder(row: PlatformPickupOrder): boolean {
-  return row.status === 'awaiting_fulfillment' && !row.pickup_verified_at && Boolean(row.pickup_code)
+  return isPendingPickupOrder(row) && Boolean(row.pickup_code)
 }
 
 const filteredPickupOrders = computed(() => {
   const q = pickupOrderKeyword.value.trim().toUpperCase()
   return pickupOrders.value.filter(row => {
-    if (pickupOrderStatusFilter.value === 'awaiting_fulfillment' && !(row.status === 'awaiting_fulfillment' && !row.pickup_verified_at)) return false
+    if (pickupOrderStatusFilter.value === 'awaiting_fulfillment' && !isPendingPickupOrder(row)) return false
     if (pickupOrderStatusFilter.value === 'completed' && !(row.pickup_verified_at || row.status === 'completed')) return false
     if (!q) return true
     return (
       (row.pickup_code || '').toUpperCase().includes(q) ||
       (row.pickup_point_name || '').toUpperCase().includes(q) ||
-      row.store_name.toUpperCase().includes(q) ||
+      pickupOrderStoreText(row).toUpperCase().includes(q) ||
       pickupOrderRecipientName(row).toUpperCase().includes(q) ||
       pickupOrderRecipientPhone(row).toUpperCase().includes(q) ||
       row.id.toUpperCase().includes(q)
@@ -419,7 +435,11 @@ async function submitQuickVerify() {
     const res = await p2LocalApi.verifyPickupByCode(code)
     quickVerifyCode.value = ''
     const kindHint = res.kind === 'reservation' ? '自提预约单' : res.kind === 'order' ? '结算自提订单' : '核销码'
-    pushToast(res.message || `${kindHint}核销成功：${res.pickup_code || code}`, 'success')
+    if (res.payment_notice) {
+      pushToast(`⚠️ ${res.payment_notice}（${res.pickup_code || code}）`, 'info')
+    } else {
+      pushToast(res.message || `${kindHint}核销成功：${res.pickup_code || code}`, 'success')
+    }
     await loadAll()
   } catch (err) {
     pushToast(err instanceof Error ? err.message : '核销码核销失败，请确认核销码是否正确', 'error')
@@ -432,7 +452,7 @@ async function verifyPickupOrderRow(row: PlatformPickupOrder) {
   if (!row.pickup_code || verifyingCode.value) return
   const accepted = await confirmDialog.value?.ask({
     title: '确认核销结算自提订单',
-    description: `请核对核销码 ${row.pickup_code}（${pickupOrderRecipientName(row)} · ${row.store_name} · ${pickupOrderAmountText(row)}）。确认已完成现场提货？`,
+    description: `请核对核销码 ${row.pickup_code}（${pickupOrderRecipientName(row)} · ${pickupOrderStoreText(row)} · ${pickupOrderAmountText(row)}）。确认已完成现场提货？`,
     action: '确认核销',
     destructive: false,
   })
@@ -750,13 +770,13 @@ onMounted(loadAll)
                   <div v-if="pickupOrderRecipientPhone(row)" class="cell-sub">{{ pickupOrderRecipientPhone(row) }}</div>
                 </td>
                 <td class="pickup-wrap">
-                  <strong class="cell-title">{{ row.store_name }}</strong>
+                  <strong class="cell-title">{{ pickupOrderStoreText(row) }}</strong>
                   <div class="cell-sub">单号 {{ row.id.slice(0, 8) }} · {{ fmtTime(row.created_at) }}</div>
                 </td>
                 <td class="pickup-wrap">
                   <strong>{{ pickupOrderAmountText(row) }}</strong>
-                  <div v-if="row.wallet_applied_cents && row.wallet_applied_cents > 0" class="cell-sub wallet-sub">
-                    储值抵扣 {{ walletYuanText(row.wallet_applied_cents) }}
+                  <div v-if="pickupOrderWalletText(row)" class="cell-sub wallet-sub">
+                    储值抵扣 {{ pickupOrderWalletText(row) }}
                   </div>
                   <div v-if="pickupOrderPaymentLabel(row.payment_method)" class="cell-sub">
                     <span class="pay-mini-tag" :class="row.payment_method">{{ pickupOrderPaymentLabel(row.payment_method) }}</span>

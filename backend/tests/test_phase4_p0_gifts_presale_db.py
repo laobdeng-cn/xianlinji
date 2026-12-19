@@ -133,6 +133,7 @@ def _setup_fixture():
 def test_gift_send_claim_auto_membership_and_cancel_rollback(monkeypatch):
     monkeypatch.setenv("PRIVATE_MEMBERSHIP_GATE_ENABLED", "true")
     monkeypatch.setenv("CONSUMER_POINTS_ENABLED", "true")
+    monkeypatch.setenv("SOCIAL_GIFT_ENABLED", "true")
     get_settings.cache_clear()
     try:
         _run_gift_test()

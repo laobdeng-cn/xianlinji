@@ -355,6 +355,7 @@ def get_shop_connection(store_id: UUID, db: Db, auth: MerchantAuth):
 
 @router.put(SHOP)
 def connect_shop(store_id: UUID, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     merchant_id = auth.merchant.id
     owned_store(db, merchant_id, store_id)
     credentials = configured_shops().get(store_id)
@@ -382,6 +383,7 @@ def connect_shop(store_id: UUID, db: Db, auth: MerchantAuth):
 
 @router.delete(SHOP)
 def disconnect_shop(store_id: UUID, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     owned_store(db, auth.merchant.id, store_id, lock=True)
     row = db.get(WechatShopConnection, store_id)
     if row and row.status != "not_connected":
@@ -429,6 +431,7 @@ def read_shop_catalog(store_id: UUID, db: Session, merchant_id: UUID, *, product
 
 @router.put(BINDING)
 def save_wechat_shop_binding(product_id: UUID, payload: WechatShopBindingIn, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     merchant_id = auth.merchant.id
     store_id = product_store(db, merchant_id, product_id)
     connection, credentials = active_connection(db, store_id)
@@ -468,6 +471,7 @@ def save_wechat_shop_binding(product_id: UUID, payload: WechatShopBindingIn, db:
 
 @router.post(BINDING + "/recheck")
 def recheck_wechat_shop_binding(product_id: UUID, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     merchant_id = auth.merchant.id
     store_id = product_store(db, merchant_id, product_id)
     saved = db.get(WechatShopProductBinding, product_id)
@@ -503,6 +507,7 @@ def recheck_wechat_shop_binding(product_id: UUID, db: Db, auth: MerchantAuth):
 
 @router.delete(BINDING, status_code=204)
 def remove_wechat_shop_binding(product_id: UUID, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     product_store(db, auth.merchant.id, product_id, lock=True)
     db.execute(delete(WechatShopProductBinding).where(WechatShopProductBinding.product_id == product_id))
     db.commit()

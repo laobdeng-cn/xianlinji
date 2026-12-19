@@ -35,21 +35,7 @@ const form = ref({
   expires_days: 90,
 })
 
-const confirmDialog = ref<{
-  open: boolean
-  title: string
-  description: string
-  confirmLabel: string
-  danger: boolean
-  action: (() => Promise<void>) | null
-}>({
-  open: false,
-  title: '',
-  description: '',
-  confirmLabel: '确认',
-  danger: false,
-  action: null,
-})
+const confirmDialog = ref<InstanceType<typeof ActionConfirmDialog> | null>(null)
 
 const filteredMembers = computed(() => {
   if (!memberStatusFilter.value) return members.value
@@ -134,19 +120,21 @@ async function copyCode(code: string) {
   }
 }
 
-function askToggleInvite(row: PlatformInviteCode) {
+async function askToggleInvite(row: PlatformInviteCode) {
   const next = !row.is_active
-  confirmDialog.value = {
-    open: true,
+  const accepted = await confirmDialog.value?.ask({
     title: next ? '启用邀请码' : '停用邀请码',
     description: `${next ? '启用' : '停用'}邀请码「${row.code}」（${row.label}）？`,
-    confirmLabel: next ? '确认启用' : '确认停用',
-    danger: !next,
-    action: async () => {
-      await privateMembershipApi.patchInvite(row.id, { is_active: next })
-      pushToast(`已${next ? '启用' : '停用'} ${row.code}`, 'success')
-      await loadAll()
-    },
+    action: next ? '确认启用' : '确认停用',
+    destructive: !next,
+  })
+  if (!accepted) return
+  try {
+    await privateMembershipApi.patchInvite(row.id, { is_active: next })
+    pushToast(`已${next ? '启用' : '停用'} ${row.code}`, 'success')
+    await loadAll()
+  } catch (err) {
+    pushToast(err instanceof Error ? err.message : '操作失败', 'error')
   }
 }
 
@@ -172,30 +160,21 @@ async function adjustMemberQuota(member: PlatformMemberRow, delta: number) {
   }
 }
 
-function askToggleMember(member: PlatformMemberRow) {
+async function askToggleMember(member: PlatformMemberRow) {
   const suspend = member.raw_status !== 'suspended'
-  confirmDialog.value = {
-    open: true,
+  const accepted = await confirmDialog.value?.ask({
     title: suspend ? '暂停私域会员资格' : '恢复私域会员资格',
     description: suspend
       ? `暂停「${member.nickname}」后，该账号将无法观看直播或下单，其个人邀请码也将暂时失效。`
       : `恢复「${member.nickname}」的有效会员资格？`,
-    confirmLabel: suspend ? '确认暂停' : '确认恢复',
-    danger: suspend,
-    action: async () => {
-      await privateMembershipApi.patchMember(member.user_id, { status: suspend ? 'suspended' : 'active' })
-      pushToast(`已${suspend ? '暂停' : '恢复'}「${member.nickname}」`, 'success')
-      await loadAll()
-    },
-  }
-}
-
-async function runConfirm() {
-  const fn = confirmDialog.value.action
-  confirmDialog.value.open = false
-  if (!fn) return
+    action: suspend ? '确认暂停' : '确认恢复',
+    destructive: suspend,
+  })
+  if (!accepted) return
   try {
-    await fn()
+    await privateMembershipApi.patchMember(member.user_id, { status: suspend ? 'suspended' : 'active' })
+    pushToast(`已${suspend ? '暂停' : '恢复'}「${member.nickname}」`, 'success')
+    await loadAll()
   } catch (err) {
     pushToast(err instanceof Error ? err.message : '操作失败', 'error')
   }
@@ -430,15 +409,7 @@ onMounted(loadAll)
       </section>
     </template>
 
-    <ActionConfirmDialog
-      :open="confirmDialog.open"
-      :title="confirmDialog.title"
-      :description="confirmDialog.description"
-      :confirm-label="confirmDialog.confirmLabel"
-      :danger="confirmDialog.danger"
-      @cancel="confirmDialog.open = false"
-      @confirm="runConfirm"
-    />
+    <ActionConfirmDialog ref="confirmDialog" />
   </section>
 </template>
 

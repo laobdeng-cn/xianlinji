@@ -299,6 +299,7 @@ def merchant_logistics(child_id: uuid.UUID, db: Db, auth: MerchantAuth):
 
 @merchant_router.post("/orders/{child_id}/logistics")
 def record_progress(child_id: uuid.UUID, payload: DeliveryProgressIn, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner", "verifier")
     parent, visible = owned_by_merchant(db, auth.merchant.id, child_id)
     parent, child = lock_pair(db, parent.id, visible.id)
     if parent.status != "paid" or child.status != "shipped":

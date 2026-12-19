@@ -149,6 +149,8 @@ class GiftClaimIn(BaseModel):
 
 @router.post("/consumer/gifts", status_code=201)
 def create_gift_order(payload: GiftCreateIn, db: Db, user: Consumer):
+    if not get_settings().social_gift_enabled:
+        raise HTTPException(503, "好友赠礼功能正在升级实付流程，暂未开放")
     require_private_member_access(db, user, action_label="发起赠礼")
 
     product = db.scalar(
@@ -314,8 +316,10 @@ def claim_gift_order(gift_code: str, payload: GiftClaimIn, db: Db, user: Consume
     )
     mem = db.scalar(select(ConsumerMembership).where(ConsumerMembership.user_id == user.id).with_for_update())
     auto_granted = False
-    if (mem is None or membership_status(mem, now) not in ("active", "suspended")) and (
-        gift.sender_user_id == user.id or sender_has_quota
+    if (
+        gift.sender_user_id != user.id
+        and (mem is None or membership_status(mem, now) not in ("active", "suspended"))
+        and sender_has_quota
     ):
         term = timedelta(days=max(30, settings.consumer_membership_days))
         if mem is None:
@@ -324,7 +328,7 @@ def claim_gift_order(gift_code: str, payload: GiftClaimIn, db: Db, user: Consume
                 status="active",
                 activated_at=now,
                 expires_at=now + term,
-                invited_by_user_id=gift.sender_user_id if gift.sender_user_id != user.id else None,
+                invited_by_user_id=gift.sender_user_id,
                 invite_quota=settings.private_invite_default_quota,
                 invites_used=0,
             )
@@ -333,13 +337,13 @@ def claim_gift_order(gift_code: str, payload: GiftClaimIn, db: Db, user: Consume
             mem.status = "active"
             mem.activated_at = now
             mem.expires_at = now + term
-            if mem.invited_by_user_id is None and gift.sender_user_id != user.id:
+            if mem.invited_by_user_id is None:
                 mem.invited_by_user_id = gift.sender_user_id
         if sender_mem is not None and sender_has_quota:
             sender_mem.invites_used += 1
         db.flush()
         ensure_personal_invite_code(db, user.id, now)
-        if settings.private_invite_welcome_points > 0:
+        if settings.consumer_points_enabled and settings.private_invite_welcome_points > 0:
             award_bonus_points(
                 db,
                 user.id,

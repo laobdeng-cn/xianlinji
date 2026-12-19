@@ -163,7 +163,9 @@ def test_p0_subscription_rejects_zero_yuan_bypass_and_wallet_demo_topup_fail_clo
     assert r_topup.status_code == 409, r_topup.text
 
 
-def test_p0_multi_spec_naked_checkout_and_cross_store_pickup_blocked():
+def test_p0_multi_spec_naked_checkout_and_cross_store_pickup_blocked(monkeypatch):
+    monkeypatch.setenv("SOCIAL_GIFT_ENABLED", "true")
+    get_settings.cache_clear()
     ctx = _setup_actors()
     client = TestClient(app)
 
@@ -318,7 +320,9 @@ def test_p0_mixed_wallet_wechat_refund_and_p1_prefix_difference_wallet_restore()
         db.rollback()
 
 
-def test_p1_pickup_masking_refunded_block_redemption_pii_and_gift_expiry():
+def test_p1_pickup_masking_refunded_block_redemption_pii_and_gift_expiry(monkeypatch):
+    monkeypatch.setenv("SOCIAL_GIFT_ENABLED", "true")
+    get_settings.cache_clear()
     ctx = _setup_actors()
     client = TestClient(app)
 

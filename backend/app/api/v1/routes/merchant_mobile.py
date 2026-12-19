@@ -25,6 +25,7 @@ from app.core.cache import redis_client
 from app.core.consumer_auth import get_current_consumer
 from app.core.security import (
     MerchantIdentity,
+    client_ip,
     create_access_token,
     get_current_merchant,
     hash_password,
@@ -65,7 +66,7 @@ def _resolve_linked_merchant(db: Session, user_id: uuid.UUID) -> tuple[Merchant 
         .where(Merchant.owner_user_id == user_id)
         .order_by((Merchant.status == "approved").desc(), Merchant.created_at, Merchant.id)
     ).first()
-    if owned is not None:
+    if owned is not None and owned.status == "approved":
         return owned, "owner"
     row = db.execute(
         select(Merchant, MerchantStaffBinding.role)
@@ -76,6 +77,10 @@ def _resolve_linked_merchant(db: Session, user_id: uuid.UUID) -> tuple[Merchant 
         )
         .order_by((Merchant.status == "approved").desc(), MerchantStaffBinding.created_at)
     ).first()
+    if row is not None and row[0].status == "approved":
+        return row[0], str(row[1])
+    if owned is not None:
+        return owned, "owner"
     if row is not None:
         return row[0], str(row[1])
     return None, ""
@@ -140,7 +145,7 @@ def consumer_merchant_portal_enter(db: Db, user: ConsumerAuth, response: Respons
 def consumer_merchant_portal_bind(payload: MerchantPortalBindIn, request: Request, db: Db, user: ConsumerAuth):
     """Verify merchant credentials, optionally bind current consumer WeChat user, and issue isolated merchant JWT."""
     email = payload.email.strip().lower()
-    key = _bind_attempt_key(email, request.client.host if request.client else "unknown")
+    key = _bind_attempt_key(email, client_ip(request))
     try:
         failures = int(redis_client.get(key) or 0)
     except RedisError as exc:

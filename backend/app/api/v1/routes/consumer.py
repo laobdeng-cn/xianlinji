@@ -96,8 +96,14 @@ def login_wechat(payload: WechatCodeIn, request: Request, db: Db):
 
 @router.post("/auth/dev-login", response_model=ConsumerTokenOut)
 def dev_login(payload: DevLoginIn, request: Request, db: Db):
-    # Opt-in AND loopback only: never enable this on a production server.
-    if not get_settings().consumer_dev_auth_enabled or request.client is None or request.client.host not in ("127.0.0.1", "::1"):
+    # Opt-in AND direct loopback only (reject proxied traffic): never enable on a production server.
+    if (
+        not get_settings().consumer_dev_auth_enabled
+        or request.client is None
+        or request.client.host not in ("127.0.0.1", "::1")
+        or request.headers.get("x-forwarded-for")
+        or request.headers.get("x-real-ip")
+    ):
         raise HTTPException(404, "此功能仅允许在本机开发环境使用")
     email = payload.email.strip().lower()
     key = "xianlinji:consumer:devfail:" + hashlib.sha256(f"{email}|{request.client.host}".encode()).hexdigest()

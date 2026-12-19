@@ -89,8 +89,11 @@ def report_payload(db: Session, order_id: UUID) -> dict:
     children = dispatched_children(db, order_id)
     if not children:
         raise WechatShippingError("fulfillment_incomplete")
-    local_count = sum(row.delivery_slot_id is not None and row.shipping_carrier == LOCAL_CARRIER for row in children)
-    if len(children) > MAX_PACKAGES or (local_count and len(children) > 1):
+    is_pickup = order.fulfillment_mode == "pickup"
+    local_count = 0 if is_pickup else sum(
+        row.delivery_slot_id is not None and row.shipping_carrier == LOCAL_CARRIER for row in children
+    )
+    if not is_pickup and (len(children) > MAX_PACKAGES or (local_count and len(children) > 1)):
         raise WechatShippingError("fulfillment_layout_unsupported")
 
     items = db.execute(select(OrderItem.merchant_order_id, OrderItem.product_name_snapshot,
@@ -101,6 +104,20 @@ def report_payload(db: Session, order_id: UUID) -> dict:
     for child_id, name, quantity in items:
         if quantity > 0:
             descriptions[child_id].append(f"{name}×{quantity}")
+
+    if is_pickup:
+        combined = "、".join(
+            entry for row in children for entry in descriptions[row.id]
+        )[:120]
+        if not combined:
+            raise WechatShippingError("missing_package_items")
+        return {
+            "order_key": {"order_number_type": 2, "transaction_id": order.wx_transaction_id},
+            "logistics_type": 4,
+            "delivery_mode": 1,
+            "shipping_list": [{"item_desc": combined}],
+            "payer": {"openid": openid},
+        }
 
     packages = []
     seen_waybills: set[tuple[str, str]] = set()

@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core import product_images
-from app.core.security import MerchantIdentity, get_current_merchant
+from app.core.security import MerchantIdentity, get_current_merchant, require_merchant_roles
 from app.db.session import get_db
 from app.models.delivery import DeliveryRule
 from app.models.merchant import Merchant
@@ -119,6 +119,7 @@ def owned_store(db: Session, store_id: uuid.UUID, auth: MerchantIdentity, *, loc
 
 @merchant_router.patch("/{store_id}/profile", response_model=MerchantStoreOut)
 def update_store_profile(store_id: uuid.UUID, payload: StoreProfileIn, db: DbSession, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     store = owned_store(db, store_id, auth, lock=True)
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(store, field, value or None)
@@ -139,6 +140,7 @@ def merchant_store_image(store_id: uuid.UUID, kind: ImageKind, db: DbSession, au
 @merchant_router.put("/{store_id}/images/{kind}", response_model=MerchantStoreOut)
 def upload_store_image(store_id: uuid.UUID, kind: ImageKind, db: DbSession, auth: MerchantAuth,
                        file: UploadFile = File(...)):
+    require_merchant_roles(auth, "owner")
     store = owned_store(db, store_id, auth, lock=True)
     field = f"{kind}_storage_key"
     previous = getattr(store, field)

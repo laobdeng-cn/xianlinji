@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import InvalidTokenError
 from sqlalchemy import select
@@ -157,6 +157,22 @@ def get_current_merchant(
     if binding is None:
         raise HTTPException(status_code=403, detail="商家账号绑定已解除或无访问权限")
     return MerchantIdentity(user=user, merchant=merchant, role=binding.role)
+
+
+def client_ip(request: Request) -> str:
+    """Resolve real client IP when behind a trusted local reverse proxy (Nginx/Caddy)."""
+    peer = request.client.host if request.client else "unknown"
+    if peer in ("127.0.0.1", "::1"):
+        xff = request.headers.get("x-forwarded-for", "").strip()
+        if xff:
+            # Right-most untrusted hop added by our local reverse proxy
+            parts = [p.strip() for p in xff.split(",") if p.strip()]
+            if parts:
+                return parts[-1]
+        real_ip = request.headers.get("x-real-ip", "").strip()
+        if real_ip:
+            return real_ip
+    return peer
 
 
 def require_merchant_roles(auth: MerchantIdentity, *allowed: str) -> None:

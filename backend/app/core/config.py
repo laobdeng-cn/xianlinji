@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     consumer_dev_auth_enabled: bool = False
     # Explicit opt-in for demo/local no-payment wallet top-up; MUST be false in production.
     wallet_demo_topup_enabled: bool = False
+    # Explicit opt-in for social gifting until real payment settlement is wired; MUST be false in production.
+    social_gift_enabled: bool = False
     consumer_sms_gateway_url: str | None = None
     consumer_sms_gateway_token: SecretStr | None = None
     consumer_onboarding_enabled: bool = False

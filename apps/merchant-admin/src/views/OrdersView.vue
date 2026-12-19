@@ -128,6 +128,7 @@ const carrier = ref('')
 const providerCode = ref('')
 const tracking = ref('')
 const shipError = ref('')
+const shipNeedsBatchDetail = ref(false)
 const shipping = ref(false)
 function openShipment(row: MerchantOrder) {
   shipment.value = row
@@ -135,6 +136,7 @@ function openShipment(row: MerchantOrder) {
   providerCode.value = ''
   tracking.value = ''
   shipError.value = ''
+  shipNeedsBatchDetail.value = false
   shipmentDialog.value?.showModal()
 }
 async function submitShipment() {
@@ -156,7 +158,11 @@ async function submitShipment() {
     notice.value = localDelivery ? '已记录开始配送。' : '已记录发货。'
     await load()
   } catch (reason) {
-    shipError.value = reason instanceof Error ? reason.message : '发货失败'
+    const msg = reason instanceof Error ? reason.message : '发货失败'
+    shipNeedsBatchDetail.value = /批次|batch/i.test(msg)
+    shipError.value = shipNeedsBatchDetail.value
+      ? '该订单包含已发布产地追溯批次的商品，需在「订单详情」中选择对应溯源批次后再发货。'
+      : msg
   } finally { shipping.value = false }
 }
 </script>
@@ -296,7 +302,10 @@ async function submitShipment() {
           v-model:carrier="carrier" v-model:provider-code="providerCode" v-model:tracking="tracking" />
         <p>请在实际交付承运人后确认。</p>
         </template>
-        <p v-if="shipError" class="alert-error" role="alert">{{ shipError }}</p>
+        <p v-if="shipError" class="alert-error" role="alert">
+          {{ shipError }}
+          <RouterLink v-if="shipNeedsBatchDetail && shipment" class="text-link" style="margin-left: 8px;" :to="{ name: 'order-detail', params: { id: shipment.id }, query: { returnTo: route.fullPath } }" @click="shipmentDialog?.close()">前往订单详情选择批次 →</RouterLink>
+        </p>
         <footer><button type="button" class="outline-button" :disabled="shipping" @click="shipmentDialog?.close()">取消</button><button type="submit" class="primary-button" :disabled="shipping">{{ shipping ? '提交中…' : shipment?.delivery_slot ? '确认配送' : '确认发货' }}</button></footer>
       </form>
     </dialog>
