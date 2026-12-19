@@ -1101,3 +1101,59 @@
   color: #15803d;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
+.pickup-qr-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 10px 4px;
+}
+.pickup-qr-frame {
+  position: relative;
+  padding: 10px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid rgba(21, 128, 61, 0.22);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+}
+.pickup-qr-frame--used .pickup-qr-grid {
+  opacity: 0.28;
+}
+.pickup-qr-grid {
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+}
+.pickup-qr-row {
+  display: flex;
+  flex-direction: row;
+}
+.pickup-qr-cell {
+  width: 6px;
+  height: 6px;
+  background: #ffffff;
+}
+.pickup-qr-cell--dark {
+  background: #111827;
+}
+.pickup-qr-mask {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.pickup-qr-mask-text {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(21, 128, 61, 0.92);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+.pickup-qr-hint {
+  font-size: 11.5px;
+  color: #6b7280;
+  text-align: center;
+}

@@ -11,7 +11,7 @@
 ```mermaid
 flowchart LR
   subgraph Client["前端应用"]
-    MP["消费者端<br/>uni-app Vue 3 (mp-weixin / H5)<br/>11 主包页 + 18 分包 (30 页)"]
+    MP["消费者端 & 小程序商家工作台<br/>uni-app Vue 3 (mp-weixin / H5)<br/>11 主包页 + 19 分包 (34 页)"]
     MC["商家经营中心<br/>Vue 3 + Vite (纯白侧栏 · 11 项)"]
     PC["平台运营中心<br/>Vue 3 + Vite (深炭黑侧栏 · 2 组 12 项)"]
   end
@@ -24,12 +24,12 @@ flowchart LR
   end
 
   subgraph Core["后端与守护进程"]
-    API["FastAPI API (31 路由模块)<br/>+ WebSocket 实时直播间引擎"]
+    API["FastAPI API (32 路由模块)<br/>+ WebSocket 实时直播间引擎"]
     WRK["后台 Workers<br/>expiry 超时关单 · maintenance 订阅消息与维护"]
   end
 
   subgraph Data["隔离数据层 (data internal network)"]
-    PG["PostgreSQL 17<br/>71 份 Alembic 迁移 (0001 ~ 0071)"]
+    PG["PostgreSQL 17<br/>72 份 Alembic 迁移 (0001 ~ 0072)"]
     RD["Redis 8<br/>缓存 / 限流 / 播放租约 / 队列"]
   end
 
@@ -58,7 +58,7 @@ flowchart LR
 
 ## 核心功能模块
 
-### 1. 消费者端（`apps/miniapp/` — 11 主包页 + 18 分包）
+### 1. 小程序端（`apps/miniapp/` — 11 主包页 + 19 分包，含独立商家工作台分包）
 - **私域免费推荐邀请制（P0）**：自动识别分享链接 `?invite=CODE`，游客可浏览商品与产地档案，下单与看播自动唤起邀请码激活卡；校验通过**立即免费开通**并自动入账双边积分与无门槛礼券。内置 **Canvas 黑金专属邀请海报**（内嵌纯 TypeScript 零依赖 **ISO/IEC 18004 二维码**矩阵生成），扫码直达开通页并自动回填邀请码。
 - **社交送礼与时令预售（P0）**：支持**「送给好友」**赠礼下单，生成 `GIFT-XXXXXX` 礼券，受赠方 **0 元填址领取并自动免费入会**；内置**时令预售日历与开售提醒**，覆盖节气鲜货上新预约。
 - **储值、周期购与电子提货卡（P1）**：在「贡耕权益中心」（`pages/club/wallet`）提供：
@@ -66,9 +66,10 @@ flowchart LR
   - **贡耕周期购**：支持储值余额开通、**一键顺延一期**、随时**暂停/恢复**配送计划。
   - **企业电子提货卡**：凭卡密兑换 **0 元提货并自动免费入会**。
 - **本地熟人私域服务（P2）**：在「本地熟人服务」（`pages/club/local`）提供：
-  - **本地定点自提**：浏览自提点、预约免运费自提并生成 **`ZT-XXXXXX` 核销码**，支持取消预约。
+  - **本地定点自提**：结算页支持**本地免费自提**，生成 **`ZT-XXXXXX` 核销码 + 可扫描二维码**，供商家工作台扫码/输码核销。
   - **单位/企业福利集采**：在线提交集采需求，由平台跟进并一键转化为电子提货卡。
   - **简洁版老带新榜**：无等级、无付费门槛，仅展示脱敏邻里成员推荐人数与推荐积分。
+- **独立小程序商家工作台分包（`pages/merchant/*`，一期）**：买家与商家 JWT 令牌和本地存储严格隔离；合作商家可在「我的 → 商家工作台」一键微信绑定与切换身份，支持**今日经营概览**、**手机实时改价/调库存/上下架/拍照换图**（降价与 ≤ +20% 调价即时生效，> +20% 自动风控拦截）以及**订单快捷发货与自提扫码/输码核销**。
 - **逛店、多规格、产地溯源与双模式履约**：首页由平台后台可视化配置 Banner、热搜词与私域横幅文案；商品支持**多规格 SKU** 与黑金**产地溯源档案卡**；支持平台券 / 店铺券 / 无门槛礼券 / 积分抵扣及同城预约鲜配 + 全国冷链快递；「我的」页集成黑金会员横卡、账户权益三栏（会员储值 / 优惠券 / 我的积分）、订单 5 格、关注直播间、**2×5 常用服务宫格**与 1v1 **专属会员管家**弹窗。
 - **安全加固的沉浸式直播间**：仿抖音 9:16 沉浸式直播间（仅限受邀成员观看，拉流携带短期签名 `play_token`），支持低延迟 HLS / WebRTC 播放、实时 WebSocket 弹幕（限流与敏感词过滤）、禁言实时推送、主播公告、讲解浮卡、专享券、**直播间内多规格 SKU 选品加购**与**实时成单飘条**。
 
@@ -109,9 +110,9 @@ flowchart LR
 
 | 层级 | 技术选型 |
 | --- | --- |
-| 后端 API & 实时引擎 | Python 3.13、FastAPI（`api/v1/router.py` 共 **31 个路由模块**、37 组路由挂载）、SQLAlchemy 2、Alembic（**71 份迁移版本** `0001 ~ 0071`）、Pydantic v2、WebSocket、S3 SigV4 对象存储（OSS/COS/R2） |
+| 后端 API & 实时引擎 | Python 3.13、FastAPI（`api/v1/router.py` 共 **32 个路由模块**、38 组路由挂载）、SQLAlchemy 2、Alembic（**72 份迁移版本** `0001 ~ 0072`）、Pydantic v2、WebSocket、S3 SigV4 对象存储（OSS/COS/R2） |
 | 数据与缓存 | PostgreSQL 17、Redis 8 |
-| 消费者端 | uni-app（Vue 3 + TypeScript + Vite 5），支持 `mp-weixin`（**11 主包页 + 18 分包 / 30 页**，共 41 页）与 H5（`hls.js`） |
+| 小程序与 H5 端 | uni-app（Vue 3 + TypeScript + Vite 5），支持 `mp-weixin`（**11 主包页 + 19 分包 / 34 页**，共 45 页，含 `pages/merchant/*` 商家工作台分包）与 H5（`hls.js`） |
 | 商家 / 平台双后台 | Vue 3.5、TypeScript、Pinia、Vue Router 5、Vite 8、Vitest、`hls.js` |
 | 生产网关与流媒体 | Caddy 2 Alpine（自动 HTTPS）、Nginx Alpine、MediaMTX（可选 `--profile self-hosted-live`）、Docker Compose |
 | 自动化测试 & CI | pytest（数据库集成测试、WebSocket 直播间与 API 契约测试）、Vitest、`vue-tsc`、GitHub Actions |

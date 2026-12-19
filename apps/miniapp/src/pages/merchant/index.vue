@@ -1,0 +1,509 @@
+<template>
+  <view class="m-home-page ui-page">
+    <AccountPageHeader title="商家工作台" />
+
+    <view v-if="loading && !overview" class="m-body">
+      <view class="skeleton-card" />
+      <view class="skeleton-card" />
+    </view>
+
+    <view v-else-if="errorText && !overview" class="m-body">
+      <view class="empty-card">
+        <text class="empty-title">无法加载商家工作台</text>
+        <text class="empty-sub">{{ errorText }}</text>
+        <view class="empty-actions">
+          <button class="ghost-btn" @tap="backToBuyer">返回买家端</button>
+          <button class="primary-btn sm" @tap="load">重试</button>
+        </view>
+      </view>
+    </view>
+
+    <view v-else-if="overview" class="m-body">
+      <!-- 商家头部名片 -->
+      <view class="store-hero">
+        <view class="store-hero-top">
+          <view class="store-hero-copy">
+            <view class="hero-pills">
+              <text class="hero-pill role">{{ roleLabel(overview.role) }}</text>
+              <text class="hero-pill qual">{{ overview.qualification_status === 'approved' ? '资质已认证' : '资质待完善' }}</text>
+            </view>
+            <text class="store-name">{{ overview.business_name }}</text>
+            <text class="store-sub">
+              {{ overview.stores.map(s => s.name).join(' · ') || '自戎贡耕合作门店' }}
+            </text>
+          </view>
+          <button class="switch-buyer-btn" @tap="backToBuyer">切回买家端</button>
+        </view>
+
+        <view class="today-strip">
+          <view class="today-cell">
+            <text class="today-val">¥{{ overview.kpis.today_gmv_yuan }}</text>
+            <text class="today-label">今日成交额</text>
+          </view>
+          <view class="today-divider" />
+          <view class="today-cell">
+            <text class="today-val">{{ overview.kpis.today_paid_orders }}</text>
+            <text class="today-label">今日实付单</text>
+          </view>
+          <view class="today-divider" />
+          <view class="today-cell">
+            <text class="today-val">{{ overview.kpis.on_sale_products }}/{{ overview.kpis.total_products }}</text>
+            <text class="today-label">在售商品</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 一键扫码核销自提（最高频现场动作） -->
+      <view class="scan-banner" @tap="scanPickup">
+        <view class="scan-copy">
+          <text class="scan-title">扫码核销自提订单</text>
+          <text class="scan-sub">扫会员订单详情页自提二维码，1 秒完成自提核销</text>
+        </view>
+        <view class="scan-cta">扫一扫</view>
+      </view>
+
+      <!-- 待办四宫格 -->
+      <view class="section-card">
+        <view class="section-head">
+          <text class="section-title">实时经营待办</text>
+          <text class="section-refresh" @tap="load">刷新 ›</text>
+        </view>
+        <view class="kpi-grid">
+          <button class="kpi-tile" @tap="openOrders('awaiting_fulfillment')">
+            <text class="kpi-num" :class="{ hot: overview.kpis.pending_pickup > 0 }">{{ overview.kpis.pending_pickup }}</text>
+            <text class="kpi-label">待核销自提</text>
+          </button>
+          <button class="kpi-tile" @tap="openOrders('ready_to_ship')">
+            <text class="kpi-num" :class="{ hot: overview.kpis.ready_to_ship > 0 }">{{ overview.kpis.ready_to_ship }}</text>
+            <text class="kpi-label">待发货配送</text>
+          </button>
+          <button class="kpi-tile" @tap="openOrders('after_sale_requested')">
+            <text class="kpi-num" :class="{ hot: overview.kpis.after_sale_requested > 0 }">{{ overview.kpis.after_sale_requested }}</text>
+            <text class="kpi-label">待处理售后</text>
+          </button>
+          <button class="kpi-tile" @tap="openProducts('low_stock')">
+            <text class="kpi-num" :class="{ warn: overview.kpis.low_stock_products > 0 }">{{ overview.kpis.low_stock_products }}</text>
+            <text class="kpi-label">低库存预警</text>
+          </button>
+        </view>
+      </view>
+
+      <!-- 工作台核心功能入口 -->
+      <view class="section-card">
+        <text class="section-title">快捷工作台</text>
+        <view class="action-list">
+          <button class="action-item" @tap="openProducts('all')">
+            <view class="action-copy">
+              <text class="action-name">商品实时快管</text>
+              <text class="action-desc">秒改价格、库存与多规格，一键上下架/估清，手机直拍换主图</text>
+            </view>
+            <text class="action-arrow">›</text>
+          </button>
+          <button class="action-item" @tap="openOrders('all')">
+            <view class="action-copy">
+              <text class="action-name">订单履约与核销</text>
+              <text class="action-desc">查看待自提/待发货订单，支持扫码或手输 ZT 核销码与快捷发货</text>
+            </view>
+            <text class="action-arrow">›</text>
+          </button>
+        </view>
+      </view>
+
+      <!-- 底部退出商家会话 -->
+      <view class="footer-actions">
+        <button class="ghost-btn" @tap="logoutMerchant">退出商家工作台</button>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref } from 'vue'
+import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
+import AccountPageHeader from '@/components/AccountPageHeader.vue'
+import {
+  clearMerchantSession,
+  fetchMerchantOverview,
+  hasMerchantSession,
+  MerchantApiError,
+  verifyMerchantPickupCode,
+  type MerchantMobileOverview,
+} from '@/services/merchant'
+
+const loading = ref(false)
+const errorText = ref('')
+const overview = ref<MerchantMobileOverview | null>(null)
+
+function roleLabel(role: string) {
+  if (role === 'host') return '主播场控'
+  if (role === 'verifier') return '自提核销员'
+  return '合作商家 · 店主'
+}
+
+async function load() {
+  if (!hasMerchantSession()) {
+    uni.redirectTo({ url: '/pages/merchant/login' })
+    return
+  }
+  loading.value = true
+  errorText.value = ''
+  try {
+    overview.value = await fetchMerchantOverview()
+  } catch (err) {
+    if (err instanceof MerchantApiError && (err.status === 401 || err.status === 403)) {
+      clearMerchantSession()
+      uni.redirectTo({ url: '/pages/merchant/login' })
+      return
+    }
+    errorText.value = err instanceof Error ? err.message : '加载工作台概览失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+function openProducts(filter: string) {
+  uni.navigateTo({ url: '/pages/merchant/products?filter=' + encodeURIComponent(filter) })
+}
+
+function openOrders(status: string) {
+  uni.navigateTo({ url: '/pages/merchant/orders?status=' + encodeURIComponent(status) })
+}
+
+function scanPickup() {
+  // #ifdef MP-WEIXIN
+  uni.scanCode({
+    onlyFromCamera: false,
+    scanType: ['qrCode'],
+    success: async res => {
+      const code = String(res.result || '').trim().toUpperCase()
+      if (!code.startsWith('ZT-')) {
+        uni.showToast({ title: '请扫描自提核销二维码（ZT-开头）', icon: 'none' })
+        return
+      }
+      try {
+        const verified = await verifyMerchantPickupCode(code)
+        uni.showToast({ title: `核销成功：${verified.pickup_code}`, icon: 'success', duration: 2200 })
+        void load()
+      } catch (err) {
+        uni.showToast({ title: err instanceof Error ? err.message : '核销失败', icon: 'none', duration: 2600 })
+      }
+    },
+  })
+  // #endif
+  // #ifndef MP-WEIXIN
+  uni.navigateTo({ url: '/pages/merchant/orders?status=awaiting_fulfillment&focus=verify' })
+  // #endif
+}
+
+function backToBuyer() {
+  uni.switchTab({ url: '/pages/mine/index' })
+}
+
+function logoutMerchant() {
+  clearMerchantSession()
+  uni.showToast({ title: '已退出商家会话', icon: 'none' })
+  uni.switchTab({ url: '/pages/mine/index' })
+}
+
+onShow(() => {
+  void load()
+})
+onPullDownRefresh(async () => {
+  await load()
+  uni.stopPullDownRefresh()
+})
+</script>
+
+<style scoped>
+.m-home-page {
+  min-height: 100vh;
+  background: #f5f5f7;
+  padding-bottom: 32px;
+}
+.m-body {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.skeleton-card {
+  height: 130px;
+  border-radius: 14px;
+  background: #e4e4e7;
+}
+.empty-card {
+  padding: 28px 16px;
+  border-radius: 14px;
+  background: #ffffff;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.empty-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #18181b;
+}
+.empty-sub {
+  font-size: 13px;
+  color: #71717a;
+}
+.empty-actions {
+  margin-top: 8px;
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+.store-hero {
+  border-radius: 16px;
+  padding: 16px;
+  background: linear-gradient(135deg, #1b4332 0%, #2d6a4f 100%);
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.store-hero-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.store-hero-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.hero-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.hero-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.18);
+}
+.store-name {
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+.store-sub {
+  font-size: 12px;
+  opacity: 0.88;
+}
+.switch-buyer-btn {
+  flex: none;
+  height: 30px;
+  line-height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+}
+.switch-buyer-btn::after {
+  border: 0;
+}
+.today-strip {
+  display: flex;
+  align-items: center;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.18);
+}
+.today-cell {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.today-val {
+  font-size: 17px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.today-label {
+  font-size: 11px;
+  opacity: 0.85;
+}
+.today-divider {
+  width: 1px;
+  height: 24px;
+  background: rgba(255, 255, 255, 0.2);
+}
+.scan-banner {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: linear-gradient(90deg, #dcfce7 0%, #f0fdf4 100%);
+  border: 1px solid rgba(21, 128, 61, 0.25);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.scan-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.scan-title {
+  font-size: 15px;
+  font-weight: 800;
+  color: #14532d;
+}
+.scan-sub {
+  font-size: 12px;
+  color: #166534;
+}
+.scan-cta {
+  flex: none;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: #15803d;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+}
+.section-card {
+  background: #ffffff;
+  border-radius: 14px;
+  border: 1px solid #ececf0;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.section-title {
+  font-size: 15px;
+  font-weight: 800;
+  color: #18181b;
+}
+.section-refresh {
+  font-size: 12.5px;
+  color: #15803d;
+  font-weight: 600;
+}
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.kpi-tile {
+  padding: 10px 4px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid #f1f5f9;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  line-height: 1.2;
+}
+.kpi-tile::after {
+  border: 0;
+}
+.kpi-num {
+  font-size: 19px;
+  font-weight: 800;
+  color: #18181b;
+  font-variant-numeric: tabular-nums;
+}
+.kpi-num.hot {
+  color: #dc2430;
+}
+.kpi-num.warn {
+  color: #d97706;
+}
+.kpi-label {
+  font-size: 11px;
+  color: #52525b;
+  font-weight: 600;
+}
+.action-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.action-item {
+  width: 100%;
+  padding: 12px;
+  border-radius: 12px;
+  background: #fafafa;
+  border: 1px solid #ececf0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  line-height: 1.35;
+}
+.action-item::after {
+  border: 0;
+}
+.action-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.action-name {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #18181b;
+}
+.action-desc {
+  font-size: 12px;
+  color: #71717a;
+}
+.action-arrow {
+  font-size: 18px;
+  color: #a1a1aa;
+  font-weight: 700;
+}
+.footer-actions {
+  margin-top: 4px;
+}
+.ghost-btn {
+  height: 40px;
+  line-height: 38px;
+  border-radius: 999px;
+  border: 1px solid #d4d4d8;
+  background: #ffffff;
+  color: #52525b;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.ghost-btn::after {
+  border: 0;
+}
+.primary-btn.sm {
+  height: 38px;
+  line-height: 38px;
+  padding: 0 20px;
+  border-radius: 999px;
+  background: #1b4332;
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.primary-btn.sm::after {
+  border: 0;
+}
+</style>

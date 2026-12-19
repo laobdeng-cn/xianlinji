@@ -1,0 +1,341 @@
+<template>
+  <view class="m-login-page ui-page">
+    <AccountPageHeader title="商家工作台入口" />
+
+    <view class="m-login-body">
+      <view class="hero-card">
+        <view class="hero-badge">自戎贡耕 · 合作农场</view>
+        <text class="hero-title">商家移动工作台</text>
+        <text class="hero-sub">与消费者账号物理隔离 · 支持实时改价改库存、扫码核销自提与移动履约</text>
+      </view>
+
+      <!-- 已绑定当前微信：一键免密进入 -->
+      <view v-if="portalStatus?.linked && portalStatus.can_enter" class="card quick-enter-card">
+        <view class="quick-head">
+          <text class="quick-tag">已绑定微信</text>
+          <text class="quick-role">{{ roleLabel(portalStatus.role) }}</text>
+        </view>
+        <text class="quick-name">{{ portalStatus.business_name }}</text>
+        <text class="quick-meta">资质状态：{{ portalStatus.qualification_status === 'approved' ? '已认证通过' : '待认证' }}</text>
+        <button class="primary-btn" :disabled="busy" @tap="enterBound">
+          {{ busy ? '正在进入…' : '一键进入商家工作台' }}
+        </button>
+      </view>
+
+      <!-- 商家账号密码登录（并支持绑定当前微信） -->
+      <view class="card form-card">
+        <text class="card-title">{{ portalStatus?.linked ? '切换其他合作商家账号' : '商家账号密码登录' }}</text>
+        <text class="card-desc">请输入平台审核通过的合作商家邮箱与密码，登录凭证独立保存，不影响买家端体验。</text>
+
+        <view class="field">
+          <text class="label">商家登录邮箱</text>
+          <input
+            v-model="email"
+            class="input"
+            type="text"
+            placeholder="例如 merchant@farm.com"
+            :disabled="busy"
+            confirm-type="next"
+          />
+        </view>
+
+        <view class="field">
+          <text class="label">登录密码</text>
+          <input
+            v-model="password"
+            class="input"
+            password
+            placeholder="请输入商家登录密码"
+            :disabled="busy"
+            confirm-type="done"
+            @confirm="submitLogin"
+          />
+        </view>
+
+        <view v-if="consumerSignedIn" class="bind-row" @tap="bindWechat = !bindWechat">
+          <view class="checkbox" :class="{ checked: bindWechat }">{{ bindWechat ? '✓' : '' }}</view>
+          <text class="bind-text">绑定到当前微信账号（下次在「我的」免密一键进入）</text>
+        </view>
+
+        <text v-if="errorText" class="error-box" role="alert">{{ errorText }}</text>
+
+        <button class="primary-btn" :disabled="busy" @tap="submitLogin">
+          {{ busy ? '验证中…' : '登录商家工作台' }}
+        </button>
+      </view>
+
+      <view class="tips-card">
+        <text class="tips-title">账号隔离说明</text>
+        <text class="tips-line">1. 商家端与消费者端采用完全独立的登录令牌与权限校验，互不串权。</text>
+        <text class="tips-line">2. 仅平台定向审核通过的合作农场可登录工作台，随时可一键切回买家模式。</text>
+        <text class="tips-line">3. 复杂批量配置与财务对账请使用电脑端商家中心。</text>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
+import AccountPageHeader from '@/components/AccountPageHeader.vue'
+import { isLoggedIn } from '@/services/consumer'
+import {
+  bindAndEnterMerchantPortal,
+  enterLinkedMerchantPortal,
+  fetchMerchantPortalStatus,
+  hasMerchantSession,
+  loginMerchantDirect,
+  type MerchantPortalStatus,
+} from '@/services/merchant'
+
+const consumerSignedIn = ref(isLoggedIn())
+const portalStatus = ref<MerchantPortalStatus | null>(null)
+const email = ref('')
+const password = ref('')
+const bindWechat = ref(true)
+const busy = ref(false)
+const errorText = ref('')
+
+function roleLabel(role: string | null | undefined) {
+  if (role === 'host') return '主播场控'
+  if (role === 'verifier') return '自提核销员'
+  return '店铺主理人'
+}
+
+function goWorkbench() {
+  uni.redirectTo({ url: '/pages/merchant/index' })
+}
+
+async function loadStatus() {
+  consumerSignedIn.value = isLoggedIn()
+  if (hasMerchantSession()) {
+    return goWorkbench()
+  }
+  if (!consumerSignedIn.value) {
+    portalStatus.value = null
+    return
+  }
+  try {
+    portalStatus.value = await fetchMerchantPortalStatus()
+  } catch {
+    portalStatus.value = null
+  }
+}
+
+async function enterBound() {
+  if (busy.value) return
+  busy.value = true
+  errorText.value = ''
+  try {
+    await enterLinkedMerchantPortal()
+    goWorkbench()
+  } catch (err) {
+    errorText.value = err instanceof Error ? err.message : '进入商家工作台失败'
+  } finally {
+    busy.value = false
+  }
+}
+
+async function submitLogin() {
+  if (busy.value) return
+  if (!email.value.trim() || !password.value) {
+    errorText.value = '请输入商家登录邮箱和密码'
+    return
+  }
+  busy.value = true
+  errorText.value = ''
+  try {
+    if (consumerSignedIn.value && bindWechat.value) {
+      await bindAndEnterMerchantPortal(email.value, password.value, true)
+    } else {
+      await loginMerchantDirect(email.value, password.value)
+    }
+    uni.showToast({ title: '已进入商家工作台', icon: 'success' })
+    goWorkbench()
+  } catch (err) {
+    errorText.value = err instanceof Error ? err.message : '商家登录失败，请检查账号密码'
+  } finally {
+    busy.value = false
+  }
+}
+
+onShow(() => {
+  void loadStatus()
+})
+</script>
+
+<style scoped>
+.m-login-page {
+  min-height: 100vh;
+  background: #f5f5f7;
+  padding-bottom: 32px;
+}
+.m-login-body {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.hero-card {
+  padding: 18px 16px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #1b4332 0%, #2d6a4f 100%);
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hero-badge {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  font-size: 11px;
+  font-weight: 700;
+}
+.hero-title {
+  font-size: 20px;
+  font-weight: 800;
+}
+.hero-sub {
+  font-size: 12.5px;
+  opacity: 0.9;
+  line-height: 1.45;
+}
+.card {
+  background: #ffffff;
+  border-radius: 14px;
+  border: 1px solid #ececf0;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.quick-enter-card {
+  border-color: rgba(21, 128, 61, 0.3);
+  background: linear-gradient(180deg, #f0fdf4 0%, #ffffff 55%);
+}
+.quick-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.quick-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #15803d;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+}
+.quick-role {
+  font-size: 12px;
+  color: #166534;
+  font-weight: 600;
+}
+.quick-name {
+  font-size: 17px;
+  font-weight: 800;
+  color: #18181b;
+}
+.quick-meta {
+  font-size: 12.5px;
+  color: #52525b;
+}
+.card-title {
+  font-size: 16px;
+  font-weight: 800;
+  color: #18181b;
+}
+.card-desc {
+  font-size: 12px;
+  color: #71717a;
+  line-height: 1.45;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #3f3f46;
+}
+.input {
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: #f4f4f5;
+  font-size: 14px;
+  color: #18181b;
+}
+.bind-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+.checkbox {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  border: 1.5px solid #a1a1aa;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 800;
+  color: #ffffff;
+  flex: none;
+}
+.checkbox.checked {
+  background: #15803d;
+  border-color: #15803d;
+}
+.bind-text {
+  font-size: 12.5px;
+  color: #3f3f46;
+  line-height: 1.4;
+}
+.error-box {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 12.5px;
+}
+.primary-btn {
+  margin-top: 4px;
+  height: 44px;
+  line-height: 44px;
+  border-radius: 999px;
+  background: #1b4332;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 700;
+}
+.primary-btn::after {
+  border: 0;
+}
+.tips-card {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid #ececf0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tips-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #3f3f46;
+  margin-bottom: 2px;
+}
+.tips-line {
+  font-size: 11.5px;
+  color: #71717a;
+  line-height: 1.5;
+}
+</style>

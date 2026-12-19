@@ -327,6 +327,50 @@
           }
         }
       ]
+    },
+    {
+      "root": "pages/merchant",
+      "pages": [
+        {
+          "path": "login",
+          "style": {
+            "navigationStyle": "custom",
+            "navigationBarTitleText": "商家登录",
+            "navigationBarBackgroundColor": "#f4f6f4",
+            "backgroundColor": "#f4f6f4"
+          }
+        },
+        {
+          "path": "index",
+          "style": {
+            "navigationStyle": "custom",
+            "navigationBarTitleText": "商家工作台",
+            "navigationBarBackgroundColor": "#14532d",
+            "backgroundColor": "#f4f6f4",
+            "enablePullDownRefresh": true
+          }
+        },
+        {
+          "path": "products",
+          "style": {
+            "navigationStyle": "custom",
+            "navigationBarTitleText": "商品快改",
+            "navigationBarBackgroundColor": "#14532d",
+            "backgroundColor": "#f4f6f4",
+            "enablePullDownRefresh": true
+          }
+        },
+        {
+          "path": "orders",
+          "style": {
+            "navigationStyle": "custom",
+            "navigationBarTitleText": "订单与核销",
+            "navigationBarBackgroundColor": "#14532d",
+            "backgroundColor": "#f4f6f4",
+            "enablePullDownRefresh": true
+          }
+        }
+      ]
     }
   ],
   "globalStyle": {

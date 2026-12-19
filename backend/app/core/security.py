@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db.session import get_db
-from app.models.merchant import Merchant
+from app.models.merchant import Merchant, MerchantStaffBinding
 from app.models.user import User
 
 
@@ -114,6 +114,7 @@ def get_current_platform_admin(
 class MerchantIdentity:
     user: User
     merchant: Merchant
+    role: str = "owner"
 
 
 def get_current_merchant(
@@ -141,7 +142,18 @@ def get_current_merchant(
         raise unauthorized from exc
 
     user = db.get(User, user_id)
-    merchant = db.scalar(select(Merchant).where(Merchant.id == merchant_id, Merchant.owner_user_id == user_id))
+    merchant = db.get(Merchant, merchant_id)
     if user is None or not user.is_active or merchant is None or merchant.status != "approved":
         raise HTTPException(status_code=403, detail="商家账号不可用或尚未通过审核")
-    return MerchantIdentity(user=user, merchant=merchant)
+    if merchant.owner_user_id == user_id:
+        return MerchantIdentity(user=user, merchant=merchant, role="owner")
+    binding = db.scalar(
+        select(MerchantStaffBinding).where(
+            MerchantStaffBinding.merchant_id == merchant_id,
+            MerchantStaffBinding.user_id == user_id,
+            MerchantStaffBinding.is_active.is_(True),
+        )
+    )
+    if binding is None:
+        raise HTTPException(status_code=403, detail="商家账号绑定已解除或无访问权限")
+    return MerchantIdentity(user=user, merchant=merchant, role=binding.role)

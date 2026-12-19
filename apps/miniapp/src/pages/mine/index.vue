@@ -175,6 +175,29 @@
         </button>
       </view>
 
+      <!-- 合作商家工作台独立入口 -->
+      <view class="mine-card merchant-portal-card" @tap="openMerchantWorkbench">
+        <view class="merchant-left">
+          <view class="merchant-portal-badge" aria-hidden="true">商</view>
+          <view class="merchant-copy">
+            <view class="merchant-portal-title-row">
+              <text class="merchant-title">{{ merchantPortalTitle }}</text>
+              <text v-if="merchantPortalLinked" class="merchant-portal-tag">{{ merchantPortalRoleLabel }}</text>
+            </view>
+            <text class="merchant-sub">{{ merchantPortalSub }}</text>
+          </view>
+        </view>
+        <button
+          class="merchant-portal-btn"
+          :class="{ 'merchant-portal-btn--active': merchantPortalReady }"
+          :disabled="merchantEntering"
+          @tap.stop="openMerchantWorkbench"
+        >
+          <text>{{ merchantEntering ? '进入中…' : merchantPortalCta }}</text>
+          <view :class="merchantPortalReady ? 'chevron-white' : 'chevron-green'" aria-hidden="true" />
+        </button>
+      </view>
+
       <!-- 助农好物底部入口 -->
       <view class="mine-card farm-card" @tap="openFarms">
         <view class="farm-copy">
@@ -207,6 +230,13 @@ import { downloadConsumerPhoto, fetchMe, fetchOrderCounts, isLoggedIn, token, ty
 import { couponWalletUrl } from '@/services/coupons-ui'
 import { fetchLiveSessions, type LiveSession } from '@/services/live'
 import { fetchMembership, fetchPoints } from '@/services/membership'
+import {
+  enterLinkedMerchantPortal,
+  fetchMerchantPortalStatus,
+  hasMerchantSession,
+  merchantRoleLabel,
+  type MerchantPortalStatus,
+} from '@/services/merchant'
 import { demoInboxEnabled, demoMessages, fetchInbox, readMessageIds } from '@/services/notifications'
 import type { OrderFilter } from '@/services/order-list'
 import { demoOrderGroups, orderPreviewEnabled } from '@/services/order-list-demo'
@@ -245,6 +275,38 @@ const orderShortcuts = [
 const membershipInfo = ref<Awaited<ReturnType<typeof fetchMembership>> | null>(null)
 const usableCouponCount = ref<number | null>(null)
 const pointsBalance = ref<number | null>(null)
+const merchantPortal = ref<MerchantPortalStatus | null>(null)
+const merchantSessionReady = ref(false)
+const merchantEntering = ref(false)
+
+const merchantPortalLinked = computed(() => Boolean(merchantPortal.value?.linked && merchantPortal.value?.can_enter))
+const merchantPortalReady = computed(() => merchantSessionReady.value || merchantPortalLinked.value)
+const merchantPortalRoleLabel = computed(() => merchantRoleLabel(merchantPortal.value?.role))
+const merchantPortalTitle = computed(() => {
+  if (merchantPortal.value?.linked && merchantPortal.value?.business_name) {
+    return merchantPortal.value.business_name
+  }
+  return '商家工作台'
+})
+const merchantPortalSub = computed(() => {
+  if (merchantPortal.value?.linked) {
+    if (merchantPortal.value.can_enter) {
+      return '已绑定商家身份 · 手机随时改价、补库存与核销自提'
+    }
+    return merchantPortal.value.qualification_status === 'pending'
+      ? '商家资质审核中，通过后即可进入工作台'
+      : '商家账号当前暂不可用，请联系平台'
+  }
+  if (merchantSessionReady.value) {
+    return '已登录商家工作台 · 点击快速切换进入'
+  }
+  return '合作农户 / 商家专属 · 手机管货改价与扫码核销'
+})
+const merchantPortalCta = computed(() => {
+  if (merchantPortalReady.value) return '进入工作台'
+  if (merchantPortal.value?.linked && !merchantPortal.value.can_enter) return '查看状态'
+  return '商家登录'
+})
 
 const benefits = computed(() => [
   { key: 'wallet' as const, label: '会员储值', icon: 'mine-ben-wallet', note: '充赠通用' },
@@ -343,6 +405,7 @@ function resetAccount() {
   membershipInfo.value = null
   usableCouponCount.value = null
   pointsBalance.value = null
+  merchantPortal.value = null
 }
 
 async function loadProfile() {
@@ -367,12 +430,13 @@ async function loadProfile() {
     return
   }
 
-  const [inbox, counts, memRes, ptsRes, walletRes] = await Promise.allSettled([
+  const [inbox, counts, memRes, ptsRes, walletRes, portalRes] = await Promise.allSettled([
     fetchInbox('all', true, 0, 1),
     fetchOrderCounts(),
     fetchMembership(),
     fetchPoints(0),
     fetchCouponWallet(),
+    fetchMerchantPortalStatus(),
   ])
   if (version !== requestVersion || access !== token()) return
   if (!isLoggedIn()) {
@@ -387,6 +451,9 @@ async function loadProfile() {
   if (walletRes.status === 'fulfilled') {
     const nowMs = Date.now()
     usableCouponCount.value = walletRes.value.filter(c => c.status === 'available' && (!c.ends_at || Date.parse(c.ends_at) > nowMs)).length
+  }
+  if (portalRes.status === 'fulfilled') {
+    merchantPortal.value = portalRes.value
   }
 }
 
@@ -444,9 +511,33 @@ function openService(key: Service) {
 }
 function openFarms() { uni.navigateTo({ url: '/pages/nearby/index' }) }
 
+async function openMerchantWorkbench() {
+  if (merchantEntering.value) return
+  if (hasMerchantSession()) {
+    uni.navigateTo({ url: '/pages/merchant/index' })
+    return
+  }
+  if (merchantPortal.value?.linked && merchantPortal.value.can_enter) {
+    merchantEntering.value = true
+    try {
+      await enterLinkedMerchantPortal()
+      merchantSessionReady.value = true
+      uni.navigateTo({ url: '/pages/merchant/index' })
+    } catch (e) {
+      uni.showToast({ title: e instanceof Error ? e.message : '进入商家工作台失败', icon: 'none' })
+      uni.navigateTo({ url: '/pages/merchant/login' })
+    } finally {
+      merchantEntering.value = false
+    }
+    return
+  }
+  uni.navigateTo({ url: '/pages/merchant/login' })
+}
+
 onShow(() => {
   cartItems.value = cartCount()
   showOrderBadges.value = readPreferences().orderBadges
+  merchantSessionReady.value = hasMerchantSession()
   void loadProfile()
   void loadLive().catch(() => {})
 })

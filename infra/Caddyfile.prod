@@ -18,8 +18,10 @@
         -Server
     }
 
-    # Strictly block platform/merchant/admin/docs endpoints on public consumer domain
-    @blocked_internal path /api/v1/admin/* /api/v1/platform/* /api/v1/merchant/* /api/v1/internal/* /api/v1/ops/* /api/v1/dev/* /docs /docs/* /redoc /redoc/* /openapi.json
+    # Strictly block platform/admin/internal/docs endpoints on public consumer domain;
+    # /api/v1/merchant/* is allowed for the WeChat miniapp merchant subpackage and strictly
+    # enforced server-side by isolated aud=xianlinji-merchant JWT + approved merchant status.
+    @blocked_internal path /api/v1/admin/* /api/v1/platform/* /api/v1/internal/* /api/v1/ops/* /api/v1/dev/* /docs /docs/* /redoc /redoc/* /openapi.json
     respond @blocked_internal 403
 
     # Health check endpoint

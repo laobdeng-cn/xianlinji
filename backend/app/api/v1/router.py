@@ -19,6 +19,7 @@ from app.api.v1.routes import (
     live_room,
     market_region,
     merchant,
+    merchant_mobile,
     merchant_orders,
     order_followup,
     p1_retention,
@@ -42,6 +43,7 @@ api_router.include_router(stores.router)
 api_router.include_router(stores.merchant_router)
 api_router.include_router(products.router)
 api_router.include_router(merchant.router)
+api_router.include_router(merchant_mobile.router)
 api_router.include_router(consumer.router)
 api_router.include_router(consumer_phone.router)
 api_router.include_router(consumer_security.router)

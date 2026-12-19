@@ -101,6 +101,26 @@
           </view>
           <button class="copy-pill" aria-label="复制自提核销码" @tap="copy(order.pickup_code)">复制核销码</button>
         </view>
+        <view v-if="pickupQrMatrix.length && order.status !== 'cancelled' && order.status !== 'expired'" class="pickup-qr-wrap">
+          <view class="pickup-qr-frame" :class="{ 'pickup-qr-frame--used': !!order.pickup_verified_at }">
+            <view class="pickup-qr-grid" aria-label="自提核销二维码">
+              <view v-for="(row, rIdx) in pickupQrMatrix" :key="rIdx" class="pickup-qr-row">
+                <view
+                  v-for="(dark, cIdx) in row"
+                  :key="cIdx"
+                  class="pickup-qr-cell"
+                  :class="{ 'pickup-qr-cell--dark': dark }"
+                />
+              </view>
+            </view>
+            <view v-if="order.pickup_verified_at" class="pickup-qr-mask">
+              <text class="pickup-qr-mask-text">已核销</text>
+            </view>
+          </view>
+          <text class="pickup-qr-hint">
+            {{ order.pickup_verified_at ? '该自提凭证已完成核销提货' : '到点后出示此二维码或核销码，供商家扫码核销' }}
+          </text>
+        </view>
       </view>
       <button v-else class="address-panel surface-card" aria-label="查看收货信息" @tap="showAddress">
         <image class="addr-pin" src="/static/storefront/icons/region-pin-red.svg" mode="aspectFit" aria-hidden="true" />
@@ -351,6 +371,7 @@ import { fetchProduct, yuan, type Product } from '@/services/api'
 import { addReorderedProducts } from '@/services/cart'
 import ProductCover from '@/components/ProductCover.vue'
 import { storefrontPhotos } from '@/services/storefront-media'
+import { generateQrMatrix } from '@/utils/qrcode'
 
 const navTop = ref(0)
 const navHeight = ref(44)
@@ -434,6 +455,15 @@ const netPaymentAmount = computed(() => Math.max(0, totalCents.value - refundCen
 const maskedPhone = computed(() => {
   const phone = order.value?.recipient_phone || ''
   return phone.length >= 8 ? phone.slice(0, 3) + '****' + phone.slice(-4) : phone
+})
+const pickupQrMatrix = computed<boolean[][]>(() => {
+  const code = order.value?.pickup_code?.trim()
+  if (!code || order.value?.fulfillment_mode !== 'pickup') return []
+  try {
+    return generateQrMatrix(code)
+  } catch {
+    return []
+  }
 })
 
 const hero = computed(() => {

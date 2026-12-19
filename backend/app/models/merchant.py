@@ -2,7 +2,7 @@
 
 import uuid
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, String, Text, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, String, Text, UniqueConstraint, text
 from datetime import datetime
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.dialects.postgresql import UUID
@@ -37,3 +37,24 @@ class Merchant(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     qualification_status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="unverified")
     qualification_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     consumer_onboarding: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+
+
+class MerchantStaffBinding(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Links a consumer/WeChat user to an approved merchant with an explicit workspace role."""
+
+    __tablename__ = "merchant_staff_bindings"
+    __table_args__ = (
+        UniqueConstraint("merchant_id", "user_id", name="uq_merchant_staff_member"),
+        CheckConstraint("role IN ('owner', 'host', 'verifier')", name="ck_merchant_staff_role"),
+        Index("ix_merchant_staff_user_active", "user_id", "is_active"),
+    )
+
+    merchant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("merchants.id", ondelete="CASCADE"), nullable=False,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False,
+    )
+    role: Mapped[str] = mapped_column(String(20), nullable=False, server_default="owner")
+    label: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))

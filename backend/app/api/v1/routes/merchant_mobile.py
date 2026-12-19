@@ -1,0 +1,486 @@
+"""Mobile Merchant Miniapp Workbench API (Phase M1).
+
+Provides strictly isolated consumer->merchant binding/token exchange, mobile
+overview KPIs, tiered real-time product quick-update, and QR/code pickup
+verification scoped strictly to the authenticated merchant's stores.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+from redis.exceptions import RedisError
+from sqlalchemy import and_, exists, func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session
+
+from app.api.v1.routes.merchant import _my_product, _sync_product_from_specs
+from app.core.cache import redis_client
+from app.core.consumer_auth import get_current_consumer
+from app.core.security import (
+    MerchantIdentity,
+    create_access_token,
+    get_current_merchant,
+    hash_password,
+    verify_password,
+)
+from app.db.session import get_db
+from app.models.after_sales import AfterSaleRequest
+from app.models.inventory_movement import InventoryMovement
+from app.models.merchant import Merchant, MerchantStaffBinding
+from app.models.order import ConsumerOrder, MerchantOrder
+from app.models.product import Product, ProductSpec
+from app.models.product_review_event import ProductReviewEvent
+from app.models.store import Store
+from app.models.user import User
+from app.schemas.merchant import MerchantProductOut
+from app.services.after_sales import shipment_blocked_by_after_sale
+from app.services.wallet_checkout import verify_order_pickup
+
+router = APIRouter(tags=["小程序商家工作台"])
+Db = Annotated[Session, Depends(get_db)]
+ConsumerAuth = Annotated[User, Depends(get_current_consumer)]
+MerchantAuth = Annotated[MerchantIdentity, Depends(get_current_merchant)]
+
+_DUMMY_HASH = hash_password("no-such-merchant-bind-user")
+_MAX_QUICK_PRICE_INCREASE_RATIO = Decimal("1.20")
+
+
+def _bind_attempt_key(email: str, remote_ip: str) -> str:
+    digest = hashlib.sha256(f"bind|{email}|{remote_ip}".encode("utf-8")).hexdigest()
+    return f"xianlinji:auth:fail:{digest}"
+
+
+def _resolve_linked_merchant(db: Session, user_id: uuid.UUID) -> tuple[Merchant | None, str]:
+    owned = db.scalars(
+        select(Merchant)
+        .where(Merchant.owner_user_id == user_id)
+        .order_by((Merchant.status == "approved").desc(), Merchant.created_at, Merchant.id)
+    ).first()
+    if owned is not None:
+        return owned, "owner"
+    row = db.execute(
+        select(Merchant, MerchantStaffBinding.role)
+        .join(MerchantStaffBinding, MerchantStaffBinding.merchant_id == Merchant.id)
+        .where(
+            MerchantStaffBinding.user_id == user_id,
+            MerchantStaffBinding.is_active.is_(True),
+        )
+        .order_by((Merchant.status == "approved").desc(), MerchantStaffBinding.created_at)
+    ).first()
+    if row is not None:
+        return row[0], str(row[1])
+    return None, ""
+
+
+class MerchantPortalBindIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=1, max_length=256)
+    bind_current_wechat: bool = True
+
+
+@router.get("/consumer/merchant-portal/status")
+def consumer_merchant_portal_status(db: Db, user: ConsumerAuth, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    merchant, role = _resolve_linked_merchant(db, user.id)
+    if merchant is None:
+        return {
+            "linked": False,
+            "can_enter": False,
+            "merchant_id": None,
+            "business_name": None,
+            "status": None,
+            "qualification_status": None,
+            "role": None,
+        }
+    return {
+        "linked": True,
+        "can_enter": merchant.status == "approved",
+        "merchant_id": str(merchant.id),
+        "business_name": merchant.business_name,
+        "status": merchant.status,
+        "qualification_status": merchant.qualification_status,
+        "role": role,
+    }
+
+
+@router.post("/consumer/merchant-portal/enter")
+def consumer_merchant_portal_enter(db: Db, user: ConsumerAuth, response: Response):
+    """Exchange an authenticated consumer session for an isolated merchant JWT when linked."""
+    response.headers["Cache-Control"] = "no-store"
+    merchant, role = _resolve_linked_merchant(db, user.id)
+    if merchant is None:
+        raise HTTPException(404, "当前微信账号尚未绑定合作商家，请先登录并绑定商家账号")
+    if merchant.status != "approved":
+        raise HTTPException(403, "商家账号尚未通过审核或已被停用，暂不可进入工作台")
+    token, expires_in = create_access_token(user.id, merchant.id)
+    stores = db.scalars(select(Store).where(Store.merchant_id == merchant.id).order_by(Store.name)).all()
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_in": expires_in,
+        "merchant_id": str(merchant.id),
+        "business_name": merchant.business_name,
+        "qualification_status": merchant.qualification_status,
+        "role": role,
+        "stores": [{"id": str(s.id), "name": s.name, "status": s.status} for s in stores],
+    }
+
+
+@router.post("/consumer/merchant-portal/bind")
+def consumer_merchant_portal_bind(payload: MerchantPortalBindIn, request: Request, db: Db, user: ConsumerAuth):
+    """Verify merchant credentials, optionally bind current consumer WeChat user, and issue isolated merchant JWT."""
+    email = payload.email.strip().lower()
+    key = _bind_attempt_key(email, request.client.host if request.client else "unknown")
+    try:
+        failures = int(redis_client.get(key) or 0)
+    except RedisError as exc:
+        raise HTTPException(503, "登录限流服务暂不可用") from exc
+    if failures >= 5:
+        raise HTTPException(429, "登录尝试过多，请 15 分钟后再试")
+
+    owner = db.scalar(select(User).where(func.lower(User.email) == email))
+    merchant = (
+        db.scalars(
+            select(Merchant)
+            .where(Merchant.owner_user_id == owner.id, Merchant.status == "approved")
+            .order_by(Merchant.created_at, Merchant.id)
+        ).first()
+        if owner is not None
+        else None
+    )
+    verified = verify_password(payload.password, owner.password_hash if owner and owner.password_hash else _DUMMY_HASH)
+    if owner is None or not verified or not owner.is_active or merchant is None:
+        try:
+            with redis_client.pipeline() as pipeline:
+                pipeline.incr(key)
+                pipeline.expire(key, 900, nx=True)
+                pipeline.execute()
+        except RedisError as exc:
+            raise HTTPException(503, "登录限流服务暂不可用") from exc
+        raise HTTPException(401, "商家账号或密码错误，或商家尚未通过审核")
+
+    try:
+        redis_client.delete(key)
+    except RedisError:
+        pass
+
+    actor_user_id = owner.id
+    bound = False
+    if payload.bind_current_wechat and user.id != owner.id:
+        stmt = (
+            pg_insert(MerchantStaffBinding)
+            .values(
+                id=uuid.uuid4(),
+                merchant_id=merchant.id,
+                user_id=user.id,
+                role="owner",
+                label=(user.nickname or "微信店主")[:64],
+                is_active=True,
+            )
+            .on_conflict_do_update(
+                constraint="uq_merchant_staff_member",
+                set_={"is_active": True, "role": "owner", "updated_at": datetime.now(timezone.utc)},
+            )
+        )
+        db.execute(stmt)
+        db.commit()
+        actor_user_id = user.id
+        bound = True
+    elif user.id == owner.id:
+        bound = True
+
+    token, expires_in = create_access_token(actor_user_id, merchant.id)
+    stores = db.scalars(select(Store).where(Store.merchant_id == merchant.id).order_by(Store.name)).all()
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_in": expires_in,
+        "merchant_id": str(merchant.id),
+        "business_name": merchant.business_name,
+        "qualification_status": merchant.qualification_status,
+        "role": "owner",
+        "bound": bound,
+        "stores": [{"id": str(s.id), "name": s.name, "status": s.status} for s in stores],
+    }
+
+
+@router.delete("/consumer/merchant-portal/bind", status_code=204)
+def consumer_merchant_portal_unbind(db: Db, user: ConsumerAuth):
+    rows = db.scalars(
+        select(MerchantStaffBinding).where(
+            MerchantStaffBinding.user_id == user.id,
+            MerchantStaffBinding.is_active.is_(True),
+        )
+    ).all()
+    for row in rows:
+        row.is_active = False
+    if rows:
+        db.commit()
+    return Response(status_code=204)
+
+
+@router.get("/merchant/mobile/overview")
+def merchant_mobile_overview(db: Db, auth: MerchantAuth, response: Response):
+    """Single-call mobile workbench overview KPIs scoped to the authenticated merchant."""
+    response.headers["Cache-Control"] = "no-store"
+    stores = db.scalars(select(Store).where(Store.merchant_id == auth.merchant.id).order_by(Store.name)).all()
+    store_ids = [s.id for s in stores]
+    if not store_ids:
+        return {
+            "merchant_id": str(auth.merchant.id),
+            "business_name": auth.merchant.business_name,
+            "qualification_status": auth.merchant.qualification_status,
+            "role": auth.role,
+            "stores": [],
+            "kpis": {
+                "today_paid_orders": 0,
+                "today_gmv_yuan": "0.00",
+                "ready_to_ship": 0,
+                "pending_pickup": 0,
+                "after_sale_requested": 0,
+                "low_stock_products": 0,
+                "on_sale_products": 0,
+                "total_products": 0,
+            },
+        }
+
+    # Beijing midnight start for "today" metrics
+    now_utc = datetime.now(timezone.utc)
+    cn_now = now_utc + timedelta(hours=8)
+    today_start_utc = datetime(cn_now.year, cn_now.month, cn_now.day, tzinfo=timezone.utc) - timedelta(hours=8)
+
+    today_count, today_gmv = db.execute(
+        select(
+            func.count(MerchantOrder.id),
+            func.coalesce(func.sum(MerchantOrder.subtotal_amount + func.coalesce(MerchantOrder.delivery_fee, 0)), Decimal("0.00")),
+        )
+        .join(ConsumerOrder, ConsumerOrder.id == MerchantOrder.consumer_order_id)
+        .where(
+            MerchantOrder.store_id.in_(store_ids),
+            ConsumerOrder.status == "paid",
+            ConsumerOrder.paid_at >= today_start_utc,
+        )
+    ).one()
+
+    ready_to_ship = db.scalar(
+        select(func.count(MerchantOrder.id))
+        .join(ConsumerOrder, ConsumerOrder.id == MerchantOrder.consumer_order_id)
+        .where(
+            MerchantOrder.store_id.in_(store_ids),
+            MerchantOrder.status == "awaiting_fulfillment",
+            ConsumerOrder.fulfillment_mode == "delivery",
+            ~shipment_blocked_by_after_sale(MerchantOrder.id),
+        )
+    ) or 0
+
+    pending_pickup = db.scalar(
+        select(func.count(MerchantOrder.id))
+        .join(ConsumerOrder, ConsumerOrder.id == MerchantOrder.consumer_order_id)
+        .where(
+            MerchantOrder.store_id.in_(store_ids),
+            MerchantOrder.status == "awaiting_fulfillment",
+            ConsumerOrder.status == "paid",
+            ConsumerOrder.fulfillment_mode == "pickup",
+            ConsumerOrder.pickup_verified_at.is_(None),
+            ~shipment_blocked_by_after_sale(MerchantOrder.id),
+        )
+    ) or 0
+
+    after_sale_requested = db.scalar(
+        select(func.count(MerchantOrder.id)).where(
+            MerchantOrder.store_id.in_(store_ids),
+            exists(
+                select(AfterSaleRequest.id).where(
+                    AfterSaleRequest.merchant_order_id == MerchantOrder.id,
+                    AfterSaleRequest.status == "requested",
+                )
+            ),
+        )
+    ) or 0
+
+    total_products, on_sale_products, low_stock_products = db.execute(
+        select(
+            func.count(Product.id),
+            func.count(Product.id).filter(Product.status == "on_sale"),
+            func.count(Product.id).filter(and_(Product.status == "on_sale", Product.stock_quantity <= 5)),
+        ).where(Product.store_id.in_(store_ids), Product.deleted_at.is_(None))
+    ).one()
+
+    return {
+        "merchant_id": str(auth.merchant.id),
+        "business_name": auth.merchant.business_name,
+        "qualification_status": auth.merchant.qualification_status,
+        "role": auth.role,
+        "stores": [{"id": str(s.id), "name": s.name, "status": s.status} for s in stores],
+        "kpis": {
+            "today_paid_orders": int(today_count or 0),
+            "today_gmv_yuan": f"{Decimal(today_gmv or 0):.2f}",
+            "ready_to_ship": int(ready_to_ship),
+            "pending_pickup": int(pending_pickup),
+            "after_sale_requested": int(after_sale_requested),
+            "low_stock_products": int(low_stock_products or 0),
+            "on_sale_products": int(on_sale_products or 0),
+            "total_products": int(total_products or 0),
+        },
+    }
+
+
+class QuickSpecPatchIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    spec_id: uuid.UUID
+    price: Decimal | None = Field(default=None, gt=0, max_digits=10, decimal_places=2)
+    stock_quantity: int | None = Field(default=None, ge=0, le=1_000_000)
+    is_active: bool | None = None
+
+
+class ProductQuickUpdateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    price: Decimal | None = Field(default=None, gt=0, max_digits=10, decimal_places=2)
+    list_price: Decimal | None = Field(default=None, gt=0, max_digits=10, decimal_places=2)
+    stock_quantity: int | None = Field(default=None, ge=0, le=1_000_000)
+    status: Literal["on_sale", "off_sale"] | None = None
+    specs: list[QuickSpecPatchIn] | None = Field(default=None, max_length=30)
+    reason: str = Field(default="小程序商家端实时调整", min_length=1, max_length=120)
+
+
+@router.patch("/merchant/products/{product_id}/quick-update", response_model=MerchantProductOut)
+@router.post("/merchant/products/{product_id}/quick-update", response_model=MerchantProductOut)
+def quick_update_product(product_id: uuid.UUID, payload: ProductQuickUpdateIn, db: Db, auth: MerchantAuth):
+    """Real-time mobile product adjustment for stock, status, and bounded price edits (<= +20%).
+
+    Price decreases and increases within +20% apply immediately with an audit log entry.
+    Increases above +20% on approved listings are rejected (409) to prevent accidental typos
+    or abusive price hikes bypassing platform review.
+    """
+    product = _my_product(db, auth.merchant.id, product_id, lock=True)
+    if product.review_status == "pending":
+        raise HTTPException(409, "商品审核中暂不可修改，请等待审核完成")
+
+    audit_notes: list[str] = []
+
+    # 1. Spec-level updates (locked in ascending spec_id order after Product lock)
+    if payload.specs:
+        for patch in sorted(payload.specs, key=lambda item: item.spec_id.int):
+            spec = db.scalar(
+                select(ProductSpec)
+                .where(ProductSpec.id == patch.spec_id, ProductSpec.product_id == product.id)
+                .with_for_update()
+            )
+            if spec is None:
+                raise HTTPException(404, "商品规格不存在")
+            if patch.price is not None and patch.price != spec.price:
+                if product.review_status == "approved" and patch.price > (spec.price * _MAX_QUICK_PRICE_INCREASE_RATIO):
+                    raise HTTPException(
+                        409,
+                        f"规格【{spec.label}】单次涨价超过 20%（原 ¥{spec.price} -> 新 ¥{patch.price}），请在 PC 完整编辑并重新提交审核",
+                    )
+                audit_notes.append(f"规格{spec.label}改价 ¥{spec.price}→¥{patch.price}")
+                spec.price = patch.price
+                if spec.list_price is not None and spec.list_price < spec.price:
+                    spec.list_price = spec.price
+            if patch.stock_quantity is not None and patch.stock_quantity != spec.stock_quantity:
+                audit_notes.append(f"规格{spec.label}库存 {spec.stock_quantity}→{patch.stock_quantity}")
+                spec.stock_quantity = patch.stock_quantity
+            if patch.is_active is not None:
+                spec.is_active = patch.is_active
+        before_stock = product.stock_quantity
+        _sync_product_from_specs(db, product)
+        if product.stock_quantity != before_stock:
+            db.add(
+                InventoryMovement(
+                    product_id=product.id,
+                    actor_user_id=auth.user.id,
+                    request_id=uuid.uuid4(),
+                    delta=product.stock_quantity - before_stock,
+                    quantity_before=before_stock,
+                    quantity_after=product.stock_quantity,
+                    reason=payload.reason,
+                )
+            )
+    else:
+        # 2. Single-SKU product price/stock update
+        if payload.price is not None and payload.price != product.price:
+            if product.review_status == "approved" and payload.price > (product.price * _MAX_QUICK_PRICE_INCREASE_RATIO):
+                raise HTTPException(
+                    409,
+                    f"单次涨价超过 20%（原 ¥{product.price} -> 新 ¥{payload.price}），请在 PC 完整编辑并重新提交审核",
+                )
+            audit_notes.append(f"改价 ¥{product.price}→¥{payload.price}")
+            product.price = payload.price
+            if product.list_price is not None and product.list_price < product.price:
+                product.list_price = product.price
+        if payload.list_price is not None:
+            if payload.list_price < product.price:
+                raise HTTPException(422, "划线价不能低于销售价")
+            product.list_price = payload.list_price
+        if payload.stock_quantity is not None and payload.stock_quantity != product.stock_quantity:
+            before_stock = product.stock_quantity
+            product.stock_quantity = payload.stock_quantity
+            audit_notes.append(f"库存 {before_stock}→{payload.stock_quantity}")
+            db.add(
+                InventoryMovement(
+                    product_id=product.id,
+                    actor_user_id=auth.user.id,
+                    request_id=uuid.uuid4(),
+                    delta=payload.stock_quantity - before_stock,
+                    quantity_before=before_stock,
+                    quantity_after=payload.stock_quantity,
+                    reason=payload.reason,
+                )
+            )
+
+    # 3. Publish / Unpublish toggle
+    if payload.status is not None and payload.status != product.status:
+        if payload.status == "on_sale":
+            if product.review_status != "approved" or auth.merchant.qualification_status != "approved":
+                raise HTTPException(403, "商品与商家资质均审核通过后才能上架")
+            store = db.get(Store, product.store_id)
+            if store is None or store.status != "active":
+                raise HTTPException(409, "店铺已停业，无法上架商品")
+            product.status = "on_sale"
+            audit_notes.append("快捷上架")
+        else:
+            product.status = "off_sale"
+            audit_notes.append("快捷下架")
+
+    if audit_notes:
+        db.add(
+            ProductReviewEvent(
+                product_id=product.id,
+                actor_user_id=auth.user.id,
+                action="published" if payload.status == "on_sale" else ("unpublished" if payload.status == "off_sale" else "revised"),
+                note=f"移动端快改：{'; '.join(audit_notes)}"[:240],
+            )
+        )
+
+    db.commit()
+    db.refresh(product)
+    return product
+
+
+class MerchantScanPickupIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    pickup_code: str = Field(min_length=4, max_length=24)
+
+
+@router.post("/merchant/pickup/verify-code")
+def merchant_verify_pickup_by_code(payload: MerchantScanPickupIn, db: Db, auth: MerchantAuth):
+    """Scan or type a consumer's ZT-XXXXXX pickup code to verify & complete this merchant's pickup order."""
+    code = payload.pickup_code.strip().upper()
+    store_ids = set(db.scalars(select(Store.id).where(Store.merchant_id == auth.merchant.id)).all())
+    if not store_ids:
+        raise HTTPException(404, "当前商家暂无门店")
+    order = db.scalar(select(ConsumerOrder).where(ConsumerOrder.pickup_code == code).with_for_update())
+    if order is None:
+        raise HTTPException(404, f"未找到自提核销码 {code} 对应的订单")
+    result = verify_order_pickup(db, order, actor_user_id=auth.user.id, restrict_store_ids=store_ids)
+    db.commit()
+    return result
