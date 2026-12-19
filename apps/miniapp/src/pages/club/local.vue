@@ -73,7 +73,7 @@
             <text class="section-meta">免配送费 · 鲜摘直达</text>
           </view>
           <view v-if="!points.length" class="empty-tip">
-            {{ loading ? '正在加载自提点…' : '暂未开放自提点，请联系内部管家' }}
+            {{ loading ? '正在加载自提点…' : '暂未开放自提点，请联系平台客服咨询' }}
           </view>
           <view v-for="pt in points" :key="pt.id" class="point-card">
             <view class="point-head">
@@ -129,7 +129,7 @@
             </view>
             <view class="field-col">
               <text class="field-label">联系电话</text>
-              <input v-model="reserveForm.contact_phone" type="tel" class="field-input" placeholder="请输入手机号" />
+              <input v-model="reserveForm.contact_phone" type="number" class="field-input" placeholder="请输入手机号" />
             </view>
           </view>
           <view class="field-group">
@@ -160,7 +160,7 @@
             </view>
             <view class="field-col">
               <text class="field-label">联系电话 *</text>
-              <input v-model="groupForm.contact_phone" type="tel" class="field-input" placeholder="请输入手机号" />
+              <input v-model="groupForm.contact_phone" type="number" class="field-input" placeholder="请输入手机号" />
             </view>
           </view>
           <view class="field-group">
@@ -172,7 +172,7 @@
                   :class="{ picked: !groupForm.product_id }"
                   @tap="groupForm.product_id = ''"
                 >
-                  待管家推荐
+                  待选品顾问推荐
                 </button>
                 <button
                   v-for="p in products"
@@ -263,6 +263,10 @@
           <button class="primary-btn" @tap="openLogin">立即登录</button>
         </view>
 
+        <view v-else-if="loading && !referral" class="section-card">
+          <text class="empty-tip">正在加载邻里推荐战绩…</text>
+        </view>
+
         <template v-else-if="referral">
           <view class="section-card">
             <view class="section-head">
@@ -329,6 +333,10 @@
             </view>
           </view>
         </template>
+        <view v-else class="section-card">
+          <text class="empty-tip">暂未读取到推荐战绩，请稍后重试</text>
+          <button class="primary-btn" @tap="loadAll">重新加载</button>
+        </view>
       </template>
     </view>
   </view>
@@ -357,8 +365,14 @@ import {
 const navTop = ref(0)
 const navHeight = ref(44)
 try {
-  const sys = uni.getSystemInfoSync()
+  const sys = typeof uni.getWindowInfo === 'function' ? uni.getWindowInfo() : uni.getSystemInfoSync()
   navTop.value = sys.statusBarHeight || 0
+  // #ifdef MP-WEIXIN
+  const capsule = uni.getMenuButtonBoundingClientRect?.()
+  if (capsule && capsule.width > 0 && capsule.top >= navTop.value) {
+    navHeight.value = Math.max(44, capsule.height + 2 * (capsule.top - navTop.value))
+  }
+  // #endif
 } catch {
   navTop.value = 0
 }
@@ -514,7 +528,7 @@ async function submitGroupInquiry() {
       delivery_mode: groupForm.delivery_mode,
       note: groupForm.note.trim(),
     })
-    uni.showToast({ title: '集采需求已提交，管家将尽快报价', icon: 'success' })
+    uni.showToast({ title: '集采需求已提交，集采专员将尽快报价', icon: 'success' })
     groupForm.org_name = ''
     groupForm.budget_note = ''
     groupForm.note = ''
@@ -562,14 +576,14 @@ onShow(() => {
 <style scoped>
 .local-page {
   min-height: 100vh;
-  background: #f5f4f0;
-  color: #1f2937;
-  padding-bottom: 36px;
+  background: #f5f5f7;
+  color: #1c1917;
+  padding-bottom: calc(36px + env(safe-area-inset-bottom, 0px));
   box-sizing: border-box;
 }
 .local-nav {
-  background: #1b4332;
-  color: #fff;
+  background: #1c1714;
+  color: #fff8ed;
 }
 .local-nav-bar {
   display: flex;
@@ -582,7 +596,7 @@ onShow(() => {
   height: 36px;
   border: 0;
   background: transparent;
-  color: #fff;
+  color: #fff8ed;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -591,36 +605,37 @@ onShow(() => {
 }
 .nav-back::after { border: 0; }
 .nav-back-arrow { font-size: 26px; line-height: 1; }
-.nav-title { font-size: 16px; font-weight: 700; color: #fff; }
+.nav-title { font-size: 16px; font-weight: 700; color: #fff8ed; }
 .nav-spacer { width: 36px; }
 
 .local-hero {
-  background: linear-gradient(155deg, #1b4332 0%, #2d6a4f 100%);
+  background: linear-gradient(155deg, #27221c 0%, #171411 100%);
   padding: 12px 16px 18px;
-  color: #fff;
+  color: #fff8ed;
 }
 .hero-kicker {
   display: inline-block;
   padding: 3px 10px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(243, 212, 140, 0.16);
+  border: 1px solid rgba(243, 212, 140, 0.36);
   font-size: 11px;
   font-weight: 600;
-  color: #d8f3dc;
+  color: #f3d48c;
 }
 .hero-title {
   display: block;
   margin-top: 8px;
   font-size: 19px;
   font-weight: 800;
-  color: #fff;
+  color: #fff8ed;
 }
 .hero-sub {
   display: block;
   margin-top: 4px;
   font-size: 12px;
   line-height: 1.45;
-  color: rgba(255, 255, 255, 0.85);
+  color: rgba(255, 248, 237, 0.78);
 }
 .tab-bar {
   display: grid;
@@ -631,9 +646,9 @@ onShow(() => {
 .tab-btn {
   height: 36px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  background: rgba(255, 255, 255, 0.1);
-  color: #e9f5ee;
+  border: 1px solid rgba(243, 212, 140, 0.28);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f5e6c8;
   font-size: 13px;
   font-weight: 600;
   line-height: 34px;
@@ -642,9 +657,10 @@ onShow(() => {
 }
 .tab-btn::after { border: 0; }
 .tab-btn.active {
-  background: #fff;
-  color: #1b4332;
-  border-color: #fff;
+  background: linear-gradient(135deg, #f3d48c 0%, #e0b564 100%);
+  color: #211810;
+  border-color: #f3d48c;
+  font-weight: 800;
 }
 
 .local-body {
@@ -661,7 +677,7 @@ onShow(() => {
   box-shadow: 0 4px 16px rgba(17, 24, 39, 0.04);
 }
 .sheet-card {
-  border: 1.5px solid #2d6a4f;
+  border: 1.5px solid #dc2430;
 }
 .section-head {
   display: flex;
@@ -705,8 +721,8 @@ onShow(() => {
   flex: none;
   padding: 2px 8px;
   border-radius: 999px;
-  background: #e9f5ee;
-  color: #1b4332;
+  background: #fff1f2;
+  color: #dc2430;
   font-size: 11px;
   font-weight: 600;
 }
@@ -734,14 +750,14 @@ onShow(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: #edf7f1;
-  border: 1px dashed #2d6a4f;
+  background: #fdf7eb;
+  border: 1px dashed #c89d54;
   border-radius: 8px;
   padding: 4px 10px;
 }
-.code-label { font-size: 11px; color: #40916c; }
-.code-val { font-size: 14px; font-weight: 800; color: #1b4332; font-family: monospace; }
-.code-copy { font-size: 11px; color: #2d6a4f; text-decoration: underline; }
+.code-label { font-size: 11px; color: #9a6b24; }
+.code-val { font-size: 14px; font-weight: 800; color: #1c1714; font-family: monospace; }
+.code-copy { font-size: 11px; color: #dc2430; text-decoration: underline; }
 
 .status-tag {
   flex: none;
@@ -764,12 +780,12 @@ onShow(() => {
   height: 40px;
   line-height: 40px;
   margin-top: 10px;
-  border-radius: 10px;
+  border-radius: 999px;
   border: 0;
-  background: #1b4332;
+  background: linear-gradient(135deg, #eb323f 0%, #dc2430 100%);
   color: #fff;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
 }
 .primary-btn::after { border: 0; }
 .primary-btn[disabled] { opacity: 0.6; }
@@ -838,9 +854,9 @@ onShow(() => {
 }
 .choice-pill::after { border: 0; }
 .choice-pill.picked {
-  border-color: #1b4332;
-  background: #e9f5ee;
-  color: #1b4332;
+  border-color: #dc2430;
+  background: #fff1f2;
+  color: #dc2430;
   font-weight: 700;
 }
 
@@ -848,12 +864,13 @@ onShow(() => {
   margin-top: 8px;
   padding: 8px 10px;
   border-radius: 8px;
-  background: #f0fdf4;
+  background: #fdf8ee;
+  border: 1px solid #f0dfc0;
   font-size: 12px;
   line-height: 1.45;
 }
-.reply-label { color: #166534; font-weight: 700; }
-.reply-text { color: #1f2937; }
+.reply-label { color: #9a6b24; font-weight: 700; }
+.reply-text { color: #1c1917; }
 .issued-pill {
   display: inline-block;
   margin-top: 6px;
@@ -868,10 +885,10 @@ onShow(() => {
 .free-badge {
   padding: 2px 8px;
   border-radius: 999px;
-  background: #e9f5ee;
-  color: #1b4332;
+  background: #fdf4e3;
+  color: #9a6b24;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
 }
 .free-note {
   display: block;
@@ -887,14 +904,15 @@ onShow(() => {
   gap: 10px;
   padding: 12px;
   border-radius: 12px;
-  background: #edf7f1;
+  background: linear-gradient(135deg, #27221c 0%, #171411 100%);
   margin-bottom: 12px;
 }
+.my-code-bar .code-label { color: rgba(243, 212, 140, 0.78); }
 .my-code-text {
   display: block;
   font-size: 18px;
   font-weight: 800;
-  color: #1b4332;
+  color: #f3d48c;
   font-family: monospace;
   margin-top: 2px;
 }
@@ -902,14 +920,14 @@ onShow(() => {
   flex: none;
   height: 32px;
   line-height: 32px;
-  padding: 0 12px;
+  padding: 0 14px;
   margin: 0;
   border-radius: 999px;
   border: 0;
-  background: #1b4332;
-  color: #fff;
+  background: linear-gradient(135deg, #f3d48c 0%, #dfa956 100%);
+  color: #211810;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
 }
 .copy-btn::after { border: 0; }
 .stats-grid {
@@ -918,13 +936,13 @@ onShow(() => {
   gap: 8px;
 }
 .stat-box {
-  background: #f9fafb;
-  border: 1px solid #ecebe6;
+  background: #f9f9fb;
+  border: 1px solid #ececf1;
   border-radius: 10px;
   padding: 10px 6px;
   text-align: center;
 }
-.stat-num { display: block; font-size: 20px; font-weight: 800; color: #1b4332; }
+.stat-num { display: block; font-size: 20px; font-weight: 800; color: #dc2430; }
 .stat-label { display: block; font-size: 11px; color: #6b7280; margin-top: 2px; }
 
 .rank-row {
@@ -948,10 +966,10 @@ onShow(() => {
   align-items: center;
   justify-content: center;
 }
-.rank-badge.top3 { background: #1b4332; color: #fff; }
+.rank-badge.top3 { background: #1c1714; color: #f3d48c; }
 .rank-name { font-size: 13.5px; font-weight: 600; color: #111827; }
 .rank-right { text-align: right; }
-.rank-count { display: block; font-size: 12.5px; font-weight: 600; color: #1b4332; }
+.rank-count { display: block; font-size: 12.5px; font-weight: 700; color: #1c1714; }
 .rank-pts { display: block; font-size: 11.5px; color: #6b7280; }
 .mini-pill {
   padding: 1px 6px;

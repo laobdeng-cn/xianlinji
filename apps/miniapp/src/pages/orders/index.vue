@@ -13,7 +13,7 @@
 
       <view class="search-wrap">
         <view class="search-pill" aria-label="搜索订单">
-          <image class="search-icon" src="/static/storefront/icons/search.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="search-icon" src="/static/storefront/icons/search.png" mode="aspectFit" aria-hidden="true" />
           <input
             v-model="searchInput"
             class="search-input"
@@ -58,7 +58,7 @@
         <view class="skeleton" style="height: 220rpx; border-radius: 14px;" />
       </view>
       <view v-else-if="needsLogin" class="state-panel">
-        <image class="state-icon" src="/static/storefront/icons/mine-ord-pay.svg" mode="aspectFit" aria-hidden="true" />
+        <image class="state-icon" src="/static/storefront/icons/mine-ord-pay.png" mode="aspectFit" aria-hidden="true" />
         <text class="state-title">登录后查看订单</text>
         <text class="state-description">登录自戎贡耕账号，查看实时订单与物流进度</text>
         <view class="state-actions">
@@ -66,7 +66,7 @@
         </view>
       </view>
       <view v-else-if="error" class="state-panel" role="status">
-        <image class="state-icon" src="/static/storefront/icons/mine-ord-pay.svg" mode="aspectFit" aria-hidden="true" />
+        <image class="state-icon" src="/static/storefront/icons/mine-ord-pay.png" mode="aspectFit" aria-hidden="true" />
         <text class="state-title">订单加载失败</text>
         <text class="state-description">{{ error }}</text>
         <view class="state-actions">
@@ -89,7 +89,7 @@
           @action="(action, card) => onCardAction(action, group, card)"
         />
         <view v-if="!groups.length" class="state-panel" role="status">
-          <image class="state-icon" src="/static/storefront/icons/mine-ord-ship.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="state-icon" src="/static/storefront/icons/mine-ord-ship.png" mode="aspectFit" aria-hidden="true" />
           <text class="state-title">{{ emptyTitle }}</text>
           <text class="state-description">{{ moreError || emptyNote }}</text>
           <view class="state-actions">

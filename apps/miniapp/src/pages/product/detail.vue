@@ -88,12 +88,12 @@
               <text class="stock-text">库存 {{ activeStock }} {{ unitLabel }}</text>
               <!-- #ifdef MP-WEIXIN -->
               <button class="share-box" open-type="share" aria-label="分享商品">
-                <image class="share-icon" src="/static/storefront/icons/detail-share-dark.svg" mode="aspectFit" aria-hidden="true" />
+                <image class="share-icon" src="/static/storefront/icons/detail-share-dark.png" mode="aspectFit" aria-hidden="true" />
               </button>
               <!-- #endif -->
               <!-- #ifndef MP-WEIXIN -->
               <button class="share-box" aria-label="复制商品链接" @tap="copyProductLink">
-                <image class="share-icon" src="/static/storefront/icons/detail-share-dark.svg" mode="aspectFit" aria-hidden="true" />
+                <image class="share-icon" src="/static/storefront/icons/detail-share-dark.png" mode="aspectFit" aria-hidden="true" />
               </button>
               <!-- #endif -->
             </view>
@@ -171,7 +171,7 @@
           <view class="info-list">
             <view class="info-row">
               <view class="info-left">
-                <image class="info-icon" src="/static/storefront/icons/detail-bag-dark.svg" mode="aspectFit" aria-hidden="true" />
+                <image class="info-icon" src="/static/storefront/icons/detail-bag-dark.png" mode="aspectFit" aria-hidden="true" />
                 <text class="info-label">数量</text>
               </view>
               <text class="info-spec">{{ activeUnit }}</text>
@@ -185,7 +185,7 @@
 
             <button class="info-row info-row--tap" aria-label="查看配送说明" @tap="openSection('service')">
               <view class="info-left">
-                <image class="info-icon" src="/static/storefront/icons/home-srv-truck.svg" mode="aspectFit" aria-hidden="true" />
+                <image class="info-icon" src="/static/storefront/icons/home-srv-truck.png" mode="aspectFit" aria-hidden="true" />
                 <text class="info-label">配送</text>
               </view>
               <text class="info-val">{{ shippingPolicyLabel }}</text>
@@ -194,7 +194,7 @@
 
             <button class="info-row info-row--tap" aria-label="查看售后保障" @tap="openSection('service')">
               <view class="info-left">
-                <image class="info-icon" src="/static/storefront/icons/home-srv-shield.svg" mode="aspectFit" aria-hidden="true" />
+                <image class="info-icon" src="/static/storefront/icons/home-srv-shield.png" mode="aspectFit" aria-hidden="true" />
                 <text class="info-label">保障</text>
               </view>
               <text class="info-val">本地优选 · 新鲜保障 · 支持售后</text>
@@ -233,7 +233,7 @@
             <view class="store-copy">
               <text class="store-name">{{ store.name }}</text>
               <view class="store-loc">
-                <image class="loc-pin" src="/static/storefront/icons/mine-srv-pin.svg" mode="aspectFit" aria-hidden="true" />
+                <image class="loc-pin" src="/static/storefront/icons/mine-srv-pin.png" mode="aspectFit" aria-hidden="true" />
                 <text class="store-note">{{ storeSubtitle }}</text>
               </view>
             </view>
@@ -284,7 +284,7 @@
             <view v-if="latestReview" class="review-preview" @tap="openReviews">
               <image v-if="!latestReview.anonymous && latestReview.avatar" class="review-avatar" :src="latestReview.avatar" mode="aspectFill" />
               <view v-else class="review-avatar review-avatar--fallback">
-                <image class="fallback-user" src="/static/storefront/icons/tab-mine.svg" mode="aspectFit" aria-hidden="true" />
+                <image class="fallback-user" src="/static/storefront/icons/tab-mine.png" mode="aspectFit" aria-hidden="true" />
               </view>
               <view class="review-copy">
                 <view class="review-byline">
@@ -384,7 +384,7 @@
         >
           <image
             class="dock-svg"
-            :src="favoriteSaved ? '/static/storefront/icons/detail-star-active.svg' : '/static/storefront/icons/detail-star.svg'"
+            :src="favoriteSaved ? '/static/storefront/icons/detail-star-active.png' : '/static/storefront/icons/detail-star.png'"
             mode="aspectFit"
             aria-hidden="true"
           />
@@ -393,20 +393,20 @@
 
         <!-- #ifdef MP-WEIXIN -->
         <button class="dock-icon-btn" aria-label="联系客服" open-type="contact">
-          <image class="dock-svg" src="/static/storefront/icons/mine-srv-headset.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="dock-svg" src="/static/storefront/icons/mine-srv-headset.png" mode="aspectFit" aria-hidden="true" />
           <text class="dock-label">客服</text>
         </button>
         <!-- #endif -->
         <!-- #ifndef MP-WEIXIN -->
         <button class="dock-icon-btn" aria-label="联系客服" @tap="openHelp">
-          <image class="dock-svg" src="/static/storefront/icons/mine-srv-headset.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="dock-svg" src="/static/storefront/icons/mine-srv-headset.png" mode="aspectFit" aria-hidden="true" />
           <text class="dock-label">客服</text>
         </button>
         <!-- #endif -->
 
         <button class="dock-icon-btn" aria-label="查看购物车" @tap="openCart">
           <view class="dock-cart-wrap">
-            <image class="dock-svg" src="/static/storefront/icons/tab-cart.svg" mode="aspectFit" aria-hidden="true" />
+            <image class="dock-svg" src="/static/storefront/icons/tab-cart.png" mode="aspectFit" aria-hidden="true" />
             <text v-if="cartItems" class="dock-badge">{{ cartItems > 99 ? '99+' : cartItems }}</text>
           </view>
           <text class="dock-label">购物车</text>

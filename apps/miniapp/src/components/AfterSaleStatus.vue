@@ -24,11 +24,11 @@ const props = defineProps<{
 }>()
 
 const statusSvg = computed(() => {
-  if (props.icon === 'truck') return '/static/storefront/icons/auth-benefit-truck.svg'
-  if (props.icon === 'shield') return '/static/storefront/icons/auth-benefit-shield.svg'
-  if (props.icon === 'live-hall-clock') return '/static/storefront/icons/region-clock-gray.svg'
-  if (props.icon === 'settings-info') return '/static/storefront/icons/set-info.svg'
-  return '/static/storefront/icons/as-refund-red.svg'
+  if (props.icon === 'truck') return '/static/storefront/icons/auth-benefit-truck.png'
+  if (props.icon === 'shield') return '/static/storefront/icons/auth-benefit-shield.png'
+  if (props.icon === 'live-hall-clock') return '/static/storefront/icons/region-clock-gray.png'
+  if (props.icon === 'settings-info') return '/static/storefront/icons/set-info.png'
+  return '/static/storefront/icons/as-refund-red.png'
 })
 </script>
 

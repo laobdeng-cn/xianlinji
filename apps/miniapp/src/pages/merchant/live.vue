@@ -563,7 +563,16 @@ async function selectSession(sessionId: string) {
 async function refreshRoomState() {
   if (!activeSession.value) return
   try {
-    roomState.value = await fetchMerchantLiveRoomState(activeSession.value.id)
+    const [detail, state] = await Promise.all([
+      fetchMerchantLiveSessionDetail(activeSession.value.id),
+      fetchMerchantLiveRoomState(activeSession.value.id),
+    ])
+    activeSession.value = detail
+    roomState.value = state
+    if (detail.status === 'ended') {
+      stopPolling()
+      stopPusherSafe()
+    }
   } catch {
     // ignore background polling transient failure
   }
@@ -600,9 +609,14 @@ async function loadAll() {
       stopPolling()
     }
   } catch (err) {
-    if (err instanceof MerchantApiError && (err.status === 401 || err.status === 403)) {
+    if (err instanceof MerchantApiError && err.status === 401) {
       clearMerchantSession()
       uni.redirectTo({ url: '/pages/merchant/login' })
+      return
+    }
+    if (err instanceof MerchantApiError && err.status === 403) {
+      uni.showToast({ title: err.message || '当前角色无权访问直播中控台', icon: 'none', duration: 2400 })
+      setTimeout(() => uni.redirectTo({ url: '/pages/merchant/index' }), 900)
       return
     }
     uni.showToast({ title: err instanceof Error ? err.message : '加载直播中控台失败', icon: 'none' })
@@ -745,6 +759,7 @@ function confirmEndLive() {
       try {
         await transitionMerchantLiveSession(sid, 'end')
         streamPanelOpen.value = false
+        stopPusherSafe()
         uni.showToast({ title: '本场直播已结束', icon: 'success' })
         await loadAll()
       } catch (err) {
@@ -762,6 +777,7 @@ async function rotateKey() {
   try {
     const cfg = await rotateMerchantStreamKey(activeSession.value.id)
     if (roomState.value) roomState.value = { ...roomState.value, stream_config: cfg }
+    restartPusherIfActive()
     uni.showToast({ title: '推流密钥已重置', icon: 'success' })
   } catch (err) {
     uni.showToast({ title: err instanceof Error ? err.message : '重置失败', icon: 'none' })
@@ -862,14 +878,44 @@ function onPusherError() {
 }
 // #endif
 
+function stopPusherSafe() {
+  // #ifdef MP-WEIXIN
+  if (pusherEnabled.value) {
+    try {
+      const ctx = uni.createLivePusherContext('merchantLivePusher', liveInstance?.proxy)
+      ctx?.stop?.({})
+    } catch { /* ignore */ }
+  }
+  // #endif
+  pusherEnabled.value = false
+}
+
+function restartPusherIfActive() {
+  // #ifdef MP-WEIXIN
+  if (!pusherEnabled.value) return
+  try {
+    const ctx = uni.createLivePusherContext('merchantLivePusher', liveInstance?.proxy)
+    ctx?.stop?.({
+      complete: () => {
+        setTimeout(() => {
+          try { ctx?.start?.({}) } catch { /* ignore */ }
+        }, 250)
+      },
+    })
+  } catch { /* ignore */ }
+  // #endif
+}
+
 onShow(() => {
   void loadAll()
 })
 onHide(() => {
   stopPolling()
+  stopPusherSafe()
 })
 onUnmounted(() => {
   stopPolling()
+  stopPusherSafe()
 })
 onPullDownRefresh(async () => {
   await loadAll()
@@ -881,7 +927,7 @@ onPullDownRefresh(async () => {
 .m-live-page {
   min-height: 100vh;
   background: #f5f5f7;
-  padding-bottom: 36px;
+  padding-bottom: calc(36px + env(safe-area-inset-bottom, 0px));
 }
 .m-body {
   padding: 12px 14px;

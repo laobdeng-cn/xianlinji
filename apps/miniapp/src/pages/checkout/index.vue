@@ -107,7 +107,7 @@
                   v-model="pickupContactPhone"
                   class="pickup-contact-input"
                   maxlength="20"
-                  type="tel"
+                  type="number"
                   placeholder="联系电话（选填）"
                   :disabled="busy"
                   @focus="noteEditing = true"

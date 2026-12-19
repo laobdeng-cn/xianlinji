@@ -19,7 +19,7 @@
 
       <view v-else-if="!order" class="panel state-panel" role="status">
         <view class="hero-icon">
-          <image class="hero-svg" src="/static/storefront/icons/auth-benefit-truck.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="hero-svg" src="/static/storefront/icons/auth-benefit-truck.png" mode="aspectFit" aria-hidden="true" />
         </view>
         <text class="state-title">{{ needsLogin ? '登录后查看物流' : retryable ? '物流加载失败' : '物流链接已失效' }}</text>
         <text class="muted">{{ error }}</text>
@@ -77,7 +77,7 @@
               <view class="hero-icon">
                 <image
                   class="hero-svg"
-                  :src="selectedStore.status === 'completed' ? '/static/storefront/icons/auth-benefit-shield.svg' : '/static/storefront/icons/auth-benefit-truck.svg'"
+                  :src="selectedStore.status === 'completed' ? '/static/storefront/icons/auth-benefit-shield.png' : '/static/storefront/icons/auth-benefit-truck.png'"
                   mode="aspectFit"
                   aria-hidden="true"
                 />
@@ -165,7 +165,7 @@
             <view class="section-heading">
               <text class="heading-title">{{ productsTitle }}</text>
               <view class="shop-tag">
-                <image class="shop-icon" src="/static/storefront/icons/pay-store.svg" mode="aspectFit" aria-hidden="true" />
+                <image class="shop-icon" src="/static/storefront/icons/pay-store.png" mode="aspectFit" aria-hidden="true" />
                 <text class="section-meta">{{ selectedStore.store_name || '店铺' }}</text>
               </view>
             </view>
@@ -185,7 +185,7 @@
 
         <view v-else class="panel state-panel" role="status">
           <view class="hero-icon">
-            <image class="hero-svg" src="/static/storefront/icons/auth-benefit-truck.svg" mode="aspectFit" aria-hidden="true" />
+            <image class="hero-svg" src="/static/storefront/icons/auth-benefit-truck.png" mode="aspectFit" aria-hidden="true" />
           </view>
           <text class="state-title">{{ missingParcel ? '物流包裹链接已失效' : '暂无配送包裹' }}</text>
           <text class="muted">{{ missingParcel ? '这笔订单找不到链接指向的包裹，可查看订单的最新状态。' : '包裹建立后会显示在这里，也可先查看订单详情。' }}</text>

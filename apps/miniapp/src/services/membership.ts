@@ -135,13 +135,14 @@ export function clearPendingInvite() {
 }
 
 export function buildInviteShareUrl(code: string): string {
-  const clean = encodeURIComponent(code.trim().toUpperCase())
+  const raw = code.trim().toUpperCase()
+  const clean = encodeURIComponent(raw)
   // #ifdef H5
   if (typeof window !== 'undefined' && window.location) {
     return `${window.location.origin}/#/pages/mine/membership?invite=${clean}`
   }
   // #endif
-  return `/pages/mine/membership?invite=${clean}`
+  return `自戎贡耕私域邀请码：${raw}（微信打开「自戎贡耕」小程序 → 我的 → 私域会员输入即刻开通）`
 }
 
 export function couponGiftLabel(coupon: CouponGiftSummary | null | undefined): string {

@@ -20,6 +20,11 @@
         <button class="primary-btn" @tap="goConsumerLogin">前往登录</button>
       </view>
 
+      <!-- 加载中占位 -->
+      <view v-else-if="loading && !state" class="surface-card center-card">
+        <text class="card-sub">正在读取入驻进度…</text>
+      </view>
+
       <!-- 已审核通过且正式开通 -->
       <view v-else-if="state?.merchant_status === 'approved'" class="surface-card center-card">
         <text class="status-badge approved">已通过审核并开通</text>
@@ -125,10 +130,10 @@
             </view>
             <button
               class="pill-outline"
-              :disabled="uploadingType === docSlot.type || hasDoc(docSlot.type)"
+              :disabled="uploadingType === docSlot.type"
               @tap="pickAndUploadDoc(docSlot.type)"
             >
-              {{ uploadingType === docSlot.type ? '上传中…' : hasDoc(docSlot.type) ? '已就绪' : '拍照上传' }}
+              {{ uploadingType === docSlot.type ? '上传中…' : hasDoc(docSlot.type) ? '重新上传' : '拍照上传' }}
             </button>
           </view>
 
@@ -150,6 +155,7 @@ import AccountPageHeader from '@/components/AccountPageHeader.vue'
 import { isLoggedIn } from '@/services/consumer'
 import {
   createConsumerOnboardingApp,
+  deleteConsumerOnboardingDoc,
   fetchConsumerOnboardingState,
   submitConsumerOnboardingApp,
   unlockConsumerOnboardingInvite,
@@ -165,6 +171,7 @@ const entityTypes: { key: 'farmer' | 'individual' | 'company'; label: string }[]
 ]
 
 const consumerSignedIn = ref(isLoggedIn())
+const loading = ref(false)
 const state = ref<ConsumerOnboardingState | null>(null)
 const inviteCode = ref('')
 const entityType = ref<'farmer' | 'individual' | 'company'>('farmer')
@@ -209,10 +216,13 @@ async function loadState() {
     state.value = null
     return
   }
+  loading.value = true
   try {
     state.value = await fetchConsumerOnboardingState()
   } catch (err) {
     errorText.value = err instanceof Error ? err.message : '读取入驻状态失败'
+  } finally {
+    loading.value = false
   }
 }
 
@@ -277,8 +287,12 @@ function pickAndUploadDoc(docType: 'identity_proof' | 'agriculture_proof' | 'bus
       uploadingType.value = docType
       errorText.value = ''
       try {
+        const existing = draftApp.value?.documents?.find(d => d.document_type === docType)
+        if (existing) {
+          await deleteConsumerOnboardingDoc(appId, existing.id)
+        }
         await uploadConsumerOnboardingDoc(appId, docType, filePath)
-        uni.showToast({ title: '证明材料已上传', icon: 'success' })
+        uni.showToast({ title: existing ? '证明材料已替换上传' : '证明材料已上传', icon: 'success' })
         await loadState()
       } catch (err) {
         errorText.value = err instanceof Error ? err.message : '上传失败'
@@ -313,7 +327,7 @@ onShow(() => {
 .m-onb-page {
   min-height: 100vh;
   background: #f5f5f7;
-  padding-bottom: 36px;
+  padding-bottom: calc(36px + env(safe-area-inset-bottom, 0px));
 }
 .m-body {
   padding: 12px 14px;

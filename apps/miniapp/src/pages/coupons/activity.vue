@@ -38,7 +38,7 @@
         <view class="coupon-panel">
           <view class="coupon-heading">
             <view class="coupon-heading-title">
-              <image class="coupon-heading-icon" src="/static/storefront/icons/coupon-ticket-red.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="coupon-heading-icon" src="/static/storefront/icons/coupon-ticket-red.png" mode="aspectFit" aria-hidden="true" />
               <text>优惠内容</text>
             </view>
           </view>
@@ -65,7 +65,7 @@
         <view id="activity-products" class="coupon-panel">
           <view class="coupon-heading">
             <view class="coupon-heading-title">
-              <image class="coupon-heading-icon" src="/static/storefront/icons/coupon-gift-red.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="coupon-heading-icon" src="/static/storefront/icons/coupon-gift-red.png" mode="aspectFit" aria-hidden="true" />
               <text>{{ campaign ? '适用商品' : '适用商品预览' }}</text>
             </view>
             <button v-if="products.length > 4" class="coupon-link" @tap="expanded = !expanded">
@@ -95,7 +95,7 @@
                   :disabled="adding.includes(product.id)"
                   @tap="add(product.id)"
                 >
-                  <image class="offer-add-icon" src="/static/storefront/icons/coupon-cart-red.svg" mode="aspectFit" aria-hidden="true" />
+                  <image class="offer-add-icon" src="/static/storefront/icons/coupon-cart-red.png" mode="aspectFit" aria-hidden="true" />
                 </button>
               </view>
             </view>
@@ -105,7 +105,7 @@
         <view class="coupon-panel">
           <view class="coupon-heading">
             <view class="coupon-heading-title">
-              <image class="coupon-heading-icon" src="/static/storefront/icons/coupon-info-dark.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="coupon-heading-icon" src="/static/storefront/icons/coupon-info-dark.png" mode="aspectFit" aria-hidden="true" />
               <text>活动规则</text>
             </view>
           </view>
@@ -119,7 +119,7 @@
       </template>
 
       <view v-else class="coupon-panel coupon-empty" role="status">
-        <image class="coupon-empty-icon" src="/static/storefront/icons/coupon-ticket-gray.svg" mode="aspectFit" aria-hidden="true" />
+        <image class="coupon-empty-icon" src="/static/storefront/icons/coupon-ticket-gray.png" mode="aspectFit" aria-hidden="true" />
         <text class="coupon-empty-title">{{ campaignLoading ? '正在加载活动…' : '该活动暂不可查看' }}</text>
         <view class="coupon-empty-actions">
           <button v-if="!campaignLoading" class="coupon-outline" @tap="loadCampaign">重新加载</button>

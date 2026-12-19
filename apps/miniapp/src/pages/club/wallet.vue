@@ -14,7 +14,7 @@
     <view class="club-tabs-wrap">
       <view class="club-tabs">
         <button class="club-tab" :class="{ active: activeTab === 'wallet' }" @tap="activeTab = 'wallet'">会员储值</button>
-        <button class="club-tab" :class="{ active: activeTab === 'subs' }" @tap="activeTab = 'subs'">周期购月卡</button>
+        <button class="club-tab" :class="{ active: activeTab === 'subs' }" @tap="activeTab = 'subs'">周期购套餐</button>
         <button class="club-tab" :class="{ active: activeTab === 'card' }" @tap="activeTab = 'card'">企业提货卡</button>
       </view>
     </view>
@@ -43,7 +43,11 @@
             <text class="card-title">选择储值档位</text>
             <text class="card-sub">充值立享赠金</text>
           </view>
-          <view v-if="!tiers.length" class="empty-note">暂未配置储值档位</view>
+          <view v-if="loading && !tiers.length" class="empty-note">正在加载储值档位…</view>
+          <view v-else-if="loadError && !tiers.length" class="empty-note">
+            {{ loadError }}
+          </view>
+          <view v-else-if="!tiers.length" class="empty-note">暂未配置储值档位</view>
           <view v-else class="tier-grid">
             <button
               v-for="t in tiers"
@@ -241,7 +245,7 @@
 import { computed, ref } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import ProductCover from '@/components/ProductCover.vue'
-import { isLoggedIn } from '@/services/consumer'
+import { fetchAddresses, isLoggedIn } from '@/services/consumer'
 import {
   createSubscription,
   fetchMySubscriptions,
@@ -275,6 +279,8 @@ const navHeight = ref(44)
 
 const activeTab = ref<'wallet' | 'subs' | 'card'>('wallet')
 const signedIn = ref(isLoggedIn())
+const loading = ref(false)
+const loadError = ref('')
 const busy = ref(false)
 
 const wallet = ref<ConsumerWallet | null>(null)
@@ -285,9 +291,9 @@ const plans = ref<SubscriptionPlan[]>([])
 const mySubs = ref<ConsumerSubscription[]>([])
 const subscribingPlan = ref<SubscriptionPlan | null>(null)
 const subAddr = ref({
-  recipient_name: '自戎会员',
-  recipient_phone: '13800138000',
-  recipient_address: '重庆市 渝北区 生态农场演示地址',
+  recipient_name: '',
+  recipient_phone: '',
+  recipient_address: '',
 })
 
 const cardCodeInput = ref('')
@@ -307,29 +313,37 @@ function fmtDate(iso: string) {
 
 async function loadAll() {
   signedIn.value = isLoggedIn()
-  const [tierRes, planRes] = await Promise.allSettled([
-    fetchPublicWalletTiers(),
-    fetchPublicSubscriptionPlans(),
-  ])
-  if (tierRes.status === 'fulfilled') {
-    tiers.value = tierRes.value.items
-    if (!selectedTierId.value && tiers.value[0]) selectedTierId.value = tiers.value[0].id
-  }
-  if (planRes.status === 'fulfilled') plans.value = planRes.value.items
-
-  if (signedIn.value) {
-    const [wRes, sRes] = await Promise.allSettled([fetchMyWallet(), fetchMySubscriptions()])
-    if (wRes.status === 'fulfilled') {
-      wallet.value = wRes.value
-      if (wRes.value.tiers.length) {
-        tiers.value = wRes.value.tiers
-        if (!selectedTierId.value) selectedTierId.value = tiers.value[0]!.id
-      }
+  loading.value = true
+  loadError.value = ''
+  try {
+    const [tierRes, planRes] = await Promise.allSettled([
+      fetchPublicWalletTiers(),
+      fetchPublicSubscriptionPlans(),
+    ])
+    if (tierRes.status === 'fulfilled') {
+      tiers.value = tierRes.value.items
+      if (!selectedTierId.value && tiers.value[0]) selectedTierId.value = tiers.value[0].id
+    } else {
+      loadError.value = '网络异常，暂未能读取储值档位，请下拉刷新重试'
     }
-    if (sRes.status === 'fulfilled') mySubs.value = sRes.value.items
-  } else {
-    wallet.value = null
-    mySubs.value = []
+    if (planRes.status === 'fulfilled') plans.value = planRes.value.items
+
+    if (signedIn.value) {
+      const [wRes, sRes] = await Promise.allSettled([fetchMyWallet(), fetchMySubscriptions()])
+      if (wRes.status === 'fulfilled') {
+        wallet.value = wRes.value
+        if (wRes.value.tiers.length) {
+          tiers.value = wRes.value.tiers
+          if (!selectedTierId.value) selectedTierId.value = tiers.value[0]!.id
+        }
+      }
+      if (sRes.status === 'fulfilled') mySubs.value = sRes.value.items
+    } else {
+      wallet.value = null
+      mySubs.value = []
+    }
+  } finally {
+    loading.value = false
   }
 }
 
@@ -347,12 +361,25 @@ async function doTopup() {
   }
 }
 
-function openSubscribeSheet(plan: SubscriptionPlan) {
+async function openSubscribeSheet(plan: SubscriptionPlan) {
   if (!signedIn.value) {
     goLogin()
     return
   }
   subscribingPlan.value = plan
+  if (!subAddr.value.recipient_name && !subAddr.value.recipient_address) {
+    try {
+      const list = await fetchAddresses()
+      const preferred = list.find(a => a.is_default) || list[0]
+      if (preferred) {
+        subAddr.value.recipient_name = preferred.recipient_name
+        subAddr.value.recipient_phone = preferred.phone
+        subAddr.value.recipient_address = [preferred.province, preferred.city, preferred.district, preferred.address_detail].filter(Boolean).join(' ')
+      }
+    } catch {
+      // keep empty and let user enter manually
+    }
+  }
 }
 
 async function confirmSubscribe() {
@@ -497,7 +524,7 @@ onShow(() => {
 .club-nav-spacer { width: 36px; }
 .club-tabs-wrap { max-width: 720px; margin: 0 auto; padding: 4px 14px 10px; }
 .club-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 4px; border-radius: 14px; background: #e9e6df; }
-.club-tab { margin: 0; height: 36px; line-height: 36px; border-radius: 11px; background: transparent; color: #57534e; font-size: 13px; font-weight: 700; }
+.club-tab { margin: 0; padding: 0 6px; height: 36px; line-height: 36px; border-radius: 11px; background: transparent; color: #57534e; font-size: 13px; font-weight: 700; white-space: nowrap; }
 .club-tab.active { background: #1c1714; color: #f5d8a2; box-shadow: 0 3px 10px rgba(28, 23, 20, 0.16); }
 .club-body { max-width: 720px; margin: 0 auto; padding: 0 14px 20px; display: flex; flex-direction: column; gap: 14px; }
 .wallet-hero, .voucher-hero {

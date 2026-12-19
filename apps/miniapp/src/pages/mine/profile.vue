@@ -21,10 +21,10 @@
         >
           <view class="portrait">
             <image v-if="avatar" class="portrait-image" :src="avatar" mode="aspectFill" aria-hidden="true" />
-            <image v-else class="portrait-fallback" src="/static/storefront/icons/profile-user-dark.svg" mode="aspectFit" aria-hidden="true" />
+            <image v-else class="portrait-fallback" src="/static/storefront/icons/profile-user-dark.png" mode="aspectFit" aria-hidden="true" />
           </view>
           <view class="camera-badge" aria-hidden="true">
-            <image class="camera-icon" src="/static/storefront/icons/profile-camera-red.svg" mode="aspectFit" />
+            <image class="camera-icon" src="/static/storefront/icons/profile-camera-red.png" mode="aspectFit" />
           </view>
         </button>
         <text class="identity-name">{{ headerName }}</text>
@@ -44,7 +44,7 @@
       <template v-else>
         <view class="prof-card field-card">
           <button class="profile-row" @tap="editText('nickname')">
-            <image class="row-icon" src="/static/storefront/icons/profile-user-dark.svg" mode="aspectFit" aria-hidden="true" />
+            <image class="row-icon" src="/static/storefront/icons/profile-user-dark.png" mode="aspectFit" aria-hidden="true" />
             <text class="field-label">昵称</text>
             <text class="field-value" :class="{ placeholder: !draft.nickname }">{{ draft.nickname || '未填写' }}</text>
             <view class="chevron-right" aria-hidden="true" />
@@ -52,7 +52,7 @@
 
           <picker mode="selector" :range="genders" :value="genderIndex" @change="changeGender">
             <view class="profile-row">
-              <image class="row-icon" src="/static/storefront/icons/profile-gender-dark.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="row-icon" src="/static/storefront/icons/profile-gender-dark.png" mode="aspectFit" aria-hidden="true" />
               <text class="field-label">性别</text>
               <text class="field-value" :class="{ placeholder: !draft.gender }">{{ draft.gender || '未填写' }}</text>
               <view class="chevron-right" aria-hidden="true" />
@@ -61,7 +61,7 @@
 
           <picker mode="date" :value="draft.birthday" start="1900-01-01" :end="today" @change="changeBirthday">
             <view class="profile-row">
-              <image class="row-icon" src="/static/storefront/icons/profile-calendar-dark.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="row-icon" src="/static/storefront/icons/profile-calendar-dark.png" mode="aspectFit" aria-hidden="true" />
               <text class="field-label">出生日期</text>
               <text class="field-value" :class="{ placeholder: !draft.birthday }">{{ draft.birthday || '未填写' }}</text>
               <view class="chevron-right" aria-hidden="true" />
@@ -71,7 +71,7 @@
           <!-- #ifdef MP-WEIXIN -->
           <picker mode="region" :value="draft.region ? draft.region.split(' · ') : []" @change="changeRegion">
             <view class="profile-row profile-row--last">
-              <image class="row-icon" src="/static/storefront/icons/profile-pin-dark.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="row-icon" src="/static/storefront/icons/profile-pin-dark.png" mode="aspectFit" aria-hidden="true" />
               <text class="field-label">常住地区</text>
               <text class="field-value" :class="{ placeholder: !draft.region }">{{ draft.region || '未填写' }}</text>
               <view class="chevron-right" aria-hidden="true" />
@@ -80,7 +80,7 @@
           <!-- #endif -->
           <!-- #ifndef MP-WEIXIN -->
           <button class="profile-row profile-row--last" @tap="editText('region')">
-            <image class="row-icon" src="/static/storefront/icons/profile-pin-dark.svg" mode="aspectFit" aria-hidden="true" />
+            <image class="row-icon" src="/static/storefront/icons/profile-pin-dark.png" mode="aspectFit" aria-hidden="true" />
             <text class="field-label">常住地区</text>
             <text class="field-value" :class="{ placeholder: !draft.region }">{{ draft.region || '未填写' }}</text>
             <view class="chevron-right" aria-hidden="true" />
@@ -92,7 +92,7 @@
         <button class="prof-card bio-card" @tap="editText('bio')">
           <view class="bio-head">
             <view class="bio-title-wrap">
-              <image class="row-icon" src="/static/storefront/icons/profile-bio-dark.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="row-icon" src="/static/storefront/icons/profile-bio-dark.png" mode="aspectFit" aria-hidden="true" />
               <text class="field-label">个人简介</text>
             </view>
             <view class="chevron-right" aria-hidden="true" />

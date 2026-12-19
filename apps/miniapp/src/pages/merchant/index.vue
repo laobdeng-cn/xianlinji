@@ -73,19 +73,19 @@
           <text class="section-refresh" @tap="load">刷新 ›</text>
         </view>
         <view class="kpi-grid">
-          <button class="kpi-tile" @tap="openOrders('awaiting_fulfillment')">
+          <button v-if="overview.role !== 'host'" class="kpi-tile" @tap="openOrders('awaiting_fulfillment')">
             <text class="kpi-num" :class="{ hot: overview.kpis.pending_pickup > 0 }">{{ overview.kpis.pending_pickup }}</text>
             <text class="kpi-label">待核销自提</text>
           </button>
-          <button class="kpi-tile" @tap="openOrders('ready_to_ship')">
+          <button v-if="overview.role !== 'host'" class="kpi-tile" @tap="openOrders('ready_to_ship')">
             <text class="kpi-num" :class="{ hot: overview.kpis.ready_to_ship > 0 }">{{ overview.kpis.ready_to_ship }}</text>
             <text class="kpi-label">待发货配送</text>
           </button>
-          <button class="kpi-tile" @tap="openOrders('after_sale_requested')">
+          <button v-if="overview.role !== 'host'" class="kpi-tile" @tap="openOrders('after_sale_requested')">
             <text class="kpi-num" :class="{ hot: overview.kpis.after_sale_requested > 0 }">{{ overview.kpis.after_sale_requested }}</text>
             <text class="kpi-label">待处理售后</text>
           </button>
-          <button class="kpi-tile" @tap="openProducts('low_stock')">
+          <button v-if="overview.role !== 'verifier'" class="kpi-tile" @tap="openProducts('low_stock')">
             <text class="kpi-num" :class="{ warn: overview.kpis.low_stock_products > 0 }">{{ overview.kpis.low_stock_products }}</text>
             <text class="kpi-label">低库存预警</text>
           </button>
@@ -264,7 +264,7 @@ onPullDownRefresh(async () => {
 .m-home-page {
   min-height: 100vh;
   background: #f5f5f7;
-  padding-bottom: 32px;
+  padding-bottom: calc(32px + env(safe-area-inset-bottom, 0px));
 }
 .m-body {
   padding: 12px 14px;

@@ -39,7 +39,7 @@
         <view class="skeleton" style="height: 200rpx; border-radius: 14px;" />
       </view>
       <view v-else-if="section !== 'help' && error" class="sale-panel sale-empty" role="status">
-        <image class="empty-svg" src="/static/storefront/icons/as-refund-red.svg" mode="aspectFit" aria-hidden="true" />
+        <image class="empty-svg" src="/static/storefront/icons/as-refund-red.png" mode="aspectFit" aria-hidden="true" />
         <text class="empty-title">{{ error }}</text>
         <button class="sale-outline" @tap="reload">重新加载</button>
       </view>
@@ -47,7 +47,7 @@
       <!-- 售后记录 -->
       <template v-else-if="section === 'records'">
         <view v-if="needsLogin" class="sale-panel sale-empty">
-          <image class="empty-svg" src="/static/storefront/icons/as-refund-red.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="empty-svg" src="/static/storefront/icons/as-refund-red.png" mode="aspectFit" aria-hidden="true" />
           <text class="empty-title">登录后查看退款与售后记录</text>
           <button class="sale-primary" @tap="login">去登录</button>
         </view>
@@ -157,7 +157,7 @@
             <view class="sale-heading case-goods-head">
               <text class="sale-heading-title">售后商品</text>
               <view class="case-shop">
-                <image class="shop-icon" src="/static/storefront/icons/pay-store.svg" mode="aspectFit" aria-hidden="true" />
+                <image class="shop-icon" src="/static/storefront/icons/pay-store.png" mode="aspectFit" aria-hidden="true" />
                 <text class="shop-name">{{ current.shopName }}</text>
                 <view class="shop-chevron" aria-hidden="true" />
               </view>
@@ -207,7 +207,7 @@
         <!-- 空态：暂无售后记录 -->
         <view v-else class="sale-panel sale-empty">
           <view class="empty-badge">
-            <image class="empty-svg" src="/static/storefront/icons/as-refund-red.svg" mode="aspectFit" aria-hidden="true" />
+            <image class="empty-svg" src="/static/storefront/icons/as-refund-red.png" mode="aspectFit" aria-hidden="true" />
           </view>
           <text class="empty-title">{{ saleId ? '该售后单暂不可查看' : '暂无售后记录' }}</text>
           <text class="sale-muted">订单出现问题时，可在此查看退款进度或发起申请</text>
@@ -218,13 +218,13 @@
       <!-- 售后申请 -->
       <template v-else-if="section === 'apply'">
         <view class="sale-callout">
-          <image class="callout-icon" src="/static/storefront/icons/set-info.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="callout-icon" src="/static/storefront/icons/set-info.png" mode="aspectFit" aria-hidden="true" />
           <text>选择店铺订单后，可核对可退商品、数量和退款金额。</text>
         </view>
 
         <view v-if="needsLogin || showingDemo || !candidates.length" class="sale-panel sale-empty">
           <view class="empty-badge">
-            <image class="empty-svg" src="/static/storefront/icons/as-doc-red.svg" mode="aspectFit" aria-hidden="true" />
+            <image class="empty-svg" src="/static/storefront/icons/as-doc-red.png" mode="aspectFit" aria-hidden="true" />
           </view>
           <text class="empty-title">{{ needsLogin || showingDemo ? '登录后可查看可申请的订单' : '当前没有可申请的订单' }}</text>
           <button v-if="needsLogin || showingDemo" class="sale-primary empty-cta" @tap="login">去登录</button>
@@ -237,7 +237,7 @@
         <view v-for="{ order, shop } in candidates" :key="shop.id" class="sale-panel">
           <view class="sale-heading">
             <view class="case-shop">
-              <image class="shop-icon" src="/static/storefront/icons/pay-store.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="shop-icon" src="/static/storefront/icons/pay-store.png" mode="aspectFit" aria-hidden="true" />
               <text class="shop-name shop-name--bold">{{ shop.store_name }}</text>
             </view>
           </view>
@@ -320,9 +320,9 @@ onUnmounted(() => uni.offWindowResize?.(measureNav))
 // #endif
 
 const tabs = [
-  { key: 'records', label: '售后记录', activeIcon: '/static/storefront/icons/as-headset-red.svg', idleIcon: '/static/storefront/icons/as-headset-gray.svg' },
-  { key: 'apply', label: '售后申请', activeIcon: '/static/storefront/icons/as-doc-red.svg', idleIcon: '/static/storefront/icons/as-doc-gray.svg' },
-  { key: 'help', label: '售后帮助', activeIcon: '/static/storefront/icons/as-help-red.svg', idleIcon: '/static/storefront/icons/as-help-gray.svg' },
+  { key: 'records', label: '售后记录', activeIcon: '/static/storefront/icons/as-headset-red.png', idleIcon: '/static/storefront/icons/as-headset-gray.png' },
+  { key: 'apply', label: '售后申请', activeIcon: '/static/storefront/icons/as-doc-red.png', idleIcon: '/static/storefront/icons/as-doc-gray.png' },
+  { key: 'help', label: '售后帮助', activeIcon: '/static/storefront/icons/as-help-red.png', idleIcon: '/static/storefront/icons/as-help-gray.png' },
 ] as const
 
 const statusCopy: Record<SalePhase, { description: string; icon: string }> = {

@@ -1,5 +1,5 @@
 <template>
-  <image class="market-icon" :class="{ 'light-green': lightGreen }" :src="'/static/storefront/icons/' + name + '.svg'" mode="aspectFit"
+  <image class="market-icon" :class="{ 'light-green': lightGreen }" :src="'/static/storefront/icons/' + name + '.png'" mode="aspectFit"
     :style="{ '--icon-mobile': size + 'rpx', '--icon-limit': size * 0.6 + 'px' }" aria-hidden="true" />
 </template>
 

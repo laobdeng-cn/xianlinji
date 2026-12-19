@@ -14,7 +14,7 @@
 
       <view class="search-bar-wrap">
         <view class="search-bar">
-          <image class="search-bar-icon" src="/static/storefront/icons/search-magnifier-gray.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="search-bar-icon" src="/static/storefront/icons/search-magnifier-gray.png" mode="aspectFit" aria-hidden="true" />
           <input
             v-model="draft"
             class="search-input"
@@ -55,7 +55,7 @@
         <view class="block-heading">
           <text class="block-title">搜索历史</text>
           <button class="clear-history-btn" @tap="askClear">
-            <image class="trash-icon" src="/static/storefront/icons/search-trash-gray.svg" mode="aspectFit" aria-hidden="true" />
+            <image class="trash-icon" src="/static/storefront/icons/search-trash-gray.png" mode="aspectFit" aria-hidden="true" />
             <text>清空</text>
           </button>
         </view>
@@ -69,7 +69,7 @@
       <view class="search-card recommend-card">
         <view class="block-heading">
           <view class="heading-icon">
-            <image class="flame-icon" src="/static/storefront/icons/search-flame-red.svg" mode="aspectFit" aria-hidden="true" />
+            <image class="flame-icon" src="/static/storefront/icons/search-flame-red.png" mode="aspectFit" aria-hidden="true" />
             <text class="block-title">新鲜好物推荐</text>
           </view>
         </view>
@@ -142,7 +142,7 @@
         <button class="sort-button" :class="{ selected: !!numberOfFilters }" @tap="openFilters">
           <image
             class="filter-btn-icon"
-            :src="numberOfFilters ? '/static/storefront/icons/search-filter-red.svg' : '/static/storefront/icons/search-filter-dark.svg'"
+            :src="numberOfFilters ? '/static/storefront/icons/search-filter-red.png' : '/static/storefront/icons/search-filter-dark.png'"
             mode="aspectFit"
             aria-hidden="true"
           />
@@ -206,7 +206,7 @@
       <!-- 全部加载失败 -->
       <view v-else-if="allFailed" class="result-state error-state" role="alert">
         <view class="state-circle state-circle--blush">
-          <image class="state-svg" src="/static/storefront/icons/search-wifi-gray.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="state-svg" src="/static/storefront/icons/search-wifi-gray.png" mode="aspectFit" aria-hidden="true" />
         </view>
         <text class="empty-title">{{ tab === 'all' ? '搜索结果加载失败' : tabName + '加载失败' }}</text>
         <text class="aside-note">请检查网络后重试。</text>
@@ -366,7 +366,7 @@
         <!-- 无结果空态 -->
         <view v-if="showEmpty" class="result-state empty-state">
           <view class="state-circle">
-            <image class="state-svg" src="/static/storefront/icons/search-empty-gray.svg" mode="aspectFit" aria-hidden="true" />
+            <image class="state-svg" src="/static/storefront/icons/search-empty-gray.png" mode="aspectFit" aria-hidden="true" />
           </view>
           <text class="empty-title">
             {{ (tab === 'all' || tab === 'products') && appliedFilters.length ? '当前筛选下暂无相关商品' : '未找到相关' + (tab === 'all' ? '内容' : tabName) }}
@@ -396,7 +396,7 @@
             <view class="block-heading">
               <text class="block-title">搜索历史</text>
               <button class="clear-history-btn" @tap="askClear">
-                <image class="trash-icon" src="/static/storefront/icons/search-trash-gray.svg" mode="aspectFit" aria-hidden="true" />
+                <image class="trash-icon" src="/static/storefront/icons/search-trash-gray.png" mode="aspectFit" aria-hidden="true" />
                 <text>清空</text>
               </button>
             </view>

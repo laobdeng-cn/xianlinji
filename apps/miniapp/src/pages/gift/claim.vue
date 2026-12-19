@@ -55,7 +55,7 @@
           <view v-if="card.status === 'claimed'" class="gift-panel">
             <view class="claimed-banner">
               <text class="claimed-title">好礼已成功领取</text>
-              <text class="claimed-sub">农场将按地址新鲜现摘直发，物流与签收进展可在订单/管家处查询。</text>
+              <text class="claimed-sub">农场将按地址新鲜现摘直发，物流与签收进展可在订单详情或平台客服处查询。</text>
             </view>
             <view v-if="card.membership_auto_granted && card.is_claimer" class="auto-member-box">
               <text class="auto-member-title">已为您同步开通自戎贡耕私域会员</text>
@@ -82,7 +82,12 @@
             <text class="panel-title">礼盒已备好，快转发给微信好友吧</text>
             <text class="panel-sub">好友点开链接即可自己填写收货地址 0 元领取，无需提前询问地址；若好友尚非会员，领取同时还将免费解锁自戎贡耕私域会员资格。</text>
 
+            <!-- #ifdef MP-WEIXIN -->
+            <button class="gift-btn gift-btn--primary" open-type="share">直接转发给微信好友</button>
+            <!-- #endif -->
+            <!-- #ifndef MP-WEIXIN -->
             <button class="gift-btn gift-btn--primary" @tap="copyShareLink">复制赠礼链接发给好友</button>
+            <!-- #endif -->
             <view class="sender-sub-actions">
               <button class="gift-btn gift-btn--outline" @tap="previewClaimForm = true">预览好友领取表单</button>
               <button class="gift-btn gift-btn--danger" :disabled="submitting" @tap="cancelGift">
@@ -192,7 +197,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { onLoad, onShow } from '@dcloudio/uni-app'
+import { onLoad, onShareAppMessage, onShow } from '@dcloudio/uni-app'
 import ProductCover from '@/components/ProductCover.vue'
 import { isLoggedIn } from '@/services/consumer'
 import {
@@ -230,9 +235,9 @@ const myGifts = ref<{ sent: GiftCard[]; received: GiftCard[] }>({ sent: [], rece
 const addr = ref({
   recipient_name: '',
   recipient_phone: '',
-  recipient_province: '重庆市',
-  recipient_city: '重庆市',
-  recipient_district: '渝北区',
+  recipient_province: '四川省',
+  recipient_city: '宜宾市',
+  recipient_district: '翠屏区',
   recipient_address_line: '',
 })
 
@@ -256,7 +261,7 @@ function buildGiftShareUrl() {
     return `${window.location.origin}/#${path}`
   }
   // #endif
-  return path
+  return `礼盒编号 ${giftCode.value}`
 }
 
 async function loadCard() {
@@ -309,8 +314,8 @@ async function submitClaim() {
     card.value = await claimGiftOrder(card.value.gift_code, {
       recipient_name: addr.value.recipient_name.trim(),
       recipient_phone: addr.value.recipient_phone.trim(),
-      recipient_province: addr.value.recipient_province.trim() || '重庆市',
-      recipient_city: addr.value.recipient_city.trim() || '重庆市',
+      recipient_province: addr.value.recipient_province.trim() || '四川省',
+      recipient_city: addr.value.recipient_city.trim() || '宜宾市',
       recipient_district: addr.value.recipient_district.trim(),
       recipient_address_line: addr.value.recipient_address_line.trim(),
     })
@@ -340,6 +345,10 @@ onLoad(params => {
 onShow(() => {
   void loadCard()
 })
+onShareAppMessage(() => ({
+  title: card.value ? `${card.value.sender_name}送你一份「${card.value.product_name}」，点击 0 元领取` : '自戎贡耕 · 好友心意礼盒',
+  path: giftCode.value ? `/pages/gift/claim?code=${encodeURIComponent(giftCode.value)}` : '/pages/gift/claim',
+}))
 </script>
 
 <style scoped>

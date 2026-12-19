@@ -15,7 +15,7 @@
       <view class="security-intro">
         <view class="security-emblem" aria-hidden="true">
           <view class="security-emblem-core">
-            <image class="hero-shield-svg" src="/static/storefront/icons/sec-shield-hero.svg" mode="aspectFit" />
+            <image class="hero-shield-svg" src="/static/storefront/icons/sec-shield-hero.png" mode="aspectFit" />
           </view>
         </view>
         <text class="security-heading">{{ signedIn || accountPreview ? '账号安全保护中' : '保护你的账号' }}</text>
@@ -26,7 +26,7 @@
       <view class="security-card">
         <button class="security-row" @tap="openPhone">
           <view class="row-icon-wrap row-icon-wrap--blush" aria-hidden="true">
-            <image class="row-icon" src="/static/storefront/icons/sec-phone-red.svg" mode="aspectFit" />
+            <image class="row-icon" src="/static/storefront/icons/sec-phone-red.png" mode="aspectFit" />
           </view>
           <text class="row-label">手机号</text>
           <text class="row-value" :class="{ 'row-value--accent': shouldBindPhone }">{{ phoneLabel }}</text>
@@ -35,7 +35,7 @@
 
         <button class="security-row divided" @tap="openPassword">
           <view class="row-icon-wrap row-icon-wrap--gray" aria-hidden="true">
-            <image class="row-icon" src="/static/storefront/icons/sec-lock-dark.svg" mode="aspectFit" />
+            <image class="row-icon" src="/static/storefront/icons/sec-lock-dark.png" mode="aspectFit" />
           </view>
           <text class="row-label">登录密码</text>
           <text class="row-value">微信登录</text>
@@ -44,7 +44,7 @@
 
         <button class="security-row divided" @tap="openIdentity">
           <view class="row-icon-wrap row-icon-wrap--gray" aria-hidden="true">
-            <image class="row-icon" src="/static/storefront/icons/sec-shield-dark.svg" mode="aspectFit" />
+            <image class="row-icon" src="/static/storefront/icons/sec-shield-dark.png" mode="aspectFit" />
           </view>
           <text class="row-label">实名认证</text>
           <text class="row-value">暂未开放</text>
@@ -56,7 +56,7 @@
       <view class="security-card">
         <button class="security-row" @tap="openDevices">
           <view class="row-icon-wrap row-icon-wrap--gray" aria-hidden="true">
-            <image class="row-icon" src="/static/storefront/icons/sec-device-dark.svg" mode="aspectFit" />
+            <image class="row-icon" src="/static/storefront/icons/sec-device-dark.png" mode="aspectFit" />
           </view>
           <text class="row-label">登录设备管理</text>
           <text class="row-value">{{ deviceSummary }}</text>
@@ -65,7 +65,7 @@
 
         <button class="security-row divided" @tap="openHistory">
           <view class="row-icon-wrap row-icon-wrap--gray" aria-hidden="true">
-            <image class="row-icon" src="/static/storefront/icons/sec-clock-dark.svg" mode="aspectFit" />
+            <image class="row-icon" src="/static/storefront/icons/sec-clock-dark.png" mode="aspectFit" />
           </view>
           <text class="row-label">账号安全记录</text>
           <text class="row-value">{{ historySummary }}</text>

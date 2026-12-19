@@ -12,7 +12,7 @@
     <view class="login-body">
       <view class="brand">
         <view class="brand-badge" aria-hidden="true">
-          <image class="brand-sprout" :src="loginArt + 'auth-sprout.svg'" mode="aspectFit" />
+          <image class="brand-sprout" :src="loginArt + 'auth-sprout.png'" mode="aspectFit" />
         </view>
         <text class="brand-name">自戎贡耕</text>
         <text class="brand-slogan">本地农产直供 · 更快更近到家</text>
@@ -33,7 +33,7 @@
             :disabled="!!signingIn"
             @tap="setMethod('wechat')"
           >
-            <image class="tab-icon" :src="loginArt + 'auth-wechat-outline.svg'" mode="aspectFit" aria-hidden="true" />
+            <image class="tab-icon" :src="loginArt + 'auth-wechat-outline.png'" mode="aspectFit" aria-hidden="true" />
             <text class="tab-text">微信快捷登录</text>
           </button>
           <button
@@ -44,7 +44,7 @@
             :disabled="!!signingIn"
             @tap="setMethod('phone')"
           >
-            <image class="tab-icon tab-icon--phone" :src="loginArt + 'auth-phone-outline.svg'" mode="aspectFit" aria-hidden="true" />
+            <image class="tab-icon tab-icon--phone" :src="loginArt + 'auth-phone-outline.png'" mode="aspectFit" aria-hidden="true" />
             <text class="tab-text">手机号登录</text>
           </button>
         </view>
@@ -58,7 +58,7 @@
             :disabled="!!signingIn || policyLoading || !!policyNotice"
             @tap="confirmingPolicies ? confirmPolicies() : signIn('wechat')"
           >
-            <image v-if="!confirmingPolicies" class="submit-icon" :src="loginArt + 'auth-wechat-white.svg'" mode="aspectFit" aria-hidden="true" />
+            <image v-if="!confirmingPolicies" class="submit-icon" :src="loginArt + 'auth-wechat-white.png'" mode="aspectFit" aria-hidden="true" />
             <text class="submit-label">{{ signingIn ? '正在处理…' : confirmingPolicies ? '同意并继续' : '微信一键登录' }}</text>
           </button>
 
@@ -106,7 +106,7 @@
           <template v-else>
             <text class="panel-hint">使用已绑定的手机号登录自戎贡耕</text>
             <view class="login-field">
-              <image class="field-icon" :src="loginArt + 'auth-phone-outline.svg'" mode="aspectFit" aria-hidden="true" />
+              <image class="field-icon" :src="loginArt + 'auth-phone-outline.png'" mode="aspectFit" aria-hidden="true" />
               <input
                 v-model="phone"
                 class="field-input"
@@ -119,7 +119,7 @@
               />
             </view>
             <view class="login-field">
-              <image class="field-icon" :src="loginArt + 'auth-benefit-shield.svg'" mode="aspectFit" aria-hidden="true" />
+              <image class="field-icon" :src="loginArt + 'auth-benefit-shield.png'" mode="aspectFit" aria-hidden="true" />
               <input
                 v-model="phoneCode"
                 class="field-input"
@@ -145,7 +145,7 @@
         <view v-else class="test-panel">
           <view class="test-heading">
             <view class="test-avatar">
-              <image class="test-avatar-icon" :src="loginArt + 'auth-user-outline.svg'" mode="aspectFit" aria-hidden="true" />
+              <image class="test-avatar-icon" :src="loginArt + 'auth-user-outline.png'" mode="aspectFit" aria-hidden="true" />
             </view>
             <view class="test-copy">
               <text class="test-title">{{ passcodeRequired ? '开发测试登录' : oneClickTestLogin ? '演练消费者' : '本地测试账号' }}</text>
@@ -153,7 +153,7 @@
             </view>
           </view>
           <view v-if="passcodeRequired" class="login-field">
-            <image class="field-icon" :src="loginArt + 'auth-benefit-shield.svg'" mode="aspectFit" aria-hidden="true" />
+            <image class="field-icon" :src="loginArt + 'auth-benefit-shield.png'" mode="aspectFit" aria-hidden="true" />
             <input
               v-model="previewPasscode"
               class="field-input"
@@ -169,7 +169,7 @@
           </view>
           <template v-else-if="!oneClickTestLogin">
             <view class="login-field">
-              <image class="field-icon" :src="loginArt + 'auth-user-outline.svg'" mode="aspectFit" aria-hidden="true" />
+              <image class="field-icon" :src="loginArt + 'auth-user-outline.png'" mode="aspectFit" aria-hidden="true" />
               <input
                 v-model="email"
                 class="field-input"
@@ -181,7 +181,7 @@
               />
             </view>
             <view class="login-field">
-              <image class="field-icon" :src="loginArt + 'auth-benefit-shield.svg'" mode="aspectFit" aria-hidden="true" />
+              <image class="field-icon" :src="loginArt + 'auth-benefit-shield.png'" mode="aspectFit" aria-hidden="true" />
               <input
                 v-model="password"
                 class="field-input"
@@ -214,11 +214,11 @@
       <!-- 本地预览/开发模式快捷入口（仅本地或显式开启的临时测试环境可见，不破坏主卡片双 Tab 视觉） -->
       <view v-if="testLoginAvailable && !confirmingPolicies && method !== 'test'" class="dev-entry">
         <button v-if="oneClickTestLogin && !passcodeRequired" class="dev-test-pill" :disabled="!!signingIn" @tap="signIn('test')">
-          <image class="dev-test-icon" :src="loginArt + 'auth-user-outline.svg'" mode="aspectFit" aria-hidden="true" />
+          <image class="dev-test-icon" :src="loginArt + 'auth-user-outline.png'" mode="aspectFit" aria-hidden="true" />
           <text>{{ signingIn === 'test' ? '正在登录测试账号…' : '一键测试登录（演练消费者）' }}</text>
         </button>
         <button v-else-if="passcodeRequired || remotePreviewTestLogin" class="dev-test-pill" :disabled="!!signingIn" @tap="setMethod('test')">
-          <image class="dev-test-icon" :src="loginArt + 'auth-user-outline.svg'" mode="aspectFit" aria-hidden="true" />
+          <image class="dev-test-icon" :src="loginArt + 'auth-user-outline.png'" mode="aspectFit" aria-hidden="true" />
           <text>开发测试登录（口令验证）</text>
         </button>
         <button v-else class="skip-login" :disabled="!!signingIn" @tap="setMethod('test')">使用本地测试账号登录</button>
@@ -271,9 +271,9 @@ onUnmounted(() => uni.offWindowResize?.(measureNav))
 // #endif
 
 const benefits = [
-  { icon: 'auth-benefit-leaf.svg', label: '本地直采' },
-  { icon: 'auth-benefit-truck.svg', label: '新鲜配送' },
-  { icon: 'auth-benefit-shield.svg', label: '品质保障' },
+  { icon: 'auth-benefit-leaf.png', label: '本地直采' },
+  { icon: 'auth-benefit-truck.png', label: '新鲜配送' },
+  { icon: 'auth-benefit-shield.png', label: '品质保障' },
 ]
 
 const previewMode = import.meta.env.VITE_STOREFRONT_PREVIEW === '1'

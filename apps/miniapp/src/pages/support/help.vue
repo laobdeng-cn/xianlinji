@@ -16,7 +16,7 @@
 
       <!-- 胶囊搜索栏 -->
       <view class="help-search">
-        <image class="search-icon" src="/static/storefront/icons/search-magnifier-gray.svg" mode="aspectFit" aria-hidden="true" />
+        <image class="search-icon" src="/static/storefront/icons/search-magnifier-gray.png" mode="aspectFit" aria-hidden="true" />
         <input
           v-model="draft"
           class="search-input"
@@ -63,14 +63,14 @@
             <image
               v-if="isDefault"
               class="support-title-icon"
-              src="/static/storefront/icons/search-flame-red.svg"
+              src="/static/storefront/icons/search-flame-red.png"
               mode="aspectFit"
               aria-hidden="true"
             />
             <text>{{ listTitle }}</text>
           </view>
           <button v-if="isDefault" class="support-link" @tap="nextQuestions">
-            <image class="refresh-svg" src="/static/storefront/icons/wallet-refresh-red.svg" mode="aspectFit" aria-hidden="true" />
+            <image class="refresh-svg" src="/static/storefront/icons/wallet-refresh-red.png" mode="aspectFit" aria-hidden="true" />
             <text>换一批</text>
           </button>
           <text v-else-if="query" class="support-muted">{{ questions.length }} 个问题</text>
@@ -118,7 +118,7 @@
       <!-- 卡片 4：联系客服 -->
       <view class="support-card help-contact">
         <view class="contact-badge" aria-hidden="true">
-          <image class="contact-headset-svg" src="/static/storefront/icons/as-headset-red.svg" mode="aspectFit" />
+          <image class="contact-headset-svg" src="/static/storefront/icons/as-headset-red.png" mode="aspectFit" />
         </view>
         <view class="contact-copy">
           <text class="contact-title">联系客服</text>
@@ -126,13 +126,13 @@
         </view>
         <!-- #ifdef MP-WEIXIN -->
         <button class="support-primary contact-btn" open-type="contact" session-from="consumer-help">
-          <image class="contact-chat-svg" src="/static/storefront/icons/help-chat-white.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="contact-chat-svg" src="/static/storefront/icons/help-chat-white.png" mode="aspectFit" aria-hidden="true" />
           <text>在线咨询</text>
         </button>
         <!-- #endif -->
         <!-- #ifndef MP-WEIXIN -->
         <button class="support-primary contact-btn" @tap="contactInWechat">
-          <image class="contact-chat-svg" src="/static/storefront/icons/help-chat-white.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="contact-chat-svg" src="/static/storefront/icons/help-chat-white.png" mode="aspectFit" aria-hidden="true" />
           <text>在线咨询</text>
         </button>
         <!-- #endif -->
@@ -258,36 +258,36 @@ function goBack() {
 
 const categoryIconMap: Record<HelpCategory, { idle: string; active: string }> = {
   shopping: {
-    idle: '/static/storefront/icons/help-cart-dark.svg',
-    active: '/static/storefront/icons/help-cart-red.svg',
+    idle: '/static/storefront/icons/help-cart-dark.png',
+    active: '/static/storefront/icons/help-cart-red.png',
   },
   delivery: {
-    idle: '/static/storefront/icons/help-truck-dark.svg',
-    active: '/static/storefront/icons/help-truck-red.svg',
+    idle: '/static/storefront/icons/help-truck-dark.png',
+    active: '/static/storefront/icons/help-truck-red.png',
   },
   refund: {
-    idle: '/static/storefront/icons/help-refund-dark.svg',
-    active: '/static/storefront/icons/as-refund-red.svg',
+    idle: '/static/storefront/icons/help-refund-dark.png',
+    active: '/static/storefront/icons/as-refund-red.png',
   },
   merchant: {
-    idle: '/static/storefront/icons/follow-store-gray.svg',
-    active: '/static/storefront/icons/follow-store-red.svg',
+    idle: '/static/storefront/icons/follow-store-gray.png',
+    active: '/static/storefront/icons/follow-store-red.png',
   },
   account: {
-    idle: '/static/storefront/icons/sec-shield-dark.svg',
-    active: '/static/storefront/icons/help-shield-red.svg',
+    idle: '/static/storefront/icons/sec-shield-dark.png',
+    active: '/static/storefront/icons/help-shield-red.png',
   },
   payment: {
-    idle: '/static/storefront/icons/inv-receipt-dark.svg',
-    active: '/static/storefront/icons/inv-receipt-red.svg',
+    idle: '/static/storefront/icons/inv-receipt-dark.png',
+    active: '/static/storefront/icons/inv-receipt-red.png',
   },
   offers: {
-    idle: '/static/storefront/icons/coupon-ticket-gray.svg',
-    active: '/static/storefront/icons/coupon-ticket-red.svg',
+    idle: '/static/storefront/icons/coupon-ticket-gray.png',
+    active: '/static/storefront/icons/coupon-ticket-red.png',
   },
   other: {
-    idle: '/static/storefront/icons/help-more-dark.svg',
-    active: '/static/storefront/icons/help-more-red.svg',
+    idle: '/static/storefront/icons/help-more-dark.png',
+    active: '/static/storefront/icons/help-more-red.png',
   },
 }
 

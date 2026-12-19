@@ -107,8 +107,13 @@ let whepFallbackTimer: ReturnType<typeof setTimeout> | undefined
 let attachedHlsUrl = ''
 let attachSeq = 0
 const chatScrollTop = ref(0)
-const studioTopPx = ref(14)
+const studioTopPx = ref(0)
 const studioRightPx = ref(12)
+const studioTopStyle = computed(() =>
+  studioTopPx.value > 0
+    ? { top: studioTopPx.value + 'px', right: studioRightPx.value + 'px' }
+    : { right: studioRightPx.value + 'px' },
+)
 const studioNoticesTopPx = ref(58)
 const keyboardHeight = ref(0)
 
@@ -718,7 +723,9 @@ function connectRoomWs() {
     }
     sock.onmessage = ev => { if (typeof ev.data === 'string') applyWsMessage(ev.data) }
     sock.onclose = () => {
-      if (pageActive) wsReconnectTimer = setTimeout(connectRoomWs, 3000)
+      if (pageActive && !memberLocked.value && detail.value?.status !== 'ended') {
+        wsReconnectTimer = setTimeout(connectRoomWs, 3000)
+      }
     }
     return
   }
@@ -732,7 +739,9 @@ function connectRoomWs() {
   })
   task.onMessage(res => { if (typeof res.data === 'string') applyWsMessage(res.data) })
   task.onClose(() => {
-    if (pageActive) wsReconnectTimer = setTimeout(connectRoomWs, 3000)
+    if (pageActive && !memberLocked.value && detail.value?.status !== 'ended') {
+      wsReconnectTimer = setTimeout(connectRoomWs, 3000)
+    }
   })
 }
 
@@ -746,9 +755,20 @@ async function load(refresh = false) {
     detail.value = loaded
     featuredProductId.value = loaded.featured_product_id
     streamOnline.value = Boolean(loaded.stream_online)
-    playbackHlsUrl.value = loaded.playback?.hls_url || ''
-    likeCount.value = Number(loaded.like_count ?? likeCount.value)
-    viewerCount.value = Number(loaded.viewer_count ?? viewerCount.value)
+    const nextHls = loaded.playback?.hls_url || ''
+    const nextBase = nextHls.split('?')[0]
+    const prevBase = playbackHlsUrl.value.split('?')[0]
+    if (!refresh || !playbackHlsUrl.value || nextBase !== prevBase) {
+      playbackHlsUrl.value = nextHls
+    }
+    const serverLikes = Number(loaded.like_count ?? 0)
+    likeCount.value = refresh ? Math.max(likeCount.value, serverLikes) : serverLikes
+    if (!refresh || (!webSocket && !wsTask)) {
+      viewerCount.value = Number(loaded.viewer_count ?? viewerCount.value)
+    }
+    if (loaded.status === 'ended') {
+      closeRoomWs()
+    }
     if (loaded.active_coupon !== undefined) activeCoupon.value = loaded.active_coupon
     const lockedByServer = Boolean(loaded.member_locked) && !preview.value
     memberLocked.value = lockedByServer
@@ -1154,6 +1174,7 @@ onShareTimeline(() => ({
         :muted="muted"
         :controls="false"
         :show-center-play-btn="false"
+        :enable-progress-gesture="false"
         object-fit="cover"
       />
       <!-- #endif -->
@@ -1202,7 +1223,7 @@ onShareTimeline(() => ({
     </view>
 
     <!-- 顶部极简主播栏（仿抖音电商直播顶栏，微信小程序自动避让胶囊） -->
-    <view class="studio-top" :style="{ top: studioTopPx + 'px', right: studioRightPx + 'px' }">
+    <view class="studio-top" :style="studioTopStyle">
       <view v-if="!cleanMode" class="host-capsule">
         <view class="host-avatar-ring" :class="{ online: streamOnline }">
           <image class="host-avatar" :src="cover || marketHero" mode="aspectFill" />
@@ -1223,14 +1244,14 @@ onShareTimeline(() => ({
         <button v-if="streamOnline && !cleanMode" class="circle-tool" aria-label="声音开关" @tap="toggleMute">
           <image
             class="tool-svg"
-            :src="muted ? '/static/storefront/icons/live-sound-off.svg' : '/static/storefront/icons/live-sound-on.svg'"
+            :src="muted ? '/static/storefront/icons/live-sound-off.png' : '/static/storefront/icons/live-sound-on.png'"
             mode="aspectFit"
             aria-hidden="true"
           />
           <view v-if="muted" class="mute-alert-dot" />
         </button>
         <button class="circle-tool" aria-label="退出直播间" @tap="goBack">
-          <image class="tool-svg" src="/static/storefront/icons/live-close-white.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="tool-svg" src="/static/storefront/icons/live-close-white.png" mode="aspectFit" aria-hidden="true" />
         </button>
       </view>
     </view>
@@ -1263,7 +1284,7 @@ onShareTimeline(() => ({
       <!-- 非侵入式静音微提示（靠左贴底，绝不遮挡画面中心） -->
       <view v-if="streamOnline && muted && showUnmuteHint" class="unmute-micro-row">
         <button class="unmute-micro-pill" @tap="toggleMute">
-          <image class="unmute-micro-svg" src="/static/storefront/icons/live-sound-on.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="unmute-micro-svg" src="/static/storefront/icons/live-sound-on.png" mode="aspectFit" aria-hidden="true" />
           <text>点击开启声音</text>
         </button>
       </view>
@@ -1325,7 +1346,7 @@ onShareTimeline(() => ({
           v-for="heart in floatingHearts"
           :key="heart.id"
           class="floating-heart"
-          src="/static/storefront/icons/live-heart-filled.svg"
+          src="/static/storefront/icons/live-heart-filled.png"
           mode="aspectFit"
           :style="{ right: (16 + heart.offset) + 'px' }"
         />
@@ -1337,22 +1358,22 @@ onShareTimeline(() => ({
           {{ isMuted ? '您已在本场直播中被禁言' : '说点什么…' }}
         </button>
         <button class="bag-dock-btn" aria-label="直播商品" @tap="showBagDrawer = true">
-          <image class="bag-dock-svg" src="/static/storefront/icons/live-bag-white.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="bag-dock-svg" src="/static/storefront/icons/live-bag-white.png" mode="aspectFit" aria-hidden="true" />
           <text class="bag-dock-count">{{ detail.products.length }}</text>
           <view v-if="featuredProduct && !showFeaturedCard" class="bag-dock-dot" />
         </button>
         <!-- #ifdef MP-WEIXIN -->
         <button class="dock-circle" open-type="share" aria-label="分享直播">
-          <image class="tool-svg" src="/static/storefront/icons/live-share-white.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="tool-svg" src="/static/storefront/icons/live-share-white.png" mode="aspectFit" aria-hidden="true" />
         </button>
         <!-- #endif -->
         <!-- #ifndef MP-WEIXIN -->
         <button class="dock-circle" aria-label="复制分享链接" @tap="copyShare">
-          <image class="tool-svg" src="/static/storefront/icons/live-share-white.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="tool-svg" src="/static/storefront/icons/live-share-white.png" mode="aspectFit" aria-hidden="true" />
         </button>
         <!-- #endif -->
         <button class="dock-heart" aria-label="点赞" @tap="tapLike">
-          <image class="dock-heart-svg" src="/static/storefront/icons/live-heart-filled.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="dock-heart-svg" src="/static/storefront/icons/live-heart-filled.png" mode="aspectFit" aria-hidden="true" />
           <text v-if="likeCount > 0" class="dock-heart-badge">{{ likeCount > 999 ? '999+' : likeCount }}</text>
         </button>
       </view>

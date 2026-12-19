@@ -832,6 +832,13 @@ export function submitConsumerOnboardingApp(appId: string) {
   )
 }
 
+export function deleteConsumerOnboardingDoc(appId: string, docId: string) {
+  return consumerRequest<void>(
+    'DELETE',
+    `/api/v1/consumer/merchant-onboarding/${encodeURIComponent(appId)}/documents/${encodeURIComponent(docId)}`,
+  )
+}
+
 export function uploadConsumerOnboardingDoc(
   appId: string,
   documentType: 'identity_proof' | 'agriculture_proof' | 'business_license',

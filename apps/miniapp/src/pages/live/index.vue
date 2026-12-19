@@ -42,7 +42,7 @@
           <view class="curated-head">
             <view class="curated-title-row">
               <view class="curated-pill">
-                <image class="curated-crown" src="/static/storefront/icons/live-crown-gold.svg" mode="aspectFit" aria-hidden="true" />
+                <image class="curated-crown" src="/static/storefront/icons/live-crown-gold.png" mode="aspectFit" aria-hidden="true" />
                 <text>严选专场</text>
               </view>
               <text class="curated-title">{{ selected.title }}</text>
@@ -108,7 +108,7 @@
           <view class="skeleton" style="height: 220rpx; border-radius: 16px;" />
         </view>
         <view v-else-if="!error" class="hall-card stage-empty">
-          <image class="empty-cam" src="/static/storefront/icons/live-cam-red.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="empty-cam" src="/static/storefront/icons/live-cam-red.png" mode="aspectFit" aria-hidden="true" />
           <text class="empty-text">该分类暂无精选专场</text>
         </view>
 
@@ -191,7 +191,7 @@
                 <view class="froom-top">
                   <text class="froom-title">{{ room.title }}</text>
                   <view class="froom-host">
-                    <image class="room-leaf" src="/static/storefront/icons/home-leaf-fresh.svg" mode="aspectFit" aria-hidden="true" />
+                    <image class="room-leaf" src="/static/storefront/icons/home-leaf-fresh.png" mode="aspectFit" aria-hidden="true" />
                     <text class="froom-store">{{ room.store_name }} · {{ idx % 2 === 0 ? '好评优选' : '产地直供' }}</text>
                   </view>
                 </view>
@@ -209,6 +209,10 @@
               </view>
             </view>
           </view>
+        </view>
+        <view v-if="error" class="hall-card hall-error" role="status">
+          <text class="error-text">场次暂时无法加载</text>
+          <button class="error-retry" @tap="load()">重试</button>
         </view>
       </template>
 
@@ -235,16 +239,16 @@
           <view class="stage-top-tools" @tap.stop>
             <!-- #ifdef MP-WEIXIN -->
             <button class="glass-circle" open-type="share" aria-label="分享直播">
-              <image class="glass-icon" src="/static/storefront/icons/live-share-white.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="glass-icon" src="/static/storefront/icons/live-share-white.png" mode="aspectFit" aria-hidden="true" />
             </button>
             <!-- #endif -->
             <!-- #ifndef MP-WEIXIN -->
             <button class="glass-circle" aria-label="复制直播链接" @tap="copyShareLink">
-              <image class="glass-icon" src="/static/storefront/icons/live-share-white.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="glass-icon" src="/static/storefront/icons/live-share-white.png" mode="aspectFit" aria-hidden="true" />
             </button>
             <!-- #endif -->
             <button class="glass-circle" aria-label="打开直播画面" @tap="openStage(selected)">
-              <image class="glass-icon" src="/static/storefront/icons/live-expand-white.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="glass-icon" src="/static/storefront/icons/live-expand-white.png" mode="aspectFit" aria-hidden="true" />
             </button>
           </view>
 
@@ -295,7 +299,7 @@
           <!-- 底部互动条 -->
           <view class="stage-controls">
             <button class="bag-btn" aria-label="直播商品" :disabled="selected.status !== 'live'" @tap="openShelf">
-              <image class="bag-icon" src="/static/storefront/icons/live-bag-red.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="bag-icon" src="/static/storefront/icons/live-bag-red.png" mode="aspectFit" aria-hidden="true" />
               <text v-if="products.length" class="bag-badge">{{ products.length > 99 ? '99+' : products.length }}</text>
             </button>
 
@@ -313,7 +317,7 @@
             >
               <image
                 class="heart-icon"
-                :src="likedIds.has(selected.id) ? '/static/storefront/icons/live-heart-filled.svg' : '/static/storefront/icons/live-heart-red.svg'"
+                :src="likedIds.has(selected.id) ? '/static/storefront/icons/live-heart-filled.png' : '/static/storefront/icons/live-heart-red.png'"
                 mode="aspectFit"
                 aria-hidden="true"
               />
@@ -327,7 +331,7 @@
         <view class="skeleton" style="height: 220rpx; border-radius: 16px;" />
       </view>
       <view v-else-if="!error" class="hall-card stage-empty">
-        <image class="empty-cam" src="/static/storefront/icons/live-cam-red.svg" mode="aspectFit" aria-hidden="true" />
+        <image class="empty-cam" src="/static/storefront/icons/live-cam-red.png" mode="aspectFit" aria-hidden="true" />
         <text class="empty-text">该分类暂无直播场次</text>
       </view>
 
@@ -379,7 +383,7 @@
             <view class="room-copy">
               <text class="room-title">{{ room.title }}</text>
               <view class="room-host">
-                <image class="room-leaf" src="/static/storefront/icons/home-leaf-fresh.svg" mode="aspectFit" aria-hidden="true" />
+                <image class="room-leaf" src="/static/storefront/icons/home-leaf-fresh.png" mode="aspectFit" aria-hidden="true" />
                 <text class="room-store">{{ room.store_name }}</text>
               </view>
             </view>
@@ -422,7 +426,7 @@
               :disabled="!!opening"
               @tap="openStage(room)"
             >
-              <image class="remind-bell" src="/static/storefront/icons/live-bell-red.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="remind-bell" src="/static/storefront/icons/live-bell-red.png" mode="aspectFit" aria-hidden="true" />
               <text>{{ demoReminders.has(room.id) ? '已标记' : '提醒我' }}</text>
             </button>
           </view>

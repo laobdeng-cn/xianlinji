@@ -4,7 +4,7 @@
     <template v-if="group.compact || !group.cards.length">
       <view class="card-head">
         <button class="shop-name" @tap="emit('action', 'detail')">
-          <image class="store-icon" src="/static/storefront/icons/pay-store.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="store-icon" src="/static/storefront/icons/pay-store.png" mode="aspectFit" aria-hidden="true" />
           <text class="shop-label">{{ group.cards.length > 1 ? group.primary.shop + ' 等' + group.cards.length + '家店' : group.primary.shop }}</text>
           <view class="chevron-right" aria-hidden="true" />
         </button>
@@ -44,7 +44,7 @@
       >
         <view class="card-head">
           <button class="shop-name" @tap="emit('store', card)">
-            <image class="store-icon" src="/static/storefront/icons/pay-store.svg" mode="aspectFit" aria-hidden="true" />
+            <image class="store-icon" src="/static/storefront/icons/pay-store.png" mode="aspectFit" aria-hidden="true" />
             <text class="shop-label">{{ card.shop }}</text>
             <view class="chevron-right" aria-hidden="true" />
           </button>
@@ -80,7 +80,7 @@
           </button>
 
           <button v-if="inlineRefund && card.banner" class="order-banner after-sale" @tap="emit('action', 'after-sale', card)">
-            <image class="banner-icon" src="/static/storefront/icons/mine-ord-refund.svg" mode="aspectFit" aria-hidden="true" />
+            <image class="banner-icon" src="/static/storefront/icons/mine-ord-refund.png" mode="aspectFit" aria-hidden="true" />
             <text class="banner-title">{{ card.banner.title }}</text>
             <view class="banner-sep" aria-hidden="true" />
             <text class="banner-text">{{ card.banner.body }}</text>
@@ -112,7 +112,7 @@
     >
       <image
         class="banner-icon"
-        :src="group.primary.banner.action === 'logistics' ? '/static/storefront/icons/mine-ord-recv.svg' : '/static/storefront/icons/mine-ord-refund.svg'"
+        :src="group.primary.banner.action === 'logistics' ? '/static/storefront/icons/mine-ord-recv.png' : '/static/storefront/icons/mine-ord-refund.png'"
         mode="aspectFit"
         aria-hidden="true"
       />

@@ -218,9 +218,14 @@ async function load() {
     const res = await fetchMerchantProducts({ status: statusParam, q: keyword.value, limit: 80 })
     products.value = res.items
   } catch (err) {
-    if (err instanceof MerchantApiError && (err.status === 401 || err.status === 403)) {
+    if (err instanceof MerchantApiError && err.status === 401) {
       clearMerchantSession()
       uni.redirectTo({ url: '/pages/merchant/login' })
+      return
+    }
+    if (err instanceof MerchantApiError && err.status === 403) {
+      uni.showToast({ title: err.message || '当前角色无权访问商品管理模块', icon: 'none', duration: 2400 })
+      setTimeout(() => uni.redirectTo({ url: '/pages/merchant/index' }), 900)
       return
     }
     uni.showToast({ title: err instanceof Error ? err.message : '加载商品失败', icon: 'none' })
@@ -386,11 +391,10 @@ onPullDownRefresh(async () => {
 .m-prod-page {
   min-height: 100vh;
   background: #f5f5f7;
-  padding-bottom: 32px;
+  padding-bottom: calc(32px + env(safe-area-inset-bottom, 0px));
 }
 .sticky-bar {
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: 10;
   background: #f5f5f7;
   padding: 8px 12px;

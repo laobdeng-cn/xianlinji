@@ -393,9 +393,14 @@ async function load() {
       orders.value = res.items
     }
   } catch (err) {
-    if (err instanceof MerchantApiError && (err.status === 401 || err.status === 403)) {
+    if (err instanceof MerchantApiError && err.status === 401) {
       clearMerchantSession()
       uni.redirectTo({ url: '/pages/merchant/login' })
+      return
+    }
+    if (err instanceof MerchantApiError && err.status === 403) {
+      uni.showToast({ title: err.message || '当前角色无权访问订单履约模块', icon: 'none', duration: 2400 })
+      setTimeout(() => uni.redirectTo({ url: '/pages/merchant/index' }), 900)
       return
     }
     uni.showToast({ title: err instanceof Error ? err.message : '加载订单失败', icon: 'none' })
@@ -615,7 +620,7 @@ onPullDownRefresh(async () => {
 .m-ord-page {
   min-height: 100vh;
   background: #f5f5f7;
-  padding-bottom: 32px;
+  padding-bottom: calc(32px + env(safe-area-inset-bottom, 0px));
 }
 .verify-card {
   margin: 10px 12px 8px;
@@ -719,6 +724,9 @@ onPullDownRefresh(async () => {
   color: #666666;
   font-size: 11.5px;
   font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .tab-pill.active {
   background: #dc2430;

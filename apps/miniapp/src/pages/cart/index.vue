@@ -30,7 +30,7 @@
     <view class="cart-body">
       <button v-if="!signedIn && items.length" class="cart-card login-banner" @tap="openLogin">
         <view class="login-left">
-          <image class="login-icon" src="/static/storefront/icons/pay-store.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="login-icon" src="/static/storefront/icons/pay-store.png" mode="aspectFit" aria-hidden="true" />
           <text class="login-copy">登录后查看配送报价与可用优惠</text>
         </view>
         <view class="login-cta">
@@ -59,7 +59,7 @@
 
       <!-- 空购物车状态 -->
       <view v-else-if="!items.length && !error" class="cart-card empty-card">
-        <image class="empty-icon" src="/static/storefront/icons/tab-cart.svg" mode="aspectFit" aria-hidden="true" />
+        <image class="empty-icon" src="/static/storefront/icons/tab-cart.png" mode="aspectFit" aria-hidden="true" />
         <text class="empty-title">购物车还是空的</text>
         <text class="empty-sub">快去挑选新鲜本地好农产吧</text>
         <button class="empty-btn" @tap="browse">去逛逛</button>
@@ -82,7 +82,7 @@
                 </view>
               </button>
               <button class="shop-link" :disabled="!group.shop" @tap="openStore(group.storeId)">
-                <image class="shop-store-icon" src="/static/storefront/icons/pay-store.svg" mode="aspectFit" aria-hidden="true" />
+                <image class="shop-store-icon" src="/static/storefront/icons/pay-store.png" mode="aspectFit" aria-hidden="true" />
                 <text class="shop-name">{{ group.name }}</text>
                 <text v-if="group.shop" class="shop-tag">已认证</text>
               </button>
@@ -295,7 +295,7 @@
           :class="{ 'cart-srv-cell--sep': idx > 0 }"
           @tap="showService(service)"
         >
-          <image class="cart-srv-icon" :src="'/static/storefront/icons/' + service.icon + '.svg'" mode="aspectFit" aria-hidden="true" />
+          <image class="cart-srv-icon" :src="'/static/storefront/icons/' + service.icon + '.png'" mode="aspectFit" aria-hidden="true" />
           <text class="cart-srv-text">{{ service.label }}</text>
         </button>
       </view>

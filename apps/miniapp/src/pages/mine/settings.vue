@@ -21,7 +21,7 @@
             mode="aspectFill"
             aria-hidden="true"
           />
-          <image v-else class="avatar-fallback" src="/static/storefront/icons/profile-user-dark.svg" mode="aspectFit" aria-hidden="true" />
+          <image v-else class="avatar-fallback" src="/static/storefront/icons/profile-user-dark.png" mode="aspectFit" aria-hidden="true" />
         </view>
         <view class="identity-copy">
           <view class="identity-top">
@@ -164,40 +164,40 @@ const sections: { key: string; title: string; items: SettingRow[] }[] = [
     key: 'security',
     title: '',
     items: [
-      { key: 'security', label: '账号与安全', icon: 'set-shield.svg', description: '手机号、密码与登录设备' },
+      { key: 'security', label: '账号与安全', icon: 'set-shield.png', description: '手机号、密码与登录设备' },
     ],
   },
   {
     key: 'notifications',
     title: '消息通知',
     items: [
-      { key: 'order', label: '订单状态通知', icon: 'set-bell.svg', description: '付款、发货、收货与售后' },
-      { key: 'live', label: '直播提醒', icon: 'set-video.svg', description: '已关注店铺的开播消息' },
-      { key: 'offers', label: '活动与优惠', icon: 'set-megaphone.svg', description: '站内促销活动' },
-      { key: 'system', label: '系统消息', icon: 'set-chat.svg', description: '站内公告与服务通知' },
+      { key: 'order', label: '订单状态通知', icon: 'set-bell.png', description: '付款、发货、收货与售后' },
+      { key: 'live', label: '直播提醒', icon: 'set-video.png', description: '已关注店铺的开播消息' },
+      { key: 'offers', label: '活动与优惠', icon: 'set-megaphone.png', description: '站内促销活动' },
+      { key: 'system', label: '系统消息', icon: 'set-chat.png', description: '站内公告与服务通知' },
     ],
   },
   {
     key: 'general',
     title: '通用设置',
     items: [
-      { key: 'cache', label: '清除缓存', icon: 'set-broom.svg' },
-      { key: 'orderBadges', label: '订单角标', icon: 'set-clipboard.svg' },
+      { key: 'cache', label: '清除缓存', icon: 'set-broom.png' },
+      { key: 'orderBadges', label: '订单角标', icon: 'set-clipboard.png' },
       { key: 'font', label: '字体大小', icon: '' },
-      { key: 'theme', label: '深色模式', icon: 'set-moon.svg' },
-      { key: 'video', label: '视频播放设置', icon: 'set-play.svg' },
-      { key: 'images', label: '移动网络下自动加载图片', icon: 'set-wifi.svg' },
+      { key: 'theme', label: '深色模式', icon: 'set-moon.png' },
+      { key: 'video', label: '视频播放设置', icon: 'set-play.png' },
+      { key: 'images', label: '移动网络下自动加载图片', icon: 'set-wifi.png' },
     ],
   },
   {
     key: 'support',
     title: '关于与支持',
     items: [
-      { key: 'about', label: '关于自戎贡耕', icon: 'set-info.svg' },
-      { key: 'feedback', label: '意见反馈', icon: 'profile-bio-dark.svg' },
-      { key: 'contact', label: '联系客服', icon: 'set-headset.svg' },
-      { key: 'privacy', label: '隐私政策', icon: 'set-shield.svg' },
-      { key: 'terms', label: '用户协议', icon: 'set-clipboard.svg' },
+      { key: 'about', label: '关于自戎贡耕', icon: 'set-info.png' },
+      { key: 'feedback', label: '意见反馈', icon: 'profile-bio-dark.png' },
+      { key: 'contact', label: '联系客服', icon: 'set-headset.png' },
+      { key: 'privacy', label: '隐私政策', icon: 'set-shield.png' },
+      { key: 'terms', label: '用户协议', icon: 'set-clipboard.png' },
     ],
   },
 ]

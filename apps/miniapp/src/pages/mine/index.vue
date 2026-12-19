@@ -9,11 +9,11 @@
             :aria-label="activityCount ? '消息通知，' + activityCount + '条未读' : '消息通知'"
             @tap="openActivity"
           >
-            <image class="tool-icon" src="/static/storefront/icons/mine-bell-dark.svg" mode="aspectFit" aria-hidden="true" />
+            <image class="tool-icon" src="/static/storefront/icons/mine-bell-dark.png" mode="aspectFit" aria-hidden="true" />
             <text v-if="activityCount" class="red-badge tool-badge">{{ badgeText(activityCount) }}</text>
           </button>
           <button class="tool-btn" aria-label="账户设置" @tap="openSettings">
-            <image class="tool-icon" src="/static/storefront/icons/mine-gear-dark.svg" mode="aspectFit" aria-hidden="true" />
+            <image class="tool-icon" src="/static/storefront/icons/mine-gear-dark.png" mode="aspectFit" aria-hidden="true" />
           </button>
         </view>
       </view>
@@ -27,7 +27,7 @@
             mode="aspectFill"
             aria-hidden="true"
           />
-          <image v-else class="avatar-fallback" src="/static/storefront/icons/tab-mine.svg" mode="aspectFit" aria-hidden="true" />
+          <image v-else class="avatar-fallback" src="/static/storefront/icons/tab-mine.png" mode="aspectFit" aria-hidden="true" />
         </button>
 
         <view class="profile-info" @tap="profileAction">
@@ -54,7 +54,7 @@
       <!-- 黑金会员横卡 -->
       <view class="member-card" @tap="showMembership">
         <view class="member-left">
-          <image class="member-crown" src="/static/storefront/icons/home-perk-crown.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="member-crown" src="/static/storefront/icons/home-perk-crown.png" mode="aspectFit" aria-hidden="true" />
           <view class="member-copy">
             <text class="member-title">{{ memberBannerTitle }}</text>
             <text class="member-sub">{{ memberBannerSub }}</text>
@@ -87,7 +87,7 @@
             @tap="openOrders(shortcut.key)"
           >
             <view class="order-icon-box">
-              <image class="order-icon" :src="'/static/storefront/icons/' + shortcut.icon + '.svg'" mode="aspectFit" aria-hidden="true" />
+              <image class="order-icon" :src="'/static/storefront/icons/' + shortcut.icon + '.png'" mode="aspectFit" aria-hidden="true" />
               <text v-if="orderCounts[shortcut.key]" class="red-badge order-badge">{{ badgeText(orderCounts[shortcut.key]) }}</text>
             </view>
             <text class="order-label">{{ shortcut.label }}</text>
@@ -104,7 +104,7 @@
           :class="{ 'benefit-cell--sep': idx > 0 }"
           @tap="openBenefit(benefit.key)"
         >
-          <image class="benefit-icon" :src="'/static/storefront/icons/' + benefit.icon + '.svg'" mode="aspectFit" aria-hidden="true" />
+          <image class="benefit-icon" :src="'/static/storefront/icons/' + benefit.icon + '.png'" mode="aspectFit" aria-hidden="true" />
           <view class="benefit-copy">
             <text class="benefit-title">{{ benefit.label }}</text>
             <view class="benefit-sub-row">
@@ -142,17 +142,17 @@
           <template v-for="service in services" :key="service.key">
             <!-- #ifdef MP-WEIXIN -->
             <button v-if="service.key === 'contact'" class="service-cell" open-type="contact">
-              <image class="service-icon" :src="'/static/storefront/icons/' + service.icon + '.svg'" mode="aspectFit" aria-hidden="true" />
+              <image class="service-icon" :src="'/static/storefront/icons/' + service.icon + '.png'" mode="aspectFit" aria-hidden="true" />
               <text class="service-label">{{ service.label }}</text>
             </button>
             <button v-else class="service-cell" @tap="openService(service.key)">
-              <image class="service-icon" :src="'/static/storefront/icons/' + service.icon + '.svg'" mode="aspectFit" aria-hidden="true" />
+              <image class="service-icon" :src="'/static/storefront/icons/' + service.icon + '.png'" mode="aspectFit" aria-hidden="true" />
               <text class="service-label">{{ service.label }}</text>
             </button>
             <!-- #endif -->
             <!-- #ifndef MP-WEIXIN -->
             <button class="service-cell" @tap="openService(service.key)">
-              <image class="service-icon" :src="'/static/storefront/icons/' + service.icon + '.svg'" mode="aspectFit" aria-hidden="true" />
+              <image class="service-icon" :src="'/static/storefront/icons/' + service.icon + '.png'" mode="aspectFit" aria-hidden="true" />
               <text class="service-label">{{ service.label }}</text>
             </button>
             <!-- #endif -->
@@ -469,7 +469,7 @@ function profileAction() {
   uni.navigateTo({ url: '/pages/mine/profile' })
 }
 function openSettings() { uni.navigateTo({ url: '/pages/mine/settings' }) }
-function showMembership() { return goProtected('/pages/mine/membership') }
+function showMembership() { return uni.navigateTo({ url: '/pages/mine/membership' }) }
 function openBenefit(key: Benefit) {
   if (key === 'wallet') return goProtected('/pages/club/wallet?tab=wallet')
   if (key === 'coupons') return uni.navigateTo({ url: couponWalletUrl })

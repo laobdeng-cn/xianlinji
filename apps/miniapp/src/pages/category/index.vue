@@ -33,7 +33,7 @@
           :class="{ 'cat-srv-cell--sep': idx > 0 }"
           @tap="showService(service)"
         >
-          <image class="cat-srv-icon" :src="'/static/storefront/icons/' + service.icon + '.svg'" mode="aspectFit" aria-hidden="true" />
+          <image class="cat-srv-icon" :src="'/static/storefront/icons/' + service.icon + '.png'" mode="aspectFit" aria-hidden="true" />
           <text class="cat-srv-text">{{ service.label }}</text>
         </button>
       </view>

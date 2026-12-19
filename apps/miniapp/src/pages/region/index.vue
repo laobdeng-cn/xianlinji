@@ -13,7 +13,7 @@
 
       <view class="search-wrap">
         <view class="region-search">
-          <image class="search-icon" src="/static/storefront/icons/search.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="search-icon" src="/static/storefront/icons/search.png" mode="aspectFit" aria-hidden="true" />
           <input
             v-model="filter"
             class="region-input"
@@ -33,7 +33,7 @@
       <view class="reg-card current-card">
         <view class="current-top">
           <view class="current-heading">
-            <image class="pin-icon" src="/static/storefront/icons/region-pin-red.svg" mode="aspectFit" aria-hidden="true" />
+            <image class="pin-icon" src="/static/storefront/icons/region-pin-red.png" mode="aspectFit" aria-hidden="true" />
             <text class="current-title">当前浏览地区</text>
           </view>
           <text class="current-label" :class="{ empty: !currentLabel }">{{ currentDisplay || '尚未选择地区' }}</text>
@@ -93,7 +93,7 @@
 
           <view v-if="common.length" class="quick-group">
             <view class="quick-label">
-              <image class="quick-icon" src="/static/storefront/icons/region-clock-gray.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="quick-icon" src="/static/storefront/icons/region-clock-gray.png" mode="aspectFit" aria-hidden="true" />
               <text class="quick-label-text">常用地区</text>
             </view>
             <view class="region-chips">
@@ -112,7 +112,7 @@
 
           <view v-if="popular.length" class="quick-group" :class="{ 'quick-group--spaced': common.length }">
             <view class="quick-label">
-              <image class="quick-icon" src="/static/storefront/icons/region-flame-red.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="quick-icon" src="/static/storefront/icons/region-flame-red.png" mode="aspectFit" aria-hidden="true" />
               <text class="quick-label-text">热门城市</text>
             </view>
             <view class="region-chips">
@@ -134,7 +134,7 @@
           <view class="cascade-head">
             <text class="card-title">省市区县选择</text>
             <view class="breadcrumb">
-              <image class="crumb-pin" src="/static/storefront/icons/region-pin-red.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="crumb-pin" src="/static/storefront/icons/region-pin-red.png" mode="aspectFit" aria-hidden="true" />
               <text class="crumb-text">{{ breadcrumbs || '请选择省、市、区县' }}</text>
             </view>
           </view>

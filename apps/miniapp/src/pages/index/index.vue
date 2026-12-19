@@ -5,7 +5,7 @@
       <view class="home-nav-row" :style="{ minHeight: navHeight + 'px', paddingRight: capsuleSpace + 'px' }">
         <view class="brand-lockup">
           <text class="brand-title">自戎贡耕</text>
-          <image class="brand-leaf" src="/static/storefront/icons/home-leaf-fresh.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="brand-leaf" src="/static/storefront/icons/home-leaf-fresh.png" mode="aspectFit" aria-hidden="true" />
         </view>
         <button class="region-pill" :aria-label="browsePreference ? '选择地区 ' + browseRegion : '选择地区'" @tap="openRegion">
           <MarketIcon name="pin" :size="24" />
@@ -75,10 +75,12 @@
       <!-- 私域会员邀请制入口横幅 -->
       <button class="private-club-strip" @tap="openPrivateMembership">
         <view class="private-club-left">
-          <text class="private-club-tag">会员邀请制</text>
-          <text class="private-club-copy">{{ clubBannerCopy }}</text>
+          <text class="private-club-tag">{{ isActiveMember ? '私域会员' : '会员邀请制' }}</text>
+          <text class="private-club-copy">
+            {{ isActiveMember ? '已开通私域会员 · 专属邀请函与直播下单权益已解锁' : clubBannerCopy }}
+          </text>
         </view>
-        <text class="private-club-cta">去开通 ›</text>
+        <text class="private-club-cta">{{ isActiveMember ? '我的邀请函 ›' : '去开通 ›' }}</text>
       </button>
 
       <!-- 2x5 分类宫格白卡 -->
@@ -86,13 +88,13 @@
         <view class="cat-grid">
           <button v-for="entry in regionalCategories" :key="entry.id" class="cat-item" @tap="goCategory(entry.id)">
             <view class="cat-icon-box">
-              <image class="cat-svg" src="/static/storefront/icons/home-leaf-fresh.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="cat-svg" src="/static/storefront/icons/home-leaf-fresh.png" mode="aspectFit" aria-hidden="true" />
             </view>
             <text class="cat-name">{{ entry.name }}</text>
           </button>
           <button class="cat-item" @tap="goCategory()">
             <view class="cat-icon-box">
-              <image class="cat-svg" src="/static/storefront/icons/home-all-red.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="cat-svg" src="/static/storefront/icons/home-all-red.png" mode="aspectFit" aria-hidden="true" />
             </view>
             <text class="cat-name">全部分类</text>
           </button>
@@ -105,14 +107,14 @@
               <image
                 v-if="category.icon === 'gift'"
                 class="cat-svg"
-                src="/static/storefront/icons/home-help-heart.svg"
+                src="/static/storefront/icons/home-help-heart.png"
                 mode="aspectFit"
                 aria-hidden="true"
               />
               <image
                 v-else-if="category.icon === 'all'"
                 class="cat-svg"
-                src="/static/storefront/icons/home-all-red.svg"
+                src="/static/storefront/icons/home-all-red.png"
                 mode="aspectFit"
                 aria-hidden="true"
               />
@@ -139,7 +141,7 @@
           :class="{ 'service-cell--sep': idx > 0 }"
           @tap="showService(service)"
         >
-          <image class="service-icon" :src="'/static/storefront/icons/' + service.icon + '.svg'" mode="aspectFit" aria-hidden="true" />
+          <image class="service-icon" :src="'/static/storefront/icons/' + service.icon + '.png'" mode="aspectFit" aria-hidden="true" />
           <text class="service-label">{{ service.name }}</text>
         </button>
       </view>
@@ -165,7 +167,7 @@
             </view>
             <text class="perk-sub">会员与账户服务</text>
           </view>
-          <image class="perk-img perk-img--crown" src="/static/storefront/icons/home-perk-crown.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="perk-img perk-img--crown" src="/static/storefront/icons/home-perk-crown.png" mode="aspectFit" aria-hidden="true" />
         </button>
       </view>
 
@@ -416,6 +418,7 @@ import { addToCart, cartCount } from '@/services/cart'
 import { couponCenterUrl } from '@/services/coupons-ui'
 import { fetchLiveSessions, type LiveSession } from '@/services/live'
 import { isLoggedIn } from '@/services/consumer'
+import { fetchMembership } from '@/services/membership'
 import { fetchPresaleCalendar, togglePresaleReminder, type PresaleItem } from '@/services/gifts-presale'
 import { marketHero, orderPreviewProducts, storefrontCover, storefrontPhotos } from '@/services/storefront-media'
 
@@ -517,6 +520,19 @@ const shownHotSearches = computed(() =>
 const clubBannerCopy = computed(() =>
   homeConfig.value?.club_banner_copy || '凭邀请码立即开通 · 解锁直播与下单，赠积分与无门槛礼券',
 )
+const isActiveMember = ref(false)
+async function refreshMemberFlag() {
+  if (!isLoggedIn()) {
+    isActiveMember.value = false
+    return
+  }
+  try {
+    const info = await fetchMembership()
+    isActiveMember.value = info?.status === 'active'
+  } catch {
+    isActiveMember.value = false
+  }
+}
 const shownCampaigns = computed<HeroSlide[]>(() => {
   const cmsBanners = homeConfig.value?.banners || []
   if (cmsBanners.length) {
@@ -730,7 +746,7 @@ function openHeroSlide(slide: HeroSlide) {
 
 function goCategory(id = '', query = '') {
   const params = id ? '?categoryId=' + encodeURIComponent(id) : query ? '?keyword=' + encodeURIComponent(query) : ''
-  uni.navigateTo({ url: '/pages/category/index' + params })
+  uni.redirectTo({ url: '/pages/category/index' + params })
 }
 
 function openCategory(shortcut: CategoryShortcut) {
@@ -743,8 +759,8 @@ function showService(service: typeof services[number]) {
   uni.showModal({ title: service.name, content: service.note, showCancel: false })
 }
 
-function goLive() { uni.navigateTo({ url: '/pages/live/index' }) }
-function goNearby() { uni.reLaunch({ url: '/pages/nearby/index' }) }
+function goLive() { uni.redirectTo({ url: '/pages/live/index' }) }
+function goNearby() { uni.navigateTo({ url: '/pages/nearby/index' }) }
 function goMine() { uni.reLaunch({ url: '/pages/mine/index' }) }
 function openCouponCenter() { uni.navigateTo({ url: couponCenterUrl }) }
 function openProduct(id: string) { uni.navigateTo({ url: '/pages/product/detail?id=' + encodeURIComponent(id) }) }
@@ -772,6 +788,7 @@ function openLiveCard(card: LiveCard) {
 onLoad(load)
 onShow(() => {
   refreshCartCount()
+  void refreshMemberFlag()
   const next = readBrowseRegion()
   if (regionKey(next) !== regionKey(browsePreference.value)) {
     browsePreference.value = next

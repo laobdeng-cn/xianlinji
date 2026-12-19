@@ -49,11 +49,11 @@ watch(() => props.cartBadge, (next, prev) => {
 })
 
 function tabIcon(key: string, active: boolean) {
-  if (key === 'home') return active ? '/static/storefront/icons/tab-home-active.svg' : '/static/storefront/icons/tab-home.svg'
-  if (key === 'category') return active ? '/static/storefront/icons/tab-category-active.svg' : '/static/storefront/icons/tab-category.svg'
-  if (key === 'live') return active ? '/static/storefront/icons/tab-live-active.svg' : '/static/storefront/icons/tab-live.svg'
-  if (key === 'cart') return active ? '/static/storefront/icons/tab-cart-active.svg' : '/static/storefront/icons/tab-cart.svg'
-  return active ? '/static/storefront/icons/tab-mine-active.svg' : '/static/storefront/icons/tab-mine.svg'
+  if (key === 'home') return active ? '/static/storefront/icons/tab-home-active.png' : '/static/storefront/icons/tab-home.png'
+  if (key === 'category') return active ? '/static/storefront/icons/tab-category-active.png' : '/static/storefront/icons/tab-category.png'
+  if (key === 'live') return active ? '/static/storefront/icons/tab-live-active.png' : '/static/storefront/icons/tab-live.png'
+  if (key === 'cart') return active ? '/static/storefront/icons/tab-cart-active.png' : '/static/storefront/icons/tab-cart.png'
+  return active ? '/static/storefront/icons/tab-mine-active.png' : '/static/storefront/icons/tab-mine.png'
 }
 
 function go(url: string, key: string) {

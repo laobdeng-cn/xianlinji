@@ -202,7 +202,8 @@ import {
 } from '@/services/merchant'
 
 const activeTab = ref<'staff' | 'alerts'>('staff')
-const currentRole = ref('owner')
+const loading = ref(true)
+const currentRole = ref('')
 const staffData = ref<MerchantStaffOverview | null>(null)
 const alerts = ref<MerchantAlertPrefs | null>(null)
 
@@ -222,6 +223,7 @@ async function loadAll() {
     uni.redirectTo({ url: '/pages/merchant/login' })
     return
   }
+  loading.value = true
   try {
     const [ov, alertRes] = await Promise.all([fetchMerchantOverview(), fetchMerchantAlerts()])
     currentRole.value = ov.role || 'owner'
@@ -230,16 +232,21 @@ async function loadAll() {
       staffData.value = await fetchMerchantStaff()
     } else {
       staffData.value = null
+      activeTab.value = 'alerts'
     }
   } catch (err) {
-    if (err instanceof MerchantApiError && (err.status === 401 || err.status === 403)) {
-      if (err.status === 401) {
-        clearMerchantSession()
-        uni.redirectTo({ url: '/pages/merchant/login' })
-      }
+    if (err instanceof MerchantApiError && err.status === 401) {
+      clearMerchantSession()
+      uni.redirectTo({ url: '/pages/merchant/login' })
+      return
+    }
+    if (err instanceof MerchantApiError && err.status === 403) {
+      uni.showToast({ title: err.message || '当前角色无权查看员工管理', icon: 'none' })
       return
     }
     uni.showToast({ title: err instanceof Error ? err.message : '加载失败', icon: 'none' })
+  } finally {
+    loading.value = false
   }
 }
 
@@ -377,7 +384,7 @@ onPullDownRefresh(async () => {
 .m-staff-page {
   min-height: 100vh;
   background: #f5f5f7;
-  padding-bottom: 36px;
+  padding-bottom: calc(36px + env(safe-area-inset-bottom, 0px));
 }
 .m-body {
   padding: 12px 14px;

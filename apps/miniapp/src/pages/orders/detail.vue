@@ -27,7 +27,7 @@
     <view v-else-if="error && !order" class="detail-content">
       <view class="error-panel surface-card" role="status">
         <view class="hero-symbol">
-          <image class="hero-svg" src="/static/storefront/icons/as-refund-red.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="hero-svg" src="/static/storefront/icons/as-refund-red.png" mode="aspectFit" aria-hidden="true" />
         </view>
         <text class="error-title">{{ needsLogin ? '登录后查看订单' : inactiveLink ? '订单链接已失效' : '暂时无法获取订单' }}</text>
         <text class="error-message">{{ error }}</text>
@@ -123,7 +123,7 @@
         </view>
       </view>
       <button v-else class="address-panel surface-card" aria-label="查看收货信息" @tap="showAddress">
-        <image class="addr-pin" src="/static/storefront/icons/region-pin-red.svg" mode="aspectFit" aria-hidden="true" />
+        <image class="addr-pin" src="/static/storefront/icons/region-pin-red.png" mode="aspectFit" aria-hidden="true" />
         <view class="address-info">
           <view class="address-head">
             <text class="addr-name">{{ order.recipient_name }}</text>
@@ -139,7 +139,7 @@
       <view v-for="store in order.stores" :key="store.id" class="store-card surface-card">
         <view class="store-header">
           <view class="store-title">
-            <image class="store-icon" src="/static/storefront/icons/pay-store.svg" mode="aspectFit" aria-hidden="true" />
+            <image class="store-icon" src="/static/storefront/icons/pay-store.png" mode="aspectFit" aria-hidden="true" />
             <text class="store-name">{{ store.store_name }}</text>
             <view class="chevron-right chevron-right--sm" aria-hidden="true" />
           </view>
@@ -184,11 +184,11 @@
         </view>
 
         <view v-if="store.delivery_slot" class="local-delivery">
-          <image class="clock-icon" src="/static/storefront/icons/region-clock-gray.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="clock-icon" src="/static/storefront/icons/region-clock-gray.png" mode="aspectFit" aria-hidden="true" />
           <text>预约配送 {{ deliveryWindowLabel(store.delivery_slot) }} · 北京时间</text>
         </view>
         <view v-if="store.receipt_due_at && store.status === 'shipped'" class="local-delivery">
-          <image class="clock-icon" src="/static/storefront/icons/region-clock-gray.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="clock-icon" src="/static/storefront/icons/region-clock-gray.png" mode="aspectFit" aria-hidden="true" />
           <text>{{ store.after_sale_options.in_progress ? '售后处理中，已暂停自动收货' : '预计自动收货 ' + time(store.receipt_due_at) }}</text>
         </view>
 
@@ -486,12 +486,12 @@ const hero = computed(() => {
 })
 
 const heroSvg = computed(() => {
-  if (hero.value.icon === 'truck') return '/static/storefront/icons/auth-benefit-truck.svg'
-  if (hero.value.icon === 'shield') return '/static/storefront/icons/auth-benefit-shield.svg'
-  if (hero.value.icon === 'store') return '/static/storefront/icons/pay-store.svg'
-  if (hero.value.icon === 'clock') return '/static/storefront/icons/region-clock-gray.svg'
-  if (hero.value.icon === 'doc') return '/static/storefront/icons/as-doc-red.svg'
-  return '/static/storefront/icons/as-refund-red.svg'
+  if (hero.value.icon === 'truck') return '/static/storefront/icons/auth-benefit-truck.png'
+  if (hero.value.icon === 'shield') return '/static/storefront/icons/auth-benefit-shield.png'
+  if (hero.value.icon === 'store') return '/static/storefront/icons/pay-store.png'
+  if (hero.value.icon === 'clock') return '/static/storefront/icons/region-clock-gray.png'
+  if (hero.value.icon === 'doc') return '/static/storefront/icons/as-doc-red.png'
+  return '/static/storefront/icons/as-refund-red.png'
 })
 
 const transitEvents = ['picked_up', 'in_transit', 'out_for_delivery', 'delivery_attempted']

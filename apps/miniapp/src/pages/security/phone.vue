@@ -19,7 +19,7 @@
           <view class="security-emblem-core">
             <image
               class="hero-icon-svg"
-              :src="stage === 'verify' ? '/static/storefront/icons/sec-shield-hero.svg' : '/static/storefront/icons/sec-phone-red.svg'"
+              :src="stage === 'verify' ? '/static/storefront/icons/sec-shield-hero.png' : '/static/storefront/icons/sec-phone-red.png'"
               mode="aspectFit"
             />
           </view>
@@ -43,11 +43,11 @@
       <!-- 验证码表单卡片 -->
       <view v-if="stage === 'verify' || stage === 'new'" class="phone-card phone-form">
         <view v-if="stage === 'verify'" class="phone-field readonly">
-          <image class="field-icon" src="/static/storefront/icons/sec-phone-red.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="field-icon" src="/static/storefront/icons/sec-phone-red.png" mode="aspectFit" aria-hidden="true" />
           <text class="readonly-phone" aria-label="当前绑定手机号">{{ original }}</text>
         </view>
         <view v-else class="phone-field">
-          <image class="field-icon" src="/static/storefront/icons/sec-phone-red.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="field-icon" src="/static/storefront/icons/sec-phone-red.png" mode="aspectFit" aria-hidden="true" />
           <input
             v-model="draft"
             class="phone-input"
@@ -62,7 +62,7 @@
         </view>
 
         <view class="phone-field code-field">
-          <image class="field-icon" src="/static/storefront/icons/sec-shield-dark.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="field-icon" src="/static/storefront/icons/sec-shield-dark.png" mode="aspectFit" aria-hidden="true" />
           <input
             v-model="digits"
             class="phone-input"

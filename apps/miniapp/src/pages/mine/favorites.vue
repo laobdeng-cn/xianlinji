@@ -88,7 +88,7 @@
               :aria-label="'取消收藏 ' + item.title"
               @tap.stop="removeOne(item.id)"
             >
-              <image class="heart-icon" src="/static/storefront/icons/fav-heart-red.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="heart-icon" src="/static/storefront/icons/fav-heart-red.png" mode="aspectFit" aria-hidden="true" />
             </button>
           </view>
 
@@ -110,7 +110,7 @@
                 :aria-label="'加入购物车 ' + item.title"
                 @tap.stop="addFavorite(item)"
               >
-                <image class="cart-icon" src="/static/storefront/icons/fav-cart-white.svg" mode="aspectFit" aria-hidden="true" />
+                <image class="cart-icon" src="/static/storefront/icons/fav-cart-white.png" mode="aspectFit" aria-hidden="true" />
               </button>
             </view>
           </view>
@@ -120,7 +120,7 @@
       <!-- 空态 / 加载态 / 未登录态 -->
       <view v-else class="fav-empty" role="status">
         <view class="empty-circle" aria-hidden="true">
-          <image class="empty-icon" src="/static/storefront/icons/fav-star-gray.svg" mode="aspectFit" />
+          <image class="empty-icon" src="/static/storefront/icons/fav-star-gray.png" mode="aspectFit" />
         </view>
         <text class="empty-title">
           {{ busy ? '正在加载收藏…' : error || (signedIn || previewing ? '暂无符合条件的收藏' : '登录后查看商品收藏') }}

@@ -26,6 +26,25 @@
         </button>
       </view>
 
+      <!-- 已关联入驻申请但尚未开通/审核中 -->
+      <view v-else-if="portalStatus?.linked && !portalStatus.can_enter" class="card quick-enter-card">
+        <view class="quick-head">
+          <text class="quick-tag">{{ portalStatus.status === 'suspended' ? '账号受限' : '入驻审核中' }}</text>
+          <text class="quick-role">{{ roleLabel(portalStatus.role) }}</text>
+        </view>
+        <text class="quick-name">{{ portalStatus.business_name || '合作农户入驻申请' }}</text>
+        <text class="quick-meta">
+          {{
+            portalStatus.status === 'suspended'
+              ? '当前商家账号已暂停使用，请联系平台运营专员核实。'
+              : portalStatus.qualification_status === 'approved'
+                ? '资质已审核通过，等待平台完成正式开通后即可一键进入。'
+                : '资质材料正在审核或待补充，可前往入驻进度页查看详情。'
+          }}
+        </text>
+        <button class="primary-btn" @tap="openOnboarding">查看入驻与审核进度</button>
+      </view>
+
       <!-- 商家账号密码登录 / 员工邀请码绑定 -->
       <view class="card form-card">
         <view class="mode-tabs">
@@ -242,7 +261,7 @@ onShow(() => {
 .m-login-page {
   min-height: 100vh;
   background: #f5f5f7;
-  padding-bottom: 32px;
+  padding-bottom: calc(32px + env(safe-area-inset-bottom, 0px));
 }
 .m-login-body {
   padding: 12px 14px;

@@ -16,6 +16,7 @@ defineEmits<{ (event: 'update:value', value: number): void }>()
 <style scoped>
 .review-stars { display:inline-flex; align-items:center; flex:none; gap:var(--review-star-gap,3px); white-space:nowrap; }
 .star { display:grid; place-items:center; margin:0; padding:0; border:0; background:transparent; color:#c7d0c8; font-size:var(--review-star-size,18px); line-height:1.15; }
+.star::after { border:0; }
 .star.filled { color:#f5aa0b; }
 .interactive .star { min-width:var(--review-star-target,36px); min-height:42px; }
 .interactive .star[disabled] { opacity:.72; background:transparent; }

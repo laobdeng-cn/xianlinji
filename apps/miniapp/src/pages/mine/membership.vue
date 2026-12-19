@@ -38,20 +38,20 @@
             </view>
             <view class="guest-perk-item">
               <text class="guest-perk-kicker">04 · 专属服务</text>
-              <text class="guest-perk-name">1v1 会员管家</text>
-              <text class="guest-perk-desc">礼盒定制、售后跟进与应季鲜货优先预留</text>
+              <text class="guest-perk-name">鲜货预留与售后</text>
+              <text class="guest-perk-desc">礼盒定制、售后优先跟进与应季鲜货优先预留</text>
             </view>
           </view>
         </view>
 
         <view class="mem-card guest-faq-card">
           <text class="guest-faq-title">如何获得邀请码？</text>
-          <text class="guest-faq-copy">自戎贡耕仅面向受邀会员开放下单与直播服务。您可以向已入会的亲友索取个人专属邀请码，或联系官方会员管家领取体验名额。</text>
+          <text class="guest-faq-copy">自戎贡耕仅面向受邀会员开放下单与直播服务。您可以向已入会的亲友索取个人专属邀请码，或联系平台客服咨询定向体验名额。</text>
         </view>
       </view>
       <view v-else-if="!membership" class="mem-card mem-empty" role="status">
         <view class="empty-crown-wrap" aria-hidden="true">
-          <image class="empty-crown-icon" src="/static/storefront/icons/member-crown-gold.svg" mode="aspectFit" />
+          <image class="empty-crown-icon" src="/static/storefront/icons/member-crown-gold.png" mode="aspectFit" />
         </view>
         <text class="empty-title">{{ loading ? '正在加载会员信息…' : error || '登录后查看会员和积分' }}</text>
         <text v-if="!loading && !error" class="empty-desc">凭老会员或官方邀请码立即开通自戎贡耕私域会员</text>
@@ -68,7 +68,7 @@
 
           <view class="hero-top">
             <view class="hero-badge-circle" aria-hidden="true">
-              <image class="hero-crown-icon" src="/static/storefront/icons/member-crown-gold.svg" mode="aspectFit" />
+              <image class="hero-crown-icon" src="/static/storefront/icons/member-crown-gold.png" mode="aspectFit" />
             </view>
 
             <view class="hero-copy">
@@ -105,14 +105,14 @@
 
           <view v-if="membership.points_enabled" class="hero-perks">
             <view class="hero-perk">
-              <image class="perk-icon" src="/static/storefront/icons/member-coins-gold.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="perk-icon" src="/static/storefront/icons/member-coins-gold.png" mode="aspectFit" aria-hidden="true" />
               <view class="perk-copy">
                 <text class="perk-title">消费得积分</text>
                 <text class="perk-desc">每消费 ¥1 赠 1 积分</text>
               </view>
             </view>
             <view class="hero-perk hero-perk--sep">
-              <image class="perk-icon" src="/static/storefront/icons/member-tag-gold.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="perk-icon" src="/static/storefront/icons/member-tag-gold.png" mode="aspectFit" aria-hidden="true" />
               <view class="perk-copy">
                 <text class="perk-title">下单抵现金</text>
                 <text class="perk-desc">每单最高抵扣商品金额 10%</text>
@@ -217,7 +217,7 @@
           </view>
 
           <view v-if="!wallet.items.length" class="ledger-empty">
-            <image class="ledger-empty-icon" src="/static/storefront/icons/member-clock-gray.svg" mode="aspectFit" aria-hidden="true" />
+            <image class="ledger-empty-icon" src="/static/storefront/icons/member-clock-gray.png" mode="aspectFit" aria-hidden="true" />
             <text class="ledger-empty-title">暂无积分记录</text>
             <text class="ledger-empty-desc">有效会员确认收货后，积分变动将记录在这里。</text>
           </view>
@@ -366,10 +366,10 @@ function formatPoints(value: number) {
 }
 
 function rowIconSrc(kind: string) {
-  if (kind === 'earn' || kind === 'invite_welcome' || kind === 'invite_referral') return '/static/storefront/icons/member-star-red.svg'
-  if (kind === 'release' || kind === 'refund_return') return '/static/storefront/icons/member-return-red.svg'
-  if (kind === 'hold' || kind === 'redeem') return '/static/storefront/icons/member-ticket-dark.svg'
-  return '/static/storefront/icons/member-clock-gray.svg'
+  if (kind === 'earn' || kind === 'invite_welcome' || kind === 'invite_referral') return '/static/storefront/icons/member-star-red.png'
+  if (kind === 'release' || kind === 'refund_return') return '/static/storefront/icons/member-return-red.png'
+  if (kind === 'hold' || kind === 'redeem') return '/static/storefront/icons/member-ticket-dark.png'
+  return '/static/storefront/icons/member-clock-gray.png'
 }
 
 function rowIconTone(kind: string) {

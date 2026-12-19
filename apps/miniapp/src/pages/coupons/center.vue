@@ -66,7 +66,7 @@
       </view>
 
       <view v-else class="coupon-panel coupon-empty" role="status">
-        <image class="coupon-empty-icon" src="/static/storefront/icons/coupon-ticket-gray.svg" mode="aspectFit" aria-hidden="true" />
+        <image class="coupon-empty-icon" src="/static/storefront/icons/coupon-ticket-gray.png" mode="aspectFit" aria-hidden="true" />
         <text class="coupon-empty-title">{{ failure || '暂无可领取优惠券' }}</text>
         <button v-if="failure" class="coupon-outline" @tap="load()">重新加载</button>
       </view>

@@ -27,7 +27,7 @@
 
       <!-- 未登录态 -->
       <view v-else-if="needsLogin" class="addr-card empty-panel">
-        <image class="empty-icon" src="/static/storefront/icons/profile-pin-dark.svg" mode="aspectFit" aria-hidden="true" />
+        <image class="empty-icon" src="/static/storefront/icons/profile-pin-dark.png" mode="aspectFit" aria-hidden="true" />
         <text class="empty-title">请先登录</text>
         <text class="empty-note">登录后即可管理您的常用收货地址</text>
         <button class="state-button" @tap="openLogin">去登录</button>
@@ -35,7 +35,7 @@
 
       <!-- 加载失败态 -->
       <view v-else-if="error" class="addr-card empty-panel">
-        <image class="empty-icon" src="/static/storefront/icons/profile-pin-dark.svg" mode="aspectFit" aria-hidden="true" />
+        <image class="empty-icon" src="/static/storefront/icons/profile-pin-dark.png" mode="aspectFit" aria-hidden="true" />
         <text class="empty-title">收货地址加载失败</text>
         <text class="empty-note">{{ error }}</text>
         <button class="state-button" @tap="load">重新加载</button>
@@ -43,7 +43,7 @@
 
       <!-- 空列表态 -->
       <view v-else-if="!addresses.length" class="addr-card empty-panel">
-        <image class="empty-icon" src="/static/storefront/icons/region-pin-red.svg" mode="aspectFit" aria-hidden="true" />
+        <image class="empty-icon" src="/static/storefront/icons/region-pin-red.png" mode="aspectFit" aria-hidden="true" />
         <text class="empty-title">尚未添加收货地址</text>
         <text class="empty-note">添加收货地址后可查看配送方式和费用</text>
       </view>
@@ -56,7 +56,7 @@
               <image
                 class="pin-icon"
                 :class="{ muted: !address.is_default }"
-                :src="address.is_default ? '/static/storefront/icons/region-pin-red.svg' : '/static/storefront/icons/profile-pin-dark.svg'"
+                :src="address.is_default ? '/static/storefront/icons/region-pin-red.png' : '/static/storefront/icons/profile-pin-dark.png'"
                 mode="aspectFit"
                 aria-hidden="true"
               />
@@ -92,7 +92,7 @@
                 :disabled="!!busyId"
                 @tap="edit(address.id)"
               >
-                <image class="action-icon" src="/static/storefront/icons/addr-edit.svg" mode="aspectFit" aria-hidden="true" />
+                <image class="action-icon" src="/static/storefront/icons/addr-edit.png" mode="aspectFit" aria-hidden="true" />
                 <text class="action-text">编辑</text>
               </button>
               <view class="action-sep" aria-hidden="true" />
@@ -102,7 +102,7 @@
                 :disabled="!!busyId"
                 @tap="remove(address.id)"
               >
-                <image class="action-icon" src="/static/storefront/icons/addr-trash.svg" mode="aspectFit" aria-hidden="true" />
+                <image class="action-icon" src="/static/storefront/icons/addr-trash.png" mode="aspectFit" aria-hidden="true" />
                 <text class="action-text">{{ deleting === address.id ? '处理中…' : '删除' }}</text>
               </button>
             </view>

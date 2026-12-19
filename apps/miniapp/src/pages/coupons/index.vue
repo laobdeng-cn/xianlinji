@@ -37,7 +37,7 @@
       <view class="wallet-toolbar">
         <text class="toolbar-title">{{ showDemo ? '演示券包 · 仅供浏览' : '我的优惠券' }}</text>
         <button class="coupon-link center-link" @tap="openCenter">
-          <image class="center-gift-icon" src="/static/storefront/icons/coupon-gift-red.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="center-gift-icon" src="/static/storefront/icons/coupon-gift-red.png" mode="aspectFit" aria-hidden="true" />
           <text>领券中心</text>
           <text class="center-arrow" aria-hidden="true">›</text>
         </button>
@@ -45,7 +45,7 @@
 
       <!-- 加载 / 失败态 -->
       <view v-if="failure || loading" class="coupon-panel coupon-empty" role="status">
-        <image class="coupon-empty-icon" src="/static/storefront/icons/coupon-ticket-gray.svg" mode="aspectFit" aria-hidden="true" />
+        <image class="coupon-empty-icon" src="/static/storefront/icons/coupon-ticket-gray.png" mode="aspectFit" aria-hidden="true" />
         <text class="coupon-empty-title">{{ loading ? '正在读取优惠券…' : failure }}</text>
         <button v-if="failure" class="coupon-outline" @tap="load">重新加载</button>
       </view>
@@ -67,7 +67,7 @@
 
       <!-- 空态 / 未登录态 -->
       <view v-else class="coupon-panel coupon-empty">
-        <image class="coupon-empty-icon" src="/static/storefront/icons/coupon-ticket-gray.svg" mode="aspectFit" aria-hidden="true" />
+        <image class="coupon-empty-icon" src="/static/storefront/icons/coupon-ticket-gray.png" mode="aspectFit" aria-hidden="true" />
         <text class="coupon-empty-title">{{ emptyTitle }}</text>
         <text class="coupon-muted">{{ status === 'available' ? '领券中心有新活动时可以前往查看。' : '活动优惠券可在领券中心查看。' }}</text>
         <view class="coupon-empty-actions">
@@ -79,7 +79,7 @@
       <!-- 使用说明 -->
       <view class="coupon-panel instructions">
         <view class="coupon-heading-title">
-          <image class="coupon-heading-icon" src="/static/storefront/icons/coupon-info-dark.svg" mode="aspectFit" aria-hidden="true" />
+          <image class="coupon-heading-icon" src="/static/storefront/icons/coupon-info-dark.png" mode="aspectFit" aria-hidden="true" />
           <text>使用说明</text>
         </view>
         <view class="instruction-list">
@@ -138,22 +138,22 @@ const options = [
   {
     key: 'available',
     label: '可用',
-    activeIcon: '/static/storefront/icons/coupon-ticket-red.svg',
-    idleIcon: '/static/storefront/icons/coupon-ticket-gray.svg',
+    activeIcon: '/static/storefront/icons/coupon-ticket-red.png',
+    idleIcon: '/static/storefront/icons/coupon-ticket-gray.png',
     empty: '暂无可用优惠券',
   },
   {
     key: 'used',
     label: '已使用',
-    activeIcon: '/static/storefront/icons/coupon-check-red.svg',
-    idleIcon: '/static/storefront/icons/coupon-check-gray.svg',
+    activeIcon: '/static/storefront/icons/coupon-check-red.png',
+    idleIcon: '/static/storefront/icons/coupon-check-gray.png',
     empty: '暂无已使用优惠券',
   },
   {
     key: 'expired',
     label: '已过期',
-    activeIcon: '/static/storefront/icons/coupon-clock-red.svg',
-    idleIcon: '/static/storefront/icons/coupon-clock-gray.svg',
+    activeIcon: '/static/storefront/icons/coupon-clock-red.png',
+    idleIcon: '/static/storefront/icons/coupon-clock-gray.png',
     empty: '暂无已过期优惠券',
   },
 ] as const

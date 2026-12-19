@@ -33,7 +33,7 @@
         <view class="pay-card pay-order-card">
           <view v-for="(store, storeIndex) in displayStores" :key="store.id || storeIndex" class="store-block" :class="{ 'store-block--next': storeIndex > 0 }">
             <view class="store-head" @tap="openStore(store.store_id)">
-              <image class="store-icon" src="/static/storefront/icons/pay-store.svg" mode="aspectFit" aria-hidden="true" />
+              <image class="store-icon" src="/static/storefront/icons/pay-store.png" mode="aspectFit" aria-hidden="true" />
               <text class="store-name">{{ store.store_name }}</text>
               <view class="chevron-right" aria-hidden="true" />
             </view>
@@ -49,7 +49,7 @@
                 <image
                   v-else
                   class="goods-placeholder"
-                  src="/static/storefront/icons/pay-store.svg"
+                  src="/static/storefront/icons/pay-store.png"
                   mode="aspectFit"
                   aria-hidden="true"
                 />
@@ -115,7 +115,7 @@
         <view class="pay-card pay-method-card">
           <text class="method-heading">选择支付方式</text>
           <view class="method-row">
-            <image class="wechat-icon" src="/static/storefront/icons/pay-wechat.svg" mode="aspectFit" aria-hidden="true" />
+            <image class="wechat-icon" src="/static/storefront/icons/pay-wechat.png" mode="aspectFit" aria-hidden="true" />
             <view class="method-copy">
               <view class="method-title-row">
                 <text class="method-name">微信支付</text>
@@ -131,15 +131,15 @@
 
         <view class="trust-strip" aria-label="交易安全保障">
           <view class="trust-cell">
-            <image class="trust-icon" src="/static/storefront/icons/pay-shield.svg" mode="aspectFit" aria-hidden="true" />
+            <image class="trust-icon" src="/static/storefront/icons/pay-shield.png" mode="aspectFit" aria-hidden="true" />
             <text class="trust-text">支付安全保障</text>
           </view>
           <view class="trust-cell trust-cell--mid">
-            <image class="trust-icon" src="/static/storefront/icons/pay-lock.svg" mode="aspectFit" aria-hidden="true" />
+            <image class="trust-icon" src="/static/storefront/icons/pay-lock.png" mode="aspectFit" aria-hidden="true" />
             <text class="trust-text">平台交易担保</text>
           </view>
           <view class="trust-cell">
-            <image class="trust-icon" src="/static/storefront/icons/pay-shield.svg" mode="aspectFit" aria-hidden="true" />
+            <image class="trust-icon" src="/static/storefront/icons/pay-shield.png" mode="aspectFit" aria-hidden="true" />
             <text class="trust-text">资金安全无忧</text>
           </view>
         </view>
