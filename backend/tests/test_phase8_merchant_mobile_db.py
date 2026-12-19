@@ -31,8 +31,10 @@ from app.core.security import (
 from app.db.session import SessionLocal
 from app.main import app
 from app.models.category import Category
+from app.models.consumer_address import ConsumerAddress
 from app.models.consumer_membership import ConsumerMembership
 from app.models.inventory_movement import InventoryMovement
+from app.models.live import LiveComment
 from app.models.merchant import Merchant
 from app.models.order import ConsumerOrder, MerchantOrder
 from app.models.product import Product, ProductSpec
@@ -616,5 +618,240 @@ def test_merchant_qr_pickup_verify_code_and_cross_merchant_idor(monkeypatch):
             json={"pickup_code": pickup_code},
         )
         assert r_dup.status_code == 409, r_dup.text
+    finally:
+        get_settings.cache_clear()
+
+
+def test_mobile_live_studio_lifecycle_and_overview():
+    fx = _setup_fixture()
+    client = TestClient(app)
+
+    # Obtain merchant JWT via consumer -> merchant portal bind & enter
+    r_bind = client.post(
+        "/api/v1/consumer/merchant-portal/bind",
+        headers=fx["consumer_headers"],
+        json={
+            "email": fx["owner_a_email"],
+            "password": _OWNER_PASSWORD,
+            "bind_current_wechat": True,
+        },
+    )
+    assert r_bind.status_code == 200, r_bind.text
+
+    r_enter = client.post(
+        "/api/v1/consumer/merchant-portal/enter",
+        headers=fx["consumer_headers"],
+    )
+    assert r_enter.status_code == 200, r_enter.text
+    merchant_headers = {"Authorization": f"Bearer {r_enter.json()['access_token']}"}
+
+    # 1. Initially overview has no active live session
+    r_ov0 = client.get("/api/v1/merchant/mobile/overview", headers=merchant_headers)
+    assert r_ov0.status_code == 200, r_ov0.text
+    assert r_ov0.json()["active_live_session"] is None
+
+    # 2. Create draft self-hosted live session with 1 approved on-sale product
+    r_create = client.post(
+        "/api/v1/merchant/live/sessions",
+        headers=merchant_headers,
+        json={
+            "store_id": str(fx["store_a_id"]),
+            "title": f"手机端产地直发专场-{fx['suffix']}",
+            "description": "Phase M2 移动端开播与中控联调测试",
+            "stream_mode": "self_hosted",
+            "product_ids": [str(fx["prod_single_id"])],
+        },
+    )
+    assert r_create.status_code == 201, r_create.text
+    session_data = r_create.json()
+    session_id = session_data["id"]
+    assert session_data["status"] == "draft"
+    assert session_data["stream_mode"] == "self_hosted"
+
+    # 3. Start the session and verify overview reflects active live session
+    r_start = client.post(
+        f"/api/v1/merchant/live/sessions/{session_id}/start",
+        headers=merchant_headers,
+    )
+    assert r_start.status_code == 200, r_start.text
+    assert r_start.json()["status"] == "live"
+
+    r_ov1 = client.get("/api/v1/merchant/mobile/overview", headers=merchant_headers)
+    assert r_ov1.status_code == 200, r_ov1.text
+    active = r_ov1.json()["active_live_session"]
+    assert active is not None
+    assert active["id"] == session_id
+    assert active["status"] == "live"
+
+    # 4. Verify room-state includes RTMP ingest config
+    r_state = client.get(
+        f"/api/v1/merchant/live/sessions/{session_id}/room-state",
+        headers=merchant_headers,
+    )
+    assert r_state.status_code == 200, r_state.text
+    stream_cfg = r_state.json()["stream_config"]
+    assert stream_cfg["rtmp_url"]
+    assert stream_cfg["rtmp_stream_key"]
+
+    # 5. Switch featured product
+    r_feat = client.post(
+        f"/api/v1/merchant/live/sessions/{session_id}/featured-product",
+        headers=merchant_headers,
+        json={"product_id": str(fx["prod_single_id"])},
+    )
+    assert r_feat.status_code == 200, r_feat.text
+    assert r_feat.json()["featured_product_id"] == str(fx["prod_single_id"])
+
+    # 6. Post a pinned host comment, verify it appears, then delete it
+    r_comment = client.post(
+        f"/api/v1/merchant/live/sessions/{session_id}/comments",
+        headers=merchant_headers,
+        json={"content": "欢迎来到产地直播间，本场鲜果顺丰直发", "is_pinned": True},
+    )
+    assert r_comment.status_code == 201, r_comment.text
+    comment_data = r_comment.json()
+    comment_id = comment_data["id"]
+    assert comment_data["is_pinned"] is True
+
+    r_state_pinned = client.get(
+        f"/api/v1/merchant/live/sessions/{session_id}/room-state",
+        headers=merchant_headers,
+    )
+    assert r_state_pinned.status_code == 200, r_state_pinned.text
+    assert r_state_pinned.json()["pinned_comment"] is not None
+    assert r_state_pinned.json()["pinned_comment"]["id"] == comment_id
+
+    r_del = client.delete(
+        f"/api/v1/merchant/live/sessions/{session_id}/comments/{comment_id}",
+        headers=merchant_headers,
+    )
+    assert r_del.status_code == 204, r_del.text
+
+    with SessionLocal() as db:
+        db_comment = db.get(LiveComment, uuid.UUID(comment_id))
+        assert db_comment is not None
+        assert db_comment.is_deleted is True
+        assert db_comment.is_pinned is False
+
+    # 7. End the session and verify overview returns to None
+    r_end = client.post(
+        f"/api/v1/merchant/live/sessions/{session_id}/end",
+        headers=merchant_headers,
+    )
+    assert r_end.status_code == 200, r_end.text
+    assert r_end.json()["status"] == "ended"
+
+    r_ov2 = client.get("/api/v1/merchant/mobile/overview", headers=merchant_headers)
+    assert r_ov2.status_code == 200, r_ov2.text
+    assert r_ov2.json()["active_live_session"] is None
+
+
+def test_mobile_after_sale_review_and_idor_guard(monkeypatch):
+    monkeypatch.setenv("PRIVATE_MEMBERSHIP_GATE_ENABLED", "true")
+    monkeypatch.setenv("WECHAT_PAY_ENABLED", "false")
+    get_settings.cache_clear()
+    try:
+        fx = _setup_fixture(with_merchant_b=True)
+        client = TestClient(app)
+
+        with SessionLocal() as db:
+            addr = ConsumerAddress(
+                user_id=fx["consumer_id"],
+                recipient_name="P8配送买家",
+                recipient_phone="13800138777",
+                province="四川省",
+                city="自贡市",
+                district="自流井区",
+                detail="汇东丹桂大街 88 号院 1 栋",
+                is_default=True,
+            )
+            db.add(addr)
+            db.commit()
+            address_id = str(addr.id)
+
+        _topup_wallet(client, fx, pay_cents=20000)
+
+        # 1. Consumer places a paid delivery order for Merchant A
+        r_quote = client.post(
+            "/api/v1/consumer/checkout/quote",
+            headers=fx["consumer_headers"],
+            json={
+                "address_id": address_id,
+                "fulfillment_mode": "delivery",
+                "use_wallet": True,
+                "items": [{"product_id": str(fx["prod_single_id"]), "quantity": 1}],
+            },
+        )
+        assert r_quote.status_code == 200, r_quote.text
+        quote = r_quote.json()
+        assert _as_decimal(quote["cash_payable_amount"]) == Decimal("0.00")
+
+        r_order = client.post(
+            "/api/v1/consumer/orders",
+            headers=fx["consumer_headers"],
+            json={
+                "client_request_id": str(uuid.uuid4()),
+                "address_id": address_id,
+                "fulfillment_mode": "delivery",
+                "use_wallet": True,
+                "quote_token": quote["quote_token"],
+                "items": [{"product_id": str(fx["prod_single_id"]), "quantity": 1}],
+            },
+        )
+        assert r_order.status_code == 201, r_order.text
+        order = r_order.json()
+        assert order["status"] == "paid"
+        child_id = order["stores"][0]["id"]
+
+        # 2. Consumer submits a refund_only after-sale request
+        r_as = client.post(
+            f"/api/v1/consumer/merchant-orders/{child_id}/after-sale",
+            headers=fx["consumer_headers"],
+            json={
+                "kind": "refund_only",
+                "reason": "收到的鲜果外箱破损，申请仅退款处理",
+            },
+        )
+        assert r_as.status_code == 201, r_as.text
+        ticket = r_as.json()
+        ticket_id = ticket["id"]
+        assert ticket["status"] == "requested"
+
+        # 3. Merchant A overview counts after_sale_requested >= 1 and list includes the ticket
+        r_ov1 = client.get("/api/v1/merchant/mobile/overview", headers=fx["merchant_a_headers"])
+        assert r_ov1.status_code == 200, r_ov1.text
+        assert r_ov1.json()["kpis"]["after_sale_requested"] >= 1
+
+        r_list = client.get("/api/v1/merchant/after-sales", headers=fx["merchant_a_headers"])
+        assert r_list.status_code == 200, r_list.text
+        assert any(item["id"] == ticket_id for item in r_list.json()["items"])
+
+        # 4. Cross-merchant IDOR guard: Merchant B gets 404 reviewing Merchant A's ticket
+        r_idor = client.post(
+            f"/api/v1/merchant/after-sales/{ticket_id}/review",
+            headers=fx["merchant_b_headers"],
+            json={
+                "decision": "approved",
+                "note": "越权审核测试备注信息",
+            },
+        )
+        assert r_idor.status_code == 404, r_idor.text
+
+        # 5. Merchant A approves refund_only -> status approved_pending_refund, overview drops to 0
+        r_review = client.post(
+            f"/api/v1/merchant/after-sales/{ticket_id}/review",
+            headers=fx["merchant_a_headers"],
+            json={
+                "decision": "approved",
+                "note": "手机端确认商品破损，同意仅退款",
+            },
+        )
+        assert r_review.status_code == 200, r_review.text
+        reviewed = r_review.json()
+        assert reviewed["status"] == "approved_pending_refund"
+
+        r_ov2 = client.get("/api/v1/merchant/mobile/overview", headers=fx["merchant_a_headers"])
+        assert r_ov2.status_code == 200, r_ov2.text
+        assert r_ov2.json()["kpis"]["after_sale_requested"] == 0
     finally:
         get_settings.cache_clear()

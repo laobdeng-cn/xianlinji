@@ -33,6 +33,7 @@ from app.core.security import (
 from app.db.session import get_db
 from app.models.after_sales import AfterSaleRequest
 from app.models.inventory_movement import InventoryMovement
+from app.models.live import LiveSession
 from app.models.merchant import Merchant, MerchantStaffBinding
 from app.models.order import ConsumerOrder, MerchantOrder
 from app.models.product import Product, ProductSpec
@@ -250,6 +251,7 @@ def merchant_mobile_overview(db: Db, auth: MerchantAuth, response: Response):
                 "on_sale_products": 0,
                 "total_products": 0,
             },
+            "active_live_session": None,
         }
 
     # Beijing midnight start for "today" metrics
@@ -300,11 +302,38 @@ def merchant_mobile_overview(db: Db, auth: MerchantAuth, response: Response):
             exists(
                 select(AfterSaleRequest.id).where(
                     AfterSaleRequest.merchant_order_id == MerchantOrder.id,
-                    AfterSaleRequest.status == "requested",
+                    AfterSaleRequest.status.in_(("requested", "return_in_transit", "return_received")),
                 )
             ),
         )
     ) or 0
+
+    live_row = db.scalar(
+        select(LiveSession)
+        .where(LiveSession.store_id.in_(store_ids), LiveSession.status == "live")
+        .order_by(LiveSession.started_at.desc(), LiveSession.created_at.desc())
+        .limit(1)
+    )
+    if live_row is None:
+        live_row = db.scalar(
+            select(LiveSession)
+            .where(LiveSession.store_id.in_(store_ids), LiveSession.status == "scheduled")
+            .order_by(LiveSession.scheduled_at.asc(), LiveSession.created_at.desc())
+            .limit(1)
+        )
+    active_live_session = (
+        {
+            "id": str(live_row.id),
+            "title": live_row.title,
+            "status": live_row.status,
+            "stream_mode": live_row.stream_mode,
+            "stream_online": bool(live_row.stream_online),
+            "started_at": live_row.started_at.isoformat() if live_row.started_at else None,
+            "scheduled_at": live_row.scheduled_at.isoformat() if live_row.scheduled_at else None,
+        }
+        if live_row is not None
+        else None
+    )
 
     total_products, on_sale_products, low_stock_products = db.execute(
         select(
@@ -330,6 +359,7 @@ def merchant_mobile_overview(db: Db, auth: MerchantAuth, response: Response):
             "on_sale_products": int(on_sale_products or 0),
             "total_products": int(total_products or 0),
         },
+        "active_live_session": active_live_session,
     }
 
 

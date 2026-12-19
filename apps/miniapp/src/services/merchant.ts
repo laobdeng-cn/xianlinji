@@ -38,6 +38,16 @@ export interface MerchantSessionInfo {
   stores?: MerchantStoreBrief[]
 }
 
+export interface MerchantActiveLiveBrief {
+  id: string
+  title: string
+  status: 'draft' | 'scheduled' | 'live' | 'ended'
+  stream_mode: 'self_hosted' | 'cloud_cdn' | 'wechat_channels' | null
+  stream_online: boolean
+  started_at: string | null
+  scheduled_at: string | null
+}
+
 export interface MerchantMobileOverview {
   merchant_id: string
   business_name: string
@@ -54,6 +64,137 @@ export interface MerchantMobileOverview {
     on_sale_products: number
     total_products: number
   }
+  active_live_session?: MerchantActiveLiveBrief | null
+}
+
+export interface MerchantLiveProductBrief {
+  id: string
+  name: string
+  unit: string
+  price: string
+  stock_quantity: number
+  image_url?: string | null
+  status?: string
+}
+
+export interface MerchantLiveSessionRow {
+  id: string
+  store_id: string
+  store_name: string
+  title: string
+  description: string
+  status: 'draft' | 'scheduled' | 'live' | 'ended'
+  stream_mode: 'self_hosted' | 'cloud_cdn' | 'wechat_channels'
+  stream_online?: boolean
+  featured_product_id: string | null
+  scheduled_at: string | null
+  started_at: string | null
+  ended_at: string | null
+  products?: MerchantLiveProductBrief[]
+  metrics?: {
+    orders: number
+    paid_orders: number
+    gross_amount: string
+    refund_amount: string
+  }
+}
+
+export interface MerchantLiveStreamConfig {
+  session_id: string
+  stream_mode: 'self_hosted' | 'cloud_cdn' | 'wechat_channels'
+  stream_key: string
+  publish_token: string
+  rtmp_server: string
+  rtmp_stream_key: string
+  rtmp_url: string
+  whip_url: string
+  hls_url: string | null
+  playback_hls_url: string | null
+  playback_flv_url: string | null
+  stream_online: boolean
+}
+
+export interface MerchantLiveCouponItem {
+  id: string
+  title: string
+  coupon_kind: string
+  scope_type: string
+  store_id: string | null
+  minimum_cents: number
+  discount_cents: number | null
+  discount_bps: number | null
+  max_discount_cents: number | null
+  starts_at: string
+  ends_at: string
+}
+
+export interface MerchantLiveCommentItem {
+  id: string
+  session_id: string
+  user_id: string | null
+  sender_role: 'consumer' | 'merchant' | 'system'
+  sender_name: string
+  content: string
+  is_pinned: boolean
+  created_at: string
+}
+
+export interface MerchantLiveRoomState {
+  session_id: string
+  title: string
+  store_name: string
+  status: 'draft' | 'scheduled' | 'live' | 'ended'
+  online_count: number
+  like_count: number
+  featured_product_id: string | null
+  featured_product: MerchantLiveProductBrief | null
+  active_coupon: MerchantLiveCouponItem | null
+  pinned_comment: MerchantLiveCommentItem | null
+  comments: MerchantLiveCommentItem[]
+  stream_config: MerchantLiveStreamConfig
+  available_coupons: MerchantLiveCouponItem[]
+  muted_user_ids: string[]
+  metrics: {
+    orders: number
+    paid_orders: number
+    gross_amount: string
+    refund_amount: string
+  }
+}
+
+export interface MerchantAfterSaleTicket {
+  id: string
+  merchant_order_id: string
+  status:
+    | 'requested'
+    | 'awaiting_return'
+    | 'return_in_transit'
+    | 'return_received'
+    | 'approved_pending_refund'
+    | 'rejected'
+  kind: 'refund_only' | 'return_refund'
+  reason: string
+  requested_amount: string
+  points_return: number
+  scope: 'items' | 'whole_order'
+  items: Array<{
+    order_item_id: string
+    name: string
+    unit: string
+    quantity: number
+    amount: string
+  }>
+  return_address: { recipient: string; phone: string; detail: string } | null
+  return_waybill: { carrier: string; number: string } | null
+  review_note: string | null
+  reviewed_at: string | null
+  created_at: string
+  funds_settled: boolean
+  refund: {
+    status: string
+    out_refund_no: string
+    funds_settled: boolean
+  } | null
 }
 
 export interface MerchantSpecItem {
@@ -367,5 +508,171 @@ export function shipMerchantOrder(orderId: string, carrier: string, trackingNumb
     'POST',
     `/api/v1/merchant/orders/${encodeURIComponent(orderId)}/ship`,
     body,
+  )
+}
+
+// --- Phase M2: Mobile Live Studio APIs ---
+
+export function fetchMerchantLiveSessions(status?: string, limit = 20) {
+  const parts = ['limit=' + String(limit)]
+  if (status && status !== 'all') parts.push('status=' + encodeURIComponent(status))
+  return merchantRequest<MerchantPage<MerchantLiveSessionRow>>(
+    'GET',
+    '/api/v1/merchant/live/sessions?' + parts.join('&'),
+  )
+}
+
+export function fetchMerchantLiveSessionDetail(sessionId: string) {
+  return merchantRequest<MerchantLiveSessionRow>(
+    'GET',
+    `/api/v1/merchant/live/sessions/${encodeURIComponent(sessionId)}`,
+  )
+}
+
+export function createMerchantLiveSession(payload: {
+  store_id: string
+  title: string
+  description?: string
+  stream_mode?: 'self_hosted' | 'cloud_cdn' | 'wechat_channels'
+  playback_hls_url?: string | null
+  product_ids: string[]
+  featured_product_id?: string | null
+}) {
+  return merchantRequest<MerchantLiveSessionRow>('POST', '/api/v1/merchant/live/sessions', payload)
+}
+
+export function updateMerchantLiveSession(
+  sessionId: string,
+  payload: {
+    store_id: string
+    title: string
+    description?: string
+    stream_mode?: 'self_hosted' | 'cloud_cdn' | 'wechat_channels'
+    playback_hls_url?: string | null
+    product_ids: string[]
+    featured_product_id?: string | null
+  },
+) {
+  return merchantRequest<MerchantLiveSessionRow>(
+    'PUT',
+    `/api/v1/merchant/live/sessions/${encodeURIComponent(sessionId)}`,
+    payload,
+  )
+}
+
+export function transitionMerchantLiveSession(
+  sessionId: string,
+  action: 'publish' | 'unpublish' | 'start' | 'end',
+) {
+  return merchantRequest<MerchantLiveSessionRow>(
+    'POST',
+    `/api/v1/merchant/live/sessions/${encodeURIComponent(sessionId)}/${action}`,
+    {},
+  )
+}
+
+export function fetchMerchantLiveRoomState(sessionId: string) {
+  return merchantRequest<MerchantLiveRoomState>(
+    'GET',
+    `/api/v1/merchant/live/sessions/${encodeURIComponent(sessionId)}/room-state`,
+  )
+}
+
+export function rotateMerchantStreamKey(sessionId: string) {
+  return merchantRequest<MerchantLiveStreamConfig>(
+    'POST',
+    `/api/v1/merchant/live/sessions/${encodeURIComponent(sessionId)}/stream-key/rotate`,
+    {},
+  )
+}
+
+export function setMerchantFeaturedProduct(sessionId: string, productId: string | null) {
+  return merchantRequest<{
+    session_id: string
+    featured_product_id: string | null
+    product: MerchantLiveProductBrief | null
+  }>(
+    'POST',
+    `/api/v1/merchant/live/sessions/${encodeURIComponent(sessionId)}/featured-product`,
+    { product_id: productId },
+  )
+}
+
+export function pushMerchantLiveCoupon(sessionId: string, couponId: string | null) {
+  return merchantRequest<{
+    session_id: string
+    active_coupon: MerchantLiveCouponItem | null
+  }>(
+    'POST',
+    `/api/v1/merchant/live/sessions/${encodeURIComponent(sessionId)}/push-coupon`,
+    { coupon_id: couponId },
+  )
+}
+
+export function postMerchantLiveComment(sessionId: string, content: string, isPinned = false) {
+  return merchantRequest<MerchantLiveCommentItem>(
+    'POST',
+    `/api/v1/merchant/live/sessions/${encodeURIComponent(sessionId)}/comments`,
+    { content: content.trim(), is_pinned: isPinned },
+  )
+}
+
+export function deleteMerchantLiveComment(sessionId: string, commentId: string) {
+  return merchantRequest<void>(
+    'DELETE',
+    `/api/v1/merchant/live/sessions/${encodeURIComponent(sessionId)}/comments/${encodeURIComponent(commentId)}`,
+  )
+}
+
+export function muteMerchantLiveViewer(sessionId: string, userId: string) {
+  return merchantRequest<void>(
+    'POST',
+    `/api/v1/merchant/live/sessions/${encodeURIComponent(sessionId)}/mutes/${encodeURIComponent(userId)}`,
+    {},
+  )
+}
+
+export function unmuteMerchantLiveViewer(sessionId: string, userId: string) {
+  return merchantRequest<void>(
+    'DELETE',
+    `/api/v1/merchant/live/sessions/${encodeURIComponent(sessionId)}/mutes/${encodeURIComponent(userId)}`,
+  )
+}
+
+// --- Phase M2: Mobile After-Sale Review APIs ---
+
+export function fetchMerchantAfterSales(limit = 30, offset = 0) {
+  return merchantRequest<MerchantPage<MerchantAfterSaleTicket>>(
+    'GET',
+    `/api/v1/merchant/after-sales?limit=${limit}&offset=${offset}`,
+  )
+}
+
+export function reviewMerchantAfterSale(
+  requestId: string,
+  payload: {
+    decision: 'approved' | 'rejected'
+    note: string
+    return_address?: { recipient: string; phone: string; detail: string } | null
+  },
+) {
+  return merchantRequest<MerchantAfterSaleTicket>(
+    'POST',
+    `/api/v1/merchant/after-sales/${encodeURIComponent(requestId)}/review`,
+    payload,
+  )
+}
+
+export function merchantAfterSaleReturnAction(
+  requestId: string,
+  payload: {
+    action: 'receive' | 'accept' | 'reject'
+    note?: string
+  },
+) {
+  return merchantRequest<MerchantAfterSaleTicket>(
+    'POST',
+    `/api/v1/merchant/after-sales/${encodeURIComponent(requestId)}/return-action`,
+    payload,
   )
 }

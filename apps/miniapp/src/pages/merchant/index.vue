@@ -96,6 +96,20 @@
       <view class="section-card">
         <text class="section-title">快捷工作台</text>
         <view class="action-list">
+          <button class="action-item action-item--live" @tap="openLiveStudio">
+            <view class="action-copy">
+              <view class="action-title-row">
+                <text class="action-name">移动直播中控台</text>
+                <text v-if="overview.active_live_session?.status === 'live'" class="live-status-chip on">直播中</text>
+                <text v-else-if="overview.active_live_session?.status === 'scheduled'" class="live-status-chip">预告中</text>
+                <text v-else class="live-status-chip">随时开播</text>
+              </view>
+              <text class="action-desc">
+                {{ overview.active_live_session ? `当前场次：${overview.active_live_session.title}` : '手机一键开播，实时切换讲解品、发直播专享券与弹幕场控' }}
+              </text>
+            </view>
+            <text class="action-arrow">›</text>
+          </button>
           <button class="action-item" @tap="openProducts('all')">
             <view class="action-copy">
               <text class="action-name">商品实时快管</text>
@@ -105,8 +119,8 @@
           </button>
           <button class="action-item" @tap="openOrders('all')">
             <view class="action-copy">
-              <text class="action-name">订单履约与核销</text>
-              <text class="action-desc">查看待自提/待发货订单，支持扫码或手输 ZT 核销码与快捷发货</text>
+              <text class="action-name">订单履约与售后核销</text>
+              <text class="action-desc">自提扫码核销、快递扫码录单发货与手机端售后审核</text>
             </view>
             <text class="action-arrow">›</text>
           </button>
@@ -182,6 +196,10 @@ function openProducts(filter: string) {
 
 function openOrders(status: string) {
   uni.navigateTo({ url: '/pages/merchant/orders?status=' + encodeURIComponent(status) })
+}
+
+function openLiveStudio() {
+  uni.navigateTo({ url: '/pages/merchant/live' })
 }
 
 function scanPickup() {
@@ -500,6 +518,27 @@ onPullDownRefresh(async () => {
   gap: 10px;
   text-align: left;
   line-height: 1.35;
+}
+.action-item--live {
+  background: linear-gradient(90deg, #fff5f6 0%, #f6f7f9 100%);
+  border: 1px solid rgba(220, 36, 48, 0.14);
+}
+.action-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.live-status-chip {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(220, 36, 48, 0.1);
+  color: #dc2430;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.live-status-chip.on {
+  background: #dc2430;
+  color: #ffffff;
 }
 .action-item::after {
   border: 0;

@@ -39,8 +39,81 @@
       </button>
     </view>
 
-    <!-- 订单列表 -->
-    <view class="ord-list">
+    <!-- 售后审核专属视图（Phase M2 手机端售后闭环） -->
+    <view v-if="activeStatus === 'after_sale_requested'" class="ord-list">
+      <view v-if="loading && !afterSales.length" class="empty-box">正在加载售后工单…</view>
+      <view v-else-if="!afterSales.length" class="empty-card-box">
+        <image class="empty-art" src="/static/storefront/merchant/empty-basket.jpg" mode="aspectFit" aria-hidden="true" />
+        <text class="empty-title">当前暂无售后申请</text>
+        <text class="empty-sub">会员提交退款或退货申请后将第一时间出现在这里</text>
+      </view>
+
+      <view v-for="as in afterSales" :key="as.id" class="ord-card">
+        <view class="ord-head">
+          <view class="ord-badges">
+            <text class="mode-badge" :class="as.kind === 'return_refund' ? 'delivery' : 'pickup'">
+              {{ as.kind === 'return_refund' ? '退货退款' : '仅退款' }}
+            </text>
+            <text v-if="as.funds_settled" class="pay-badge">已退款到账</text>
+          </view>
+          <text class="ord-status" :class="as.status === 'requested' || as.status === 'return_in_transit' || as.status === 'return_received' ? 'awaiting_fulfillment' : 'completed'">
+            {{ afterSaleStatusLabel(as.status) }}
+          </text>
+        </view>
+
+        <view class="as-reason-box">
+          <text class="as-reason-label">申请原因</text>
+          <text class="as-reason-text">{{ as.reason }}</text>
+        </view>
+
+        <view v-if="as.items.length" class="items-box">
+          <view v-for="line in as.items" :key="line.order_item_id" class="item-row">
+            <text class="item-name">{{ line.name }}（{{ line.unit }}）</text>
+            <text class="item-qty">×{{ line.quantity }} · ¥{{ yuan(line.amount) }}</text>
+          </view>
+        </view>
+
+        <view v-if="as.return_waybill" class="pickup-info">
+          <text class="pickup-point">买家寄回运单：{{ as.return_waybill.carrier }} · {{ as.return_waybill.number }}</text>
+        </view>
+        <view v-if="as.review_note" class="recipient-box">
+          <text class="buyer-note">审核意见：{{ as.review_note }}</text>
+        </view>
+
+        <view class="ord-foot">
+          <text class="ord-total">申请金额 ¥{{ yuan(as.requested_amount) }}</text>
+          <view class="ord-actions">
+            <template v-if="as.status === 'requested'">
+              <button class="act-btn outline" :disabled="busyId === as.id" @tap="openReviewSheet(as, 'rejected')">
+                驳回
+              </button>
+              <button class="act-btn primary" :disabled="busyId === as.id" @tap="openReviewSheet(as, 'approved')">
+                同意售后
+              </button>
+            </template>
+            <button
+              v-else-if="as.status === 'return_in_transit'"
+              class="act-btn primary"
+              :disabled="busyId === as.id"
+              @tap="doReturnReceive(as)"
+            >
+              {{ busyId === as.id ? '处理中…' : '确认签收退货' }}
+            </button>
+            <template v-else-if="as.status === 'return_received'">
+              <button class="act-btn outline" :disabled="busyId === as.id" @tap="openInspectSheet(as, 'reject')">
+                验货驳回
+              </button>
+              <button class="act-btn primary" :disabled="busyId === as.id" @tap="openInspectSheet(as, 'accept')">
+                验货通过退款
+              </button>
+            </template>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 常规订单列表 -->
+    <view v-else class="ord-list">
       <view v-if="loading && !orders.length" class="empty-box">正在加载门店订单…</view>
       <view v-else-if="!orders.length" class="empty-card-box">
         <image class="empty-art" src="/static/storefront/merchant/empty-basket.jpg" mode="aspectFit" aria-hidden="true" />
@@ -64,6 +137,12 @@
           <text class="pickup-point">自提点：{{ ord.pickup_point_name || '本地自提点' }}</text>
           <text v-if="ord.pickup_code" class="pickup-code-hint">
             核销码：{{ ord.pickup_code }}{{ ord.pickup_verified_at ? '（已核销）' : '（请向会员核对完整码）' }}
+          </text>
+        </view>
+
+        <view v-if="ord.shipping_carrier || ord.shipping_tracking" class="waybill-strip">
+          <text class="waybill-text">
+            物流：{{ [ord.shipping_carrier, ord.shipping_tracking].filter(Boolean).join(' · ') }}
           </text>
         </view>
 
@@ -98,25 +177,130 @@
             >
               {{ busyId === ord.id ? '处理中…' : '开始本地配送' }}
             </button>
+            <button
+              v-else-if="ord.status === 'awaiting_fulfillment' && !ord.shipment_blocked"
+              class="act-btn primary"
+              :disabled="busyId === ord.id"
+              @tap="openShipSheet(ord)"
+            >
+              扫码 / 录单发货
+            </button>
           </view>
         </view>
+      </view>
+    </view>
+
+    <!-- 快递扫码 / 录单发货抽屉 -->
+    <view v-if="shippingOrder" class="sheet-mask" @tap="shippingOrder = null">
+      <view class="sheet-panel" @tap.stop>
+        <view class="sheet-head">
+          <text class="sheet-title">快递录单发货</text>
+          <button class="sheet-close" @tap="shippingOrder = null">关闭</button>
+        </view>
+        <text v-if="shippingOrder.recipient" class="sheet-hint">
+          收件人：{{ shippingOrder.recipient.name }} · {{ shippingOrder.recipient.phone }}
+        </text>
+
+        <view class="field-row">
+          <text class="field-label">快捷选择快递公司</text>
+          <view class="carrier-chips">
+            <button
+              v-for="c in carrierPresets"
+              :key="c"
+              class="carrier-chip"
+              :class="{ active: shipCarrier === c }"
+              @tap="shipCarrier = c"
+            >
+              {{ c }}
+            </button>
+          </view>
+          <input v-model="shipCarrier" class="field-input" placeholder="或输入其他快递公司名称" />
+        </view>
+
+        <view class="field-row">
+          <view class="field-label-row">
+            <text class="field-label">快递运单号</text>
+            <button class="scan-pill sm" @tap="scanTrackingBarcode">扫条码录单号</button>
+          </view>
+          <input
+            v-model="shipTracking"
+            class="field-input"
+            placeholder="扫描或输入快递单号（如 SF1234567890）"
+            confirm-type="done"
+            @confirm="submitExpressShip"
+          />
+        </view>
+
+        <text v-if="sheetErr" class="sheet-err">{{ sheetErr }}</text>
+
+        <button class="sheet-primary-btn" :disabled="submittingSheet" @tap="submitExpressShip">
+          {{ submittingSheet ? '发货中…' : '确认发货并同步物流' }}
+        </button>
+      </view>
+    </view>
+
+    <!-- 售后审核抽屉（同意 / 驳回 / 退货验货） -->
+    <view v-if="reviewingTicket" class="sheet-mask" @tap="closeReviewSheet">
+      <view class="sheet-panel" @tap.stop>
+        <view class="sheet-head">
+          <text class="sheet-title">{{ reviewSheetTitle }}</text>
+          <button class="sheet-close" @tap="closeReviewSheet">关闭</button>
+        </view>
+        <text class="sheet-hint">
+          申请类型：{{ reviewingTicket.kind === 'return_refund' ? '退货退款' : '仅退款' }} · 申请金额 ¥{{ yuan(reviewingTicket.requested_amount) }}
+        </text>
+
+        <template v-if="reviewMode === 'review' && reviewDecision === 'approved' && reviewingTicket.kind === 'return_refund'">
+          <view class="field-row">
+            <text class="field-label">退货收件人</text>
+            <input v-model="retRecipient" class="field-input" placeholder="如：青禾农场售后部" />
+          </view>
+          <view class="field-row">
+            <text class="field-label">退货联系电话</text>
+            <input v-model="retPhone" class="field-input" placeholder="如：13800138000" />
+          </view>
+          <view class="field-row">
+            <text class="field-label">退货详细地址（至少 8 字）</text>
+            <input v-model="retDetail" class="field-input" placeholder="省市区 + 街道门牌号" />
+          </view>
+        </template>
+
+        <view class="field-row">
+          <text class="field-label">审核说明（至少 5 个字）</text>
+          <input
+            v-model="reviewNote"
+            class="field-input"
+            maxlength="200"
+            placeholder="请输入给买家的审核或验货说明"
+          />
+        </view>
+
+        <text v-if="sheetErr" class="sheet-err">{{ sheetErr }}</text>
+
+        <button class="sheet-primary-btn" :disabled="submittingSheet" @tap="submitAfterSaleReview">
+          {{ submittingSheet ? '提交中…' : '确认提交审核' }}
+        </button>
       </view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import AccountPageHeader from '@/components/AccountPageHeader.vue'
 import { yuan } from '@/services/api'
 import {
   clearMerchantSession,
+  fetchMerchantAfterSales,
   fetchMerchantOrders,
   hasMerchantSession,
+  merchantAfterSaleReturnAction,
   MerchantApiError,
+  reviewMerchantAfterSale,
   shipMerchantOrder,
   verifyMerchantPickupCode,
+  type MerchantAfterSaleTicket,
   type MerchantOrderRow,
 } from '@/services/merchant'
 
@@ -124,19 +308,46 @@ const statusTabs = [
   { key: 'all', label: '全部' },
   { key: 'awaiting_fulfillment', label: '待履约' },
   { key: 'ready_to_ship', label: '待发货' },
-  { key: 'after_sale_requested', label: '待售后' },
+  { key: 'after_sale_requested', label: '售后审核' },
   { key: 'completed', label: '已完成' },
 ]
+
+const carrierPresets = ['顺丰冷链', '京东快递', '中通快递', '圆通快递', '申通快递', '邮政EMS']
 
 const activeStatus = ref('all')
 const loading = ref(false)
 const busyId = ref('')
 const orders = ref<MerchantOrderRow[]>([])
+const afterSales = ref<MerchantAfterSaleTicket[]>([])
 
 const pickupCodeInput = ref('')
 const verifying = ref(false)
 const verifyMsg = ref('')
 const verifyErr = ref('')
+
+// Express shipping drawer state
+const shippingOrder = ref<MerchantOrderRow | null>(null)
+const shipCarrier = ref('顺丰冷链')
+const shipTracking = ref('')
+const submittingSheet = ref(false)
+const sheetErr = ref('')
+
+// After-sale review drawer state
+const reviewingTicket = ref<MerchantAfterSaleTicket | null>(null)
+const reviewMode = ref<'review' | 'inspect'>('review')
+const reviewDecision = ref<'approved' | 'rejected'>('approved')
+const inspectAction = ref<'accept' | 'reject'>('accept')
+const reviewNote = ref('')
+const retRecipient = ref('')
+const retPhone = ref('')
+const retDetail = ref('')
+
+const reviewSheetTitle = computed(() => {
+  if (reviewMode.value === 'inspect') {
+    return inspectAction.value === 'accept' ? '退货验货通过并退款' : '退货验货驳回'
+  }
+  return reviewDecision.value === 'approved' ? '同意售后申请' : '驳回售后申请'
+})
 
 function statusLabel(st: string) {
   const map: Record<string, string> = {
@@ -146,6 +357,18 @@ function statusLabel(st: string) {
     completed: '已完成',
     cancelled: '已取消',
     expired: '已超时',
+  }
+  return map[st] || st
+}
+
+function afterSaleStatusLabel(st: string) {
+  const map: Record<string, string> = {
+    requested: '待商家审核',
+    awaiting_return: '待买家寄回',
+    return_in_transit: '退货在途·待签收',
+    return_received: '已签收·待验货',
+    approved_pending_refund: '已同意·待退款',
+    rejected: '已驳回',
   }
   return map[st] || st
 }
@@ -162,8 +385,13 @@ async function load() {
   }
   loading.value = true
   try {
-    const res = await fetchMerchantOrders({ status: activeStatus.value, limit: 40 })
-    orders.value = res.items
+    if (activeStatus.value === 'after_sale_requested') {
+      const res = await fetchMerchantAfterSales(40, 0)
+      afterSales.value = res.items
+    } else {
+      const res = await fetchMerchantOrders({ status: activeStatus.value, limit: 40 })
+      orders.value = res.items
+    }
   } catch (err) {
     if (err instanceof MerchantApiError && (err.status === 401 || err.status === 403)) {
       clearMerchantSession()
@@ -234,6 +462,140 @@ async function dispatchLocal(ord: MerchantOrderRow) {
   }
 }
 
+function openShipSheet(ord: MerchantOrderRow) {
+  shippingOrder.value = ord
+  shipCarrier.value = '顺丰冷链'
+  shipTracking.value = ''
+  sheetErr.value = ''
+}
+
+function scanTrackingBarcode() {
+  // #ifdef MP-WEIXIN
+  uni.scanCode({
+    onlyFromCamera: false,
+    scanType: ['barCode', 'qrCode'],
+    success: res => {
+      const val = String(res.result || '').trim()
+      if (val) shipTracking.value = val
+    },
+  })
+  // #endif
+  // #ifndef MP-WEIXIN
+  uni.showToast({ title: 'H5 预览请手动输入或粘贴快递单号', icon: 'none' })
+  // #endif
+}
+
+async function submitExpressShip() {
+  if (!shippingOrder.value || submittingSheet.value) return
+  if (!shipCarrier.value.trim()) {
+    sheetErr.value = '请选择或填写快递公司名称'
+    return
+  }
+  if (shipTracking.value.trim().length < 6) {
+    sheetErr.value = '请输入有效的快递单号（至少 6 位）'
+    return
+  }
+  submittingSheet.value = true
+  sheetErr.value = ''
+  try {
+    await shipMerchantOrder(shippingOrder.value.id, shipCarrier.value, shipTracking.value)
+    shippingOrder.value = null
+    uni.showToast({ title: '已录入运单并发货', icon: 'success' })
+    await load()
+  } catch (err) {
+    sheetErr.value = err instanceof Error ? err.message : '发货失败'
+  } finally {
+    submittingSheet.value = false
+  }
+}
+
+function openReviewSheet(ticket: MerchantAfterSaleTicket, decision: 'approved' | 'rejected') {
+  reviewingTicket.value = ticket
+  reviewMode.value = 'review'
+  reviewDecision.value = decision
+  reviewNote.value =
+    decision === 'approved'
+      ? ticket.kind === 'return_refund'
+        ? '已同意退货退款，请按下方退货地址寄回商品'
+        : '已核实订单情况，同意仅退款申请'
+      : ''
+  retRecipient.value = ticket.return_address?.recipient || ''
+  retPhone.value = ticket.return_address?.phone || ''
+  retDetail.value = ticket.return_address?.detail || ''
+  sheetErr.value = ''
+}
+
+function openInspectSheet(ticket: MerchantAfterSaleTicket, action: 'accept' | 'reject') {
+  reviewingTicket.value = ticket
+  reviewMode.value = 'inspect'
+  inspectAction.value = action
+  reviewNote.value = action === 'accept' ? '退货包裹已验货完好，同意办理退款' : ''
+  sheetErr.value = ''
+}
+
+function closeReviewSheet() {
+  reviewingTicket.value = null
+  sheetErr.value = ''
+}
+
+async function doReturnReceive(ticket: MerchantAfterSaleTicket) {
+  if (busyId.value) return
+  busyId.value = ticket.id
+  try {
+    await merchantAfterSaleReturnAction(ticket.id, { action: 'receive', note: '商家手机端已确认签收退货包裹' })
+    uni.showToast({ title: '已确认签收，请验货', icon: 'success' })
+    await load()
+  } catch (err) {
+    uni.showToast({ title: err instanceof Error ? err.message : '签收失败', icon: 'none' })
+  } finally {
+    busyId.value = ''
+  }
+}
+
+async function submitAfterSaleReview() {
+  if (!reviewingTicket.value || submittingSheet.value) return
+  if (reviewNote.value.trim().length < 5) {
+    sheetErr.value = '审核说明至少填写 5 个字'
+    return
+  }
+  const ticket = reviewingTicket.value
+  let returnAddress: { recipient: string; phone: string; detail: string } | null = null
+  if (reviewMode.value === 'review' && reviewDecision.value === 'approved' && ticket.kind === 'return_refund') {
+    if (retRecipient.value.trim().length < 2 || retPhone.value.trim().length < 7 || retDetail.value.trim().length < 8) {
+      sheetErr.value = '同意退货时请完整填写收件人、联系电话和详细地址（至少 8 字）'
+      return
+    }
+    returnAddress = {
+      recipient: retRecipient.value.trim(),
+      phone: retPhone.value.trim(),
+      detail: retDetail.value.trim(),
+    }
+  }
+  submittingSheet.value = true
+  sheetErr.value = ''
+  try {
+    if (reviewMode.value === 'inspect') {
+      await merchantAfterSaleReturnAction(ticket.id, {
+        action: inspectAction.value,
+        note: reviewNote.value.trim(),
+      })
+    } else {
+      await reviewMerchantAfterSale(ticket.id, {
+        decision: reviewDecision.value,
+        note: reviewNote.value.trim(),
+        return_address: returnAddress,
+      })
+    }
+    closeReviewSheet()
+    uni.showToast({ title: '售后审核已提交', icon: 'success' })
+    await load()
+  } catch (err) {
+    sheetErr.value = err instanceof Error ? err.message : '提交审核失败'
+  } finally {
+    submittingSheet.value = false
+  }
+}
+
 onLoad(opts => {
   const st = String(opts?.status || '')
   if (statusTabs.some(t => t.key === st)) {
@@ -289,7 +651,19 @@ onPullDownRefresh(async () => {
   font-size: 12px;
   font-weight: 700;
 }
-.scan-pill::after {
+.scan-pill.sm {
+  height: 26px;
+  line-height: 24px;
+  padding: 0 10px;
+  font-size: 11.5px;
+}
+.scan-pill::after,
+.verify-btn::after,
+.tab-pill::after,
+.act-btn::after,
+.sheet-close::after,
+.carrier-chip::after,
+.sheet-primary-btn::after {
   border: 0;
 }
 .verify-row {
@@ -319,9 +693,6 @@ onPullDownRefresh(async () => {
   font-size: 13.5px;
   font-weight: 700;
 }
-.verify-btn::after {
-  border: 0;
-}
 .verify-ok {
   font-size: 12px;
   color: #15803d;
@@ -348,9 +719,6 @@ onPullDownRefresh(async () => {
   color: #666666;
   font-size: 11.5px;
   font-weight: 600;
-}
-.tab-pill::after {
-  border: 0;
 }
 .tab-pill.active {
   background: #dc2430;
@@ -464,6 +832,34 @@ onPullDownRefresh(async () => {
   font-size: 11.5px;
   color: #166534;
 }
+.waybill-strip {
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: #f6f7f9;
+}
+.waybill-text {
+  font-size: 12px;
+  color: #333333;
+  font-weight: 600;
+}
+.as-reason-box {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #fff4f5;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.as-reason-label {
+  font-size: 11px;
+  color: #dc2430;
+  font-weight: 700;
+}
+.as-reason-text {
+  font-size: 12.5px;
+  color: #1a1a1a;
+  line-height: 1.45;
+}
 .recipient-box {
   display: flex;
   flex-direction: column;
@@ -509,19 +905,136 @@ onPullDownRefresh(async () => {
   font-weight: 800;
   color: #18181b;
 }
-.act-btn.primary {
+.ord-actions {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+.act-btn {
   margin: 0;
   flex: none;
   height: 32px;
-  line-height: 32px;
+  line-height: 30px;
   padding: 0 14px;
   border-radius: 999px;
-  background: linear-gradient(90deg, #e83844 0%, #d92431 100%);
-  color: #ffffff;
   font-size: 12px;
   font-weight: 700;
 }
-.act-btn.primary::after {
+.act-btn.primary {
+  background: linear-gradient(90deg, #e83844 0%, #d92431 100%);
+  color: #ffffff;
   border: 0;
+  line-height: 32px;
+}
+.act-btn.outline {
+  background: #ffffff;
+  color: #52525b;
+  border: 1px solid #d4d4d8;
+}
+.sheet-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: flex-end;
+}
+.sheet-panel {
+  width: 100%;
+  max-height: 84vh;
+  overflow-y: auto;
+  background: #ffffff;
+  border-radius: 18px 18px 0 0;
+  padding: 16px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.sheet-title {
+  font-size: 16px;
+  font-weight: 800;
+  color: #1a1a1a;
+}
+.sheet-close {
+  margin: 0;
+  flex: none;
+  padding: 0 12px;
+  height: 28px;
+  line-height: 28px;
+  border-radius: 999px;
+  background: #f4f4f5;
+  color: #52525b;
+  font-size: 12px;
+}
+.sheet-hint {
+  font-size: 12px;
+  color: #8c8c8c;
+}
+.field-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.field-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #333333;
+}
+.field-input {
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: #f6f7f9;
+  font-size: 14px;
+}
+.carrier-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.carrier-chip {
+  margin: 0;
+  height: 28px;
+  line-height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: #f6f7f9;
+  border: 1px solid #e4e4e7;
+  color: #555555;
+  font-size: 12px;
+}
+.carrier-chip.active {
+  background: #fff4f5;
+  border-color: #dc2430;
+  color: #dc2430;
+  font-weight: 700;
+}
+.sheet-err {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 12px;
+}
+.sheet-primary-btn {
+  margin: 4px 0 0;
+  width: 100%;
+  height: 44px;
+  line-height: 44px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #e83844 0%, #d92431 100%);
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 700;
 }
 </style>
