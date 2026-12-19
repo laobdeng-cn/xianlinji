@@ -13,6 +13,7 @@ export interface LivePlaybackDescriptor {
   stream_online: boolean
   hls_url: string | null
   flv_url: string | null
+  play_token?: string | null
 }
 
 export interface LiveStreamConfig {
@@ -55,6 +56,13 @@ export interface LiveCouponOption {
   ends_at: string
 }
 
+export interface LiveOrderTickerEvent {
+  buyer_name: string
+  product_name: string
+  quantity: number
+  session_id?: string
+}
+
 export interface MerchantRoomState {
   session_id: string
   store_id: string
@@ -64,6 +72,8 @@ export interface MerchantRoomState {
   stream_online: boolean
   playback: LivePlaybackDescriptor
   viewer_count: number
+  peak_viewer_count?: number
+  total_view_count?: number
   like_count: number
   featured_product_id: string | null
   active_coupon: LiveCouponOption | null
@@ -72,6 +82,7 @@ export interface MerchantRoomState {
   stream_config: LiveStreamConfig
   available_coupons: LiveCouponOption[]
   muted_user_ids: string[]
+  metrics?: LiveMetrics
 }
 
 export const replayTopics = ['农产直供', '产地溯源', '种养科普', '活动专场'] as const

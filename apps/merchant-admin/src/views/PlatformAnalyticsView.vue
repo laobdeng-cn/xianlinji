@@ -229,7 +229,7 @@ onMounted(()=>{
       </div>
       <nav v-if="platformSession.token" class="overview-actions" aria-label="平台常用操作">
         <RouterLink class="outline-button pill-action" to="/platform-review"><AppIcon name="shield" :size="15" />平台审核</RouterLink>
-        <RouterLink class="primary-button pill-action" to="/platform-wechat-shop-operations/pilot"><AppIcon name="bolt" :size="15" />首店灰度与值守</RouterLink>
+        <RouterLink class="primary-button pill-action" to="/platform-storefront"><AppIcon name="bolt" :size="15" />上线自检</RouterLink>
       </nav>
     </header>
 

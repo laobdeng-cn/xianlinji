@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from pydantic import SecretStr
 
-import test_affiliate_db as affiliate_fixtures
+import storefront_test_support as affiliate_fixtures
 from app.core import object_storage
 from app.core.config import get_settings
 

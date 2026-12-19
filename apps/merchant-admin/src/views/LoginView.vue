@@ -49,7 +49,7 @@ async function submit() {
         <span>订单履约</span>
         <span>商品库存</span>
         <span>直播推广</span>
-        <span>微信小店</span>
+        <span>私域会员</span>
       </div>
     </section>
     <section class="login-form-area">

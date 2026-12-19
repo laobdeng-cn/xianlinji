@@ -6,7 +6,8 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.wechat_shop_trade import WechatShopLiveBinding, WechatShopOrder, WechatShopRefund
-from app.services.wechat_shop_snapshots import REFUND_SUCCESSES
+
+REFUND_SUCCESSES = ("MERCHANT_REFUND_SUCCESS",)
 
 LIVE_SCENE = 2
 OTHER_SCENES = (1, 3, 4, 5, 6)

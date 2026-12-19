@@ -47,10 +47,6 @@ from app.services.wechat_shop_connection import (
     active_connection, assert_connection_generation, connection_view, mapping_view, remote_error, save_connection,
 )
 from app.services.wechat_shop_live import EMPTY_SHOP_METRICS, binding_view, shop_session_metrics
-from app.services.wechat_shop_live_compare import CompareScope, comparison_page
-from app.services.wechat_shop_live_export import ExportTooLarge, write_comparison_workbook, write_product_workbook
-from app.services.wechat_shop_live_products import ProductLevel, ProductSelection, ProductView, product_datasets, product_page, product_sessions
-from app.services.wechat_shop_live_report import OrderTriage, ReportTab, live_shop_report
 from app.services.wechat_shop_pilot import preview_scene, public_gate
 from app.services.wechat_time import SHANGHAI
 
@@ -69,9 +65,6 @@ MERCHANT = "/merchant/live"
 SHOP = MERCHANT + "/stores/{store_id}/wechat-shop"
 BINDING = MERCHANT + "/products/{product_id}/wechat-shop"
 PLATFORM = "/platform/live/sessions"
-PLATFORM_SHOP_COMPARE = "/platform/live/shop-comparison"
-MERCHANT_SHOP_PRODUCTS = MERCHANT + "/shop-products"
-PLATFORM_SHOP_PRODUCTS = "/platform/live/shop-products"
 EMPTY_METRICS = {"orders": 0, "paid_orders": 0, "gross_amount": "0.00", "refund_amount": "0.00"}
 EDITABLE = ("draft", "scheduled", "live")
 
@@ -135,47 +128,6 @@ class VisitIn(BaseModel):
     product_id: UUID
 
 
-class ShopReportQuery:
-    def __init__(self, tab: ReportTab = "orders", order_filter: OrderTriage = "all", kind: int | None = None,
-                 direction: Annotated[int | None, Query(ge=1, le=2)] = None, limit: Limit = 20, offset: Offset = 0):
-        self.tab = tab
-        self.order_filter = order_filter
-        self.kind = kind
-        self.direction = direction
-        self.limit = limit
-        self.offset = offset
-
-
-ShopReportFilters = Annotated[ShopReportQuery, Depends()]
-
-
-def shop_compare_scope(store_id: UUID | None = None, start_day: date | None = None, end_day: date | None = None) -> CompareScope:
-    if end_day == date.max or (start_day and end_day and end_day < start_day):
-        raise HTTPException(422, "结束日期须等于或晚于开始日期")
-    return CompareScope(store_id, start_day, end_day)
-
-
-ShopCompareFilters = Annotated[CompareScope, Depends(shop_compare_scope)]
-
-
-class ShopProductQuery:
-    def __init__(self, view: ProductView = "summary", level: ProductLevel = "product",
-                 product_id: Annotated[str | None, Query(pattern=ID_PATTERN)] = None,
-                 sku_id: Annotated[str | None, Query(pattern=r"^([A-Za-z0-9][A-Za-z0-9_-]{0,63})?$")] = None,
-                 product_store_id: UUID | None = None,
-                 shop_appid: Annotated[str | None, Query(pattern=APPID_PATTERN)] = None,
-                 limit: Limit = 20, offset: Offset = 0):
-        self.view, self.level, self.limit, self.offset = view, level, limit, offset
-        self.selection = None
-        if view in ("sessions", "orders", "refunds"):
-            if product_id is None or product_store_id is None or shop_appid is None or (level == "sku" and sku_id is None):
-                raise HTTPException(422, "请先选择要查看的商品或规格")
-            self.selection = ProductSelection(product_store_id, shop_appid, product_id, sku_id or None)
-
-
-ShopProductFilters = Annotated[ShopProductQuery, Depends()]
-
-
 def owned_store(db: Session, merchant_id: UUID, store_id: UUID, *, lock: bool = False) -> Store:
     query = select(Store).where(Store.id == store_id, Store.merchant_id == merchant_id)
     store = db.scalar(query.with_for_update(of=Store) if lock else query)
@@ -196,15 +148,18 @@ def owned_session(db: Session, merchant_id: UUID, session_id: UUID, *, lock: boo
     return row
 
 
-def summary(row: LiveSession, store_name: str, viewers: dict[UUID, int] | None = None) -> dict:
+def summary(row: LiveSession, store_name: str, viewers: dict[UUID, int] | None = None, *, include_play_token: bool = False) -> dict:
+    current = viewers[row.id] if viewers is not None else live_room_broker.viewer_count(row.id)
     return {
         "id": row.id, "store_id": row.store_id, "store_name": store_name, "title": row.title,
         "description": row.description, "status": row.status, "scheduled_at": row.scheduled_at,
         "started_at": row.started_at, "ended_at": row.ended_at, "featured_product_id": row.featured_product_id,
         "stream_mode": row.stream_mode, "stream_online": bool(row.stream_online),
         "like_count": int(row.like_count or 0),
-        "viewer_count": viewers[row.id] if viewers is not None else live_room_broker.viewer_count(row.id),
-        "playback": playback_descriptor(row),
+        "viewer_count": current,
+        "peak_viewer_count": max(int(row.peak_viewer_count or 0), current),
+        "total_view_count": int(row.total_view_count or 0),
+        "playback": playback_descriptor(row, include_play_token=include_play_token),
     }
 
 
@@ -318,7 +273,10 @@ def public_live_detail(db: Session, session_id: UUID, gate, show_shop: bool, *, 
     connection = db.get(WechatShopConnection, row.store_id) if bindings else None
     status = connection_view(row.store_id, connection)["status"] if bindings else "not_connected"
     active_coupon = active_live_coupon(db, row)
-    base = _apply_live_member_gate(summary(row, name), locked=member_locked)
+    base = _apply_live_member_gate(
+        summary(row, name, include_play_token=(not member_locked and get_settings().private_membership_gate_enabled)),
+        locked=member_locked,
+    )
     return {**base, "wechat_channels": None if member_locked else channels_view(row),
             "featured_product_id": next((p.id for p in products if p.id == row.featured_product_id), None),
             "active_coupon": serialize_coupon(active_coupon),
@@ -562,117 +520,6 @@ def get_merchant(session_id: UUID, db: Db, auth: MerchantAuth):
     return managed_detail(db, *owned_session(db, auth.merchant.id, session_id))
 
 
-def managed_shop_report(db: Session, row: LiveSession, name: str, filters: ShopReportQuery):
-    binding = db.get(WechatShopLiveBinding, row.id)
-    if binding is None:
-        raise HTTPException(409, "关联微信直播场次后即可查看经营复盘")
-    result = live_shop_report(db, binding, filters.tab, filters.limit, filters.offset,
-                              order_filter=filters.order_filter, kind=filters.kind, direction=filters.direction)
-    return {"session": summary(row, name), **result}
-
-
-def begin_shop_report(db: Session) -> None:
-    # The authentication dependency has already read the database. Use a fresh snapshot for totals and detail rows.
-    db.rollback()
-    db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
-
-
-def deliver_shop_workbook(db: Session, filename: str, write):
-    exported_at = utc_now()
-    directory = TemporaryDirectory(prefix="xianlinji-live-report-")
-    path = Path(directory.name) / "report.xlsx"
-    try:
-        write(path=path, exported_at=exported_at)
-    except ExportTooLarge as error:
-        directory.cleanup()
-        raise HTTPException(422, str(error)) from None
-    except BaseException:
-        directory.cleanup()
-        raise
-    finally:
-        db.rollback()
-    return FileResponse(
-        path, filename=f"{filename}-{exported_at.astimezone(SHANGHAI):%Y%m%d}.xlsx",
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Cache-Control": "no-store"}, background=BackgroundTask(directory.cleanup),
-    )
-
-
-@router.get(MERCHANT + "/shop-comparison")
-def merchant_shop_comparison(db: Db, auth: MerchantAuth, scope: ShopCompareFilters, limit: Limit = 20, offset: Offset = 0):
-    merchant_id = auth.merchant.id
-    begin_shop_report(db)
-    return comparison_page(db, scope, merchant_id, limit, offset)
-
-
-@router.get(MERCHANT + "/shop-comparison/export")
-def merchant_shop_comparison_export(db: Db, auth: MerchantAuth, scope: ShopCompareFilters):
-    merchant_id = auth.merchant.id
-    begin_shop_report(db)
-    return deliver_shop_workbook(db, "微信小店直播场次对比", partial(write_comparison_workbook, db, scope, merchant_id))
-
-
-@router.get(PLATFORM_SHOP_COMPARE)
-def platform_shop_comparison(db: Db, admin: Admin, scope: ShopCompareFilters, limit: Limit = 20, offset: Offset = 0):
-    begin_shop_report(db)
-    return comparison_page(db, scope, None, limit, offset)
-
-
-@router.get(PLATFORM_SHOP_COMPARE + "/export")
-def platform_shop_comparison_export(db: Db, admin: Admin, scope: ShopCompareFilters):
-    begin_shop_report(db)
-    return deliver_shop_workbook(db, "微信小店直播场次对比", partial(write_comparison_workbook, db, scope, None))
-
-
-def prepare_product_report(db: Session, session_id: UUID | None, merchant_id: UUID | None):
-    begin_shop_report(db)
-    if session_id is None:
-        return
-    if merchant_id is not None:
-        owned_session(db, merchant_id, session_id)
-    elif db.get(LiveSession, session_id) is None:
-        raise HTTPException(404, "直播场次不存在")
-    if db.get(WechatShopLiveBinding, session_id) is None:
-        raise HTTPException(409, "关联微信直播场次后即可查看商品复盘")
-
-
-@router.get(MERCHANT_SHOP_PRODUCTS)
-def merchant_shop_products(db: Db, auth: MerchantAuth, scope: ShopCompareFilters, filters: ShopProductFilters,
-                           session_id: UUID | None = None):
-    merchant_id = auth.merchant.id
-    prepare_product_report(db, session_id, merchant_id)
-    datasets = product_datasets(product_sessions(scope, merchant_id, session_id))
-    return product_page(db, datasets, filters.view, filters.level, filters.selection, filters.limit, filters.offset)
-
-
-@router.get(PLATFORM_SHOP_PRODUCTS)
-def platform_shop_products(db: Db, admin: Admin, scope: ShopCompareFilters, filters: ShopProductFilters,
-                           session_id: UUID | None = None):
-    prepare_product_report(db, session_id, None)
-    datasets = product_datasets(product_sessions(scope, None, session_id))
-    return product_page(db, datasets, filters.view, filters.level, filters.selection, filters.limit, filters.offset)
-
-
-@router.get(MERCHANT_SHOP_PRODUCTS + "/export")
-def merchant_shop_products_export(db: Db, auth: MerchantAuth, scope: ShopCompareFilters, session_id: UUID | None = None):
-    merchant_id = auth.merchant.id
-    prepare_product_report(db, session_id, merchant_id)
-    return deliver_shop_workbook(db, "微信小店直播商品复盘", partial(write_product_workbook, db, scope, merchant_id, session_id))
-
-
-@router.get(PLATFORM_SHOP_PRODUCTS + "/export")
-def platform_shop_products_export(db: Db, admin: Admin, scope: ShopCompareFilters, session_id: UUID | None = None):
-    prepare_product_report(db, session_id, None)
-    return deliver_shop_workbook(db, "微信小店直播商品复盘", partial(write_product_workbook, db, scope, None, session_id))
-
-
-@router.get(MERCHANT + "/sessions/{session_id}/wechat-shop-report")
-def merchant_shop_report(session_id: UUID, db: Db, auth: MerchantAuth, filters: ShopReportFilters):
-    merchant_id = auth.merchant.id
-    begin_shop_report(db)
-    return managed_shop_report(db, *owned_session(db, merchant_id, session_id), filters)
-
-
 def require_playback(row: LiveSession) -> None:
     if row.stream_mode == "cloud_cdn" and not row.playback_hls_url:
         raise HTTPException(422, "请先配置云直播 HLS 拉流地址")
@@ -784,12 +631,3 @@ def platform_detail(session_id: UUID, db: Db, admin: Admin):
     if result is None:
         raise HTTPException(404, "直播场次不存在")
     return managed_detail(db, *result)
-
-
-@router.get(PLATFORM + "/{session_id}/wechat-shop-report")
-def platform_shop_report(session_id: UUID, db: Db, admin: Admin, filters: ShopReportFilters):
-    begin_shop_report(db)
-    result = db.execute(managed_rows().where(LiveSession.id == session_id)).one_or_none()
-    if result is None:
-        raise HTTPException(404, "直播场次不存在")
-    return managed_shop_report(db, *result, filters)

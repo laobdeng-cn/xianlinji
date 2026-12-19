@@ -8,7 +8,6 @@ name: zironggonggeng-prod
 #
 # Optional profiles:
 #   --profile self-hosted-live   Run self-hosted MediaMTX RTMP/HLS server (if not using Cloud Live CDN)
-#   --profile wechat-shop        Run WeChat Shop sync & monitor workers (if binding WeChat Shop stores)
 
 x-backend-app: &backend-app
   image: zironggonggeng-api:${PROD_RELEASE:-latest}
@@ -193,28 +192,13 @@ services:
       dockerfile: Dockerfile.mediamtx
     networks: [data, edge]
     restart: unless-stopped
+    environment:
+      LIVE_MEDIA_WEBHOOK_SECRET: ${LIVE_MEDIA_WEBHOOK_SECRET:-}
+      MTX_AUTHHTTPADDRESS: http://api:8000/api/v1/internal/live/media-auth?secret=${LIVE_MEDIA_WEBHOOK_SECRET:-}
     ports:
       - "1935:1935"
     volumes:
       - ./mediamtx.yml:/mediamtx.yml:ro
-
-  # Optional: WeChat Shop sync & alert workers (only if binding WeChat Shop stores)
-  sync:
-    profiles: ["wechat-shop"]
-    <<: *backend-app
-    networks: [data, egress]
-    depends_on:
-      api: { condition: service_healthy }
-    restart: unless-stopped
-    command: ["python", "-m", "app.scripts.sync_wechat_shop", "--watch"]
-
-  alerts:
-    profiles: ["wechat-shop"]
-    <<: *backend-app
-    depends_on:
-      api: { condition: service_healthy }
-    restart: unless-stopped
-    command: ["python", "-m", "app.scripts.monitor_wechat_shop", "--watch"]
 
 networks:
   data: { internal: true }

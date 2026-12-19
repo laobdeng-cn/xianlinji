@@ -6,7 +6,7 @@ from datetime import timedelta
 from decimal import Decimal
 from uuid import uuid4
 
-import test_affiliate_db as affiliate_fixtures
+import storefront_test_support as affiliate_fixtures
 from app.core.consumer_auth import create_consumer_token
 from app.db.session import SessionLocal
 from app.models.user import User

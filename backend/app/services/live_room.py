@@ -8,11 +8,12 @@ import hmac
 import json
 import logging
 import secrets
+import time
 from collections import defaultdict
 from collections.abc import Callable
 from contextlib import suppress
 from typing import Any
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode
 from uuid import UUID
 
 from fastapi import WebSocket
@@ -31,6 +32,20 @@ from app.schemas.catalog import ProductOut
 
 STREAM_MODES = ("self_hosted", "cloud_cdn", "wechat_channels")
 RoomSnapshot = Callable[[UUID], dict]
+
+_BLOCKED_LIVE_WORDS = (
+    "加微信转账",
+    "私下转账",
+    "加v转账",
+    "刷单兼职",
+    "网络赌博",
+    "赌博平台",
+    "代开发票",
+    "色情网站",
+    "外挂脚本",
+)
+_LOCAL_PLAY_LEASES: dict[str, float] = {}
+_LOCAL_RATE_WINDOWS: dict[str, tuple[int, float]] = {}
 
 
 def generate_stream_key() -> str:
@@ -64,6 +79,44 @@ def verify_stream_publish_token(stream_key: str, token: str | None) -> bool:
     return hmac.compare_digest(expected, token.strip())
 
 
+def sign_stream_playback_token(stream_key: str, *, ttl_seconds: int = 7200) -> str:
+    exp = int(time.time()) + max(60, ttl_seconds)
+    digest = hmac.new(
+        _signing_secret(),
+        f"live-play:{stream_key}:{exp}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()[:24]
+    return f"{exp}.{digest}"
+
+
+def verify_stream_playback_token(stream_key: str, token: str | None) -> bool:
+    if not stream_key or not token:
+        return False
+    parts = token.strip().split(".", 1)
+    if len(parts) != 2:
+        return False
+    exp_str, sig = parts
+    if not exp_str.isdigit():
+        return False
+    exp = int(exp_str)
+    if exp < int(time.time()):
+        return False
+    expected = hmac.new(
+        _signing_secret(),
+        f"live-play:{stream_key}:{exp}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()[:24]
+    return hmac.compare_digest(expected, sig)
+
+
+def extract_query_param(query: str | None, name: str) -> str | None:
+    if not query:
+        return None
+    parsed = parse_qs(query.lstrip("?"), keep_blank_values=False)
+    values = parsed.get(name)
+    return values[0].strip() if values else None
+
+
 def extract_stream_key_from_path(path: str) -> str | None:
     cleaned = path.strip().strip("/")
     if not cleaned:
@@ -75,32 +128,135 @@ def extract_stream_key_from_path(path: str) -> str | None:
 
 
 def extract_query_token(query: str | None) -> str | None:
-    if not query:
-        return None
-    parsed = parse_qs(query.lstrip("?"), keep_blank_values=False)
-    values = parsed.get("token")
-    return values[0].strip() if values else None
+    return extract_query_param(query, "token")
 
 
-def resolve_hls_url(row: LiveSession) -> str | None:
+def _lease_key(stream_key: str, client_ip: str) -> str:
+    return f"xianlinji:live:playlease:{stream_key}:{client_ip.strip() or 'local'}"
+
+
+def grant_playback_lease(stream_key: str, client_ip: str, *, ttl_seconds: int = 180) -> None:
+    key = _lease_key(stream_key, client_ip)
+    _LOCAL_PLAY_LEASES[key] = time.time() + ttl_seconds
+    try:
+        live_room_broker._redis.set(key, "1", ex=ttl_seconds)
+    except RedisError:
+        pass
+
+
+def has_playback_lease(stream_key: str, client_ip: str) -> bool:
+    key = _lease_key(stream_key, client_ip)
+    now = time.time()
+    local_exp = _LOCAL_PLAY_LEASES.get(key)
+    if local_exp is not None:
+        if local_exp > now:
+            return True
+        _LOCAL_PLAY_LEASES.pop(key, None)
+    try:
+        return bool(live_room_broker._redis.exists(key))
+    except RedisError:
+        return False
+
+
+def check_live_rate_limit(bucket: str, *, limit: int, window_seconds: int) -> bool:
+    """Return True if allowed, False if rate limit exceeded."""
+    key = f"xianlinji:live:rl:{bucket}"
+    try:
+        with live_room_broker._redis.pipeline() as pipe:
+            pipe.incr(key)
+            pipe.expire(key, window_seconds, nx=True)
+            count = int(pipe.execute()[0])
+        return count <= limit
+    except RedisError:
+        now = time.time()
+        count, exp = _LOCAL_RATE_WINDOWS.get(key, (0, 0.0))
+        if now >= exp:
+            count, exp = 1, now + window_seconds
+        else:
+            count += 1
+        _LOCAL_RATE_WINDOWS[key] = (count, exp)
+        return count <= limit
+
+
+def contains_blocked_live_words(content: str) -> str | None:
+    normalized = "".join((content or "").lower().split())
+    for word in _BLOCKED_LIVE_WORDS:
+        if word in normalized:
+            return word
+    return None
+
+
+def _mask_buyer_name(raw: str | None) -> str:
+    text = (raw or "").strip()
+    if not text:
+        return "邻里成员"
+    if len(text) == 1:
+        return f"{text}*"
+    return f"{text[0]}{'*' * min(2, len(text) - 1)}"
+
+
+def broadcast_live_order_tickers(db, order) -> None:
+    """Emit real-time purchase ticker banners for any live-attributed items in a newly placed order."""
+    from sqlalchemy import select
+    from app.models.order import MerchantOrder, OrderItem
+    from app.models.user import User
+
+    rows = db.execute(
+        select(OrderItem.live_session_id, OrderItem.product_name_snapshot, OrderItem.quantity)
+        .join(MerchantOrder, OrderItem.merchant_order_id == MerchantOrder.id)
+        .where(
+            MerchantOrder.consumer_order_id == order.id,
+            OrderItem.live_session_id.is_not(None),
+        )
+    ).all()
+    if not rows:
+        return
+    user = db.get(User, order.user_id)
+    buyer_raw = (user.nickname if user and user.nickname else None) or order.recipient_name
+    buyer_masked = _mask_buyer_name(buyer_raw)
+    for session_id, product_name, quantity in rows:
+        if session_id is None:
+            continue
+        live_room_broker.publish_sync(
+            session_id,
+            {
+                "type": "order_ticker",
+                "session_id": str(session_id),
+                "buyer_name": buyer_masked,
+                "product_name": product_name,
+                "quantity": int(quantity),
+            },
+        )
+
+
+def resolve_hls_url(row: LiveSession, *, play_token: str | None = None) -> str | None:
     if row.stream_mode == "cloud_cdn":
         return row.playback_hls_url
     if row.stream_mode == "self_hosted":
         if row.playback_hls_url:
-            return row.playback_hls_url
-        if not row.stream_key:
+            base_url = row.playback_hls_url
+        elif row.stream_key:
+            base = get_settings().live_hls_public_base.rstrip("/")
+            base_url = f"{base}/{row.stream_key}/index.m3u8"
+        else:
             return None
-        base = get_settings().live_hls_public_base.rstrip("/")
-        return f"{base}/{row.stream_key}/index.m3u8"
+        if play_token and "pt=" not in base_url:
+            sep = "&" if "?" in base_url else "?"
+            return f"{base_url}{sep}{urlencode({'pt': play_token})}"
+        return base_url
     return row.playback_hls_url
 
 
-def playback_descriptor(row: LiveSession) -> dict[str, Any]:
+def playback_descriptor(row: LiveSession, *, include_play_token: bool = False) -> dict[str, Any]:
+    pt: str | None = None
+    if include_play_token and row.stream_mode == "self_hosted" and row.stream_key:
+        pt = sign_stream_playback_token(row.stream_key)
     return {
         "mode": row.stream_mode,
         "stream_online": bool(row.stream_online),
-        "hls_url": resolve_hls_url(row),
+        "hls_url": resolve_hls_url(row, play_token=pt),
         "flv_url": row.playback_flv_url,
+        "play_token": pt,
     }
 
 

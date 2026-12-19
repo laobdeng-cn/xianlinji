@@ -17,32 +17,22 @@ const mobileClose = ref<HTMLButtonElement>()
 const systemHealth = ref<'checking' | 'ok' | 'degraded'>('checking')
 let healthTimer: number | undefined
 
-const showWechatShopNav = import.meta.env.VITE_ENABLE_WECHAT_SHOP_NAV === '1'
-
 const merchantNavigation = [
   { label: '经营', items: [{ label: '工作台', icon: 'home', path: '/' }] },
   { label: '订单与履约', items: [
     { label: '订单管理', icon: 'bag', path: '/orders' },
     { label: '配送履约', icon: 'truck', path: '/fulfillment' },
     { label: '配送设置', icon: 'location', path: '/delivery-settings' },
-    { label: '订单开票', icon: 'receipt', path: '/order-invoices' },
   ] },
   { label: '商品', items: [
     { label: '商品管理', icon: 'package', path: '/products' },
     { label: '消费者评价', icon: 'star', path: '/consumer-reviews' },
     { label: '库存管理', icon: 'chart', path: '/inventory' },
   ] },
-  { label: '直播与推广', items: [
+  { label: '直播与营销', items: [
     { label: '直播带货', icon: 'video', path: '/live' },
-    { label: '商品推广', icon: 'tag', path: '/affiliate' },
     { label: '店铺优惠券', icon: 'ticket', path: '/coupons' },
   ] },
-  ...(showWechatShopNav ? [{ label: '微信小店', items: [
-    { label: '小店试运营', icon: 'store', path: '/wechat-shop-operations' },
-    { label: '微信小店订单', icon: 'bag', path: '/wechat-shop-orders' },
-    { label: '小店结算对账', icon: 'wallet', path: '/wechat-shop-settlement' },
-    { label: '小店账期汇总', icon: 'fileText', path: '/wechat-shop-fund-periods' },
-  ] }] : []),
   { label: '店铺设置', items: [
     { label: '店铺装修', icon: 'store', path: '/store' },
     { label: '资质认证', icon: 'shield', path: '/qualification' },
@@ -53,30 +43,17 @@ const platformNavigation = [
     { label: '运营总览', icon: 'chart', path: '/platform-analytics' },
     { label: '私域会员与邀请', icon: 'award', path: '/platform-membership' },
     { label: '首页运营与自检', icon: 'megaphone', path: '/platform-storefront' },
+    { label: '储值周期与提货卡', icon: 'wallet', path: '/platform-retention' },
+    { label: '自提与集采', icon: 'location', path: '/platform-local' },
     { label: '直播场次报表', icon: 'video', path: '/platform-live' },
-    ...(showWechatShopNav ? [{ label: '小店试运营', icon: 'store', path: '/platform-wechat-shop-operations' }] : []),
   ] },
-  { label: '审核与履约', items: [
+  { label: '审核与运营', items: [
     { label: '平台审核', icon: 'shield', path: '/platform-review' },
     { label: '产地批次审核', icon: 'package', path: '/platform-product-batches' },
     { label: '站内公告', icon: 'megaphone', path: '/platform-announcements' },
     { label: '平台优惠券', icon: 'ticket', path: '/platform-coupons' },
     { label: '消费者反馈工单', icon: 'headset', path: '/platform-feedback' },
-    { label: '消费者评价审核', icon: 'star', path: '/platform-consumer-reviews' },
     { label: '退款售后', icon: 'refresh', path: '/platform-refunds' },
-    ...(showWechatShopNav ? [{ label: '微信小店订单', icon: 'bag', path: '/platform-wechat-shop-orders' }] : []),
-    { label: '支付异常核查', icon: 'warning', path: '/platform-payments' },
-    { label: '微信发货同步', icon: 'truck', path: '/platform-wechat-shipping' },
-  ] },
-  { label: '分销与结算', items: [
-    { label: '交易账单对账', icon: 'fileText', path: '/platform-trade-bills' },
-    { label: '资金账单对账', icon: 'receipt', path: '/platform-fund-bills' },
-    ...(showWechatShopNav ? [
-      { label: '小店结算对账', icon: 'wallet', path: '/platform-wechat-shop-settlement' },
-      { label: '小店账期汇总', icon: 'chart', path: '/platform-wechat-shop-fund-periods' },
-    ] : []),
-    { label: '分销管理', icon: 'users', path: '/platform-affiliate' },
-    { label: '佣金提现审核', icon: 'award', path: '/platform-withdrawals' },
   ] },
 ]
 const isPlatform = computed(() => String(route.name).startsWith('platform-'))
@@ -88,8 +65,7 @@ const workspaceHome = computed(() => isPlatform.value ? '/platform-analytics' : 
 const profileName = computed(() => isPlatform.value ? '平台审核员' : merchantSession.profile?.business_name || '商家账户')
 
 function isActive(path: string) {
-  return route.path === path || (['/orders', '/live', '/platform-live', '/wechat-shop-operations',
-    '/platform-wechat-shop-operations'].includes(path) && route.path.startsWith(path + '/'))
+  return route.path === path || (['/orders', '/live', '/platform-live'].includes(path) && route.path.startsWith(path + '/'))
 }
 
 function logout() {

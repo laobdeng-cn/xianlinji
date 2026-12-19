@@ -5,7 +5,7 @@ import MarketPageHeader from '@/components/MarketPageHeader.vue'
 import InviteGateCard from '@/components/InviteGateCard.vue'
 import StoreMedia from '@/components/StoreMedia.vue'
 import ProductCover from '@/components/ProductCover.vue'
-import { CatalogApiError, fetchStore, yuan, type Product } from '@/services/api'
+import { CatalogApiError, fetchStore, yuan, type Product, type ProductSpec } from '@/services/api'
 import { addToCart } from '@/services/cart'
 import { fetchMe, isLoggedIn } from '@/services/consumer'
 import { useLibraryToggle } from '@/services/consumer-library'
@@ -23,6 +23,7 @@ import {
   type LiveComment,
   type LiveCouponBanner,
   type LiveDetail,
+  type LiveOrderTickerEvent,
   type WechatShopEntry,
 } from '@/services/live'
 import { canRequestWechatSubscribe, requestWechatSubscribe, returnToInbox } from '@/services/notifications'
@@ -70,6 +71,16 @@ const claimedCoupons = ref<Set<string>>(new Set())
 const claimingCoupon = ref(false)
 const featuredProductId = ref<string | null>(null)
 const featuredProductOverride = ref<Product | null>(null)
+const currentUserId = ref<string | null>(null)
+const isMuted = ref(false)
+const orderTicker = ref<LiveOrderTickerEvent | null>(null)
+let orderTickerTimer: ReturnType<typeof setTimeout> | undefined
+
+// Multi-SKU picker sheet inside live room
+const skuSheetProduct = ref<Product | null>(null)
+const skuSelectedId = ref<string | null>(null)
+const skuQty = ref(1)
+const skuBusy = ref(false)
 
 // Immersive room UI state
 const muted = ref(true)
@@ -406,6 +417,8 @@ async function startHlsPlayback(hostEl: HTMLElement, src: string, seq: number) {
     if (seq !== attachSeq || nativeVideoEl !== video) return
     const Hls = mod.default
     if (Hls.isSupported()) {
+      const ptMatch = src.match(/[?&]pt=([^&]+)/)
+      const playTokenParam = ptMatch ? ptMatch[1] : ''
       const hls = new Hls({
         lowLatencyMode: false,
         liveSyncDurationCount: 3,
@@ -415,6 +428,14 @@ async function startHlsPlayback(hostEl: HTMLElement, src: string, seq: number) {
         maxBufferHole: 1.0,
         nudgeMaxRetry: 10,
         enableWorker: true,
+        xhrSetup: playTokenParam
+          ? (xhr: XMLHttpRequest, url: string) => {
+              if (!/[?&]pt=/.test(url)) {
+                const sep = url.includes('?') ? '&' : '?'
+                xhr.open('GET', `${url}${sep}pt=${playTokenParam}`, true)
+              }
+            }
+          : undefined,
       })
       hlsInstance = hls
       hls.loadSource(src)
@@ -608,12 +629,33 @@ function applyWsMessage(raw: string) {
       activeCoupon.value = s.active_coupon || null
       pinnedComment.value = s.pinned_comment || null
       comments.value = Array.isArray(s.comments) ? s.comments : []
+      isMuted.value = Boolean(s.muted)
       scrollChatBottom()
       void attachH5Video()
     } else if (msg.type === 'viewer_count') {
       viewerCount.value = Number(msg.viewer_count || 0)
     } else if (msg.type === 'like') {
       likeCount.value = Number(msg.like_count || 0)
+    } else if (msg.type === 'user_muted') {
+      if (currentUserId.value && String(msg.user_id) === currentUserId.value) {
+        isMuted.value = Boolean(msg.muted)
+        if (isMuted.value) {
+          showCommentBox.value = false
+          uni.showToast({ title: '您已在本场直播中被禁言', icon: 'none' })
+        } else {
+          uni.showToast({ title: '主播已解除您的禁言', icon: 'none' })
+        }
+      }
+    } else if (msg.type === 'order_ticker' && msg.product_name) {
+      orderTicker.value = {
+        buyer_name: String(msg.buyer_name || '邻里成员'),
+        product_name: String(msg.product_name),
+        quantity: Number(msg.quantity || 1),
+      }
+      if (orderTickerTimer) clearTimeout(orderTickerTimer)
+      orderTickerTimer = setTimeout(() => {
+        orderTicker.value = null
+      }, 4500)
     } else if (msg.type === 'comment' && msg.comment) {
       if (!comments.value.some(c => c.id === msg.comment.id)) {
         comments.value = [...comments.value.slice(-79), msg.comment]
@@ -722,9 +764,13 @@ async function load(refresh = false) {
     if (!refresh) {
       if (!preview.value && !lockedByServer) {
         void refreshFollow()
+        if (isLoggedIn()) {
+          void fetchMe().then(me => { currentUserId.value = me?.id || null }).catch(() => {})
+        }
         void fetchLiveRoomState(id.value).then(state => {
           memberLocked.value = false
           memberSuspended.value = false
+          isMuted.value = Boolean(state.muted)
           streamOnline.value = Boolean(state.stream_online)
           playbackHlsUrl.value = state.playback?.hls_url || playbackHlsUrl.value
           viewerCount.value = Math.max(viewerCount.value, Number(state.viewer_count || 0))
@@ -822,7 +868,36 @@ function openProduct(productId: string) {
   uni.navigateTo({ url: '/pages/product/detail?id=' + encodeURIComponent(productId) + source })
 }
 
+const activeSpecsForSheet = computed<ProductSpec[]>(() =>
+  (skuSheetProduct.value?.specs || []).filter(s => s.is_active)
+)
+
+const selectedSheetSpec = computed<ProductSpec | null>(() => {
+  const list = activeSpecsForSheet.value
+  if (!list.length) return null
+  return list.find(s => s.id === skuSelectedId.value) ?? list[0]
+})
+
+function openSkuProductDetail() {
+  const pid = skuSheetProduct.value?.id
+  skuSheetProduct.value = null
+  if (pid) openProduct(pid)
+}
+
+function openLocalPickupFromLive() {
+  showBagDrawer.value = false
+  uni.navigateTo({ url: '/pages/club/local?tab=pickup' })
+}
+
 async function quickAddCart(product: Product) {
+  const activeSpecs = (product.specs || []).filter(s => s.is_active)
+  if (activeSpecs.length > 0) {
+    skuSheetProduct.value = product
+    const firstInStock = activeSpecs.find(s => s.stock_quantity > 0) ?? activeSpecs[0]
+    skuSelectedId.value = firstInStock?.id ?? null
+    skuQty.value = 1
+    return
+  }
   if (!product.stock_quantity) {
     uni.showToast({ title: '该商品暂时售罄', icon: 'none' })
     return
@@ -833,6 +908,27 @@ async function quickAddCart(product: Product) {
     uni.showToast({ title: '已加入购物车', icon: 'success' })
   } catch (reason) {
     uni.showToast({ title: reason instanceof Error ? reason.message : '加购失败', icon: 'none' })
+  }
+}
+
+async function confirmSkuAddCart() {
+  const prod = skuSheetProduct.value
+  const spec = selectedSheetSpec.value
+  if (!prod || !spec || skuBusy.value) return
+  if (spec.stock_quantity < 1) {
+    uni.showToast({ title: '该规格暂时售罄', icon: 'none' })
+    return
+  }
+  skuBusy.value = true
+  if (detail.value?.status === 'live') void captureLiveVisit(id.value, prod.id)
+  try {
+    await addToCart(prod, Math.max(1, skuQty.value), spec.id)
+    skuSheetProduct.value = null
+    uni.showToast({ title: `已加购 ${spec.label} × ${skuQty.value}`, icon: 'success' })
+  } catch (reason) {
+    uni.showToast({ title: reason instanceof Error ? reason.message : '加购失败', icon: 'none' })
+  } finally {
+    skuBusy.value = false
   }
 }
 
@@ -860,6 +956,10 @@ async function claimLiveCoupon() {
 }
 
 function openCommentInput() {
+  if (isMuted.value) {
+    uni.showToast({ title: '您已在本场直播中被禁言', icon: 'none' })
+    return
+  }
   if (!isLoggedIn()) {
     uni.showModal({
       title: '登录后发弹幕',
@@ -1016,6 +1116,7 @@ onUnload(() => {
   pageActive = false
   if (unmuteHintTimer) { clearTimeout(unmuteHintTimer); unmuteHintTimer = undefined }
   if (singleTapTimer) { clearTimeout(singleTapTimer); singleTapTimer = undefined }
+  if (orderTickerTimer) { clearTimeout(orderTickerTimer); orderTickerTimer = undefined }
   stopRefresh()
   closeRoomWs()
   destroyHls()
@@ -1167,6 +1268,14 @@ onShareTimeline(() => ({
         </button>
       </view>
 
+      <!-- 实时成单播报飘条 -->
+      <view v-if="orderTicker" class="order-ticker-row">
+        <view class="order-ticker-pill">
+          <text class="order-ticker-dot">刚拍</text>
+          <text class="order-ticker-txt">{{ orderTicker.buyer_name }} 拍下了 {{ orderTicker.product_name }} × {{ orderTicker.quantity }}</text>
+        </view>
+      </view>
+
       <!-- 弹幕与竖版讲解卡左右并排 -->
       <view class="studio-mid-row">
         <scroll-view class="chat-stream" scroll-y :scroll-top="chatScrollTop" scroll-with-animation>
@@ -1224,7 +1333,9 @@ onShareTimeline(() => ({
 
       <!-- 抖音经典底栏：左「说点什么」+ 右「小黄车 / 分享 / 点赞」 -->
       <view v-if="!showCommentBox" class="studio-dock">
-        <button class="comment-trigger" @tap="openCommentInput">说点什么…</button>
+        <button class="comment-trigger" :class="{ 'is-muted': isMuted }" @tap="openCommentInput">
+          {{ isMuted ? '您已在本场直播中被禁言' : '说点什么…' }}
+        </button>
         <button class="bag-dock-btn" aria-label="直播商品" @tap="showBagDrawer = true">
           <image class="bag-dock-svg" src="/static/storefront/icons/live-bag-white.svg" mode="aspectFit" aria-hidden="true" />
           <text class="bag-dock-count">{{ detail.products.length }}</text>
@@ -1270,7 +1381,10 @@ onShareTimeline(() => ({
       <view class="bag-sheet" @tap.stop>
         <view class="bag-sheet-head">
           <text class="bag-sheet-title">本场直播商品（{{ detail.products.length }}）</text>
-          <button class="bag-sheet-close" aria-label="关闭商品抽屉" @tap="showBagDrawer = false">关闭</button>
+          <view class="bag-head-right">
+            <button class="bag-pickup-link" @tap="openLocalPickupFromLive">本地免运费自提 ›</button>
+            <button class="bag-sheet-close" aria-label="关闭商品抽屉" @tap="showBagDrawer = false">关闭</button>
+          </view>
         </view>
         <scroll-view class="bag-sheet-list" scroll-y>
           <view v-if="!detail.products.length" class="bag-empty">本场暂未挂载商品</view>
@@ -1288,7 +1402,9 @@ onShareTimeline(() => ({
               <view class="bag-item-foot">
                 <text class="bag-item-price">¥{{ yuan(item.price) }}</text>
                 <view class="bag-item-btns">
-                  <button class="bag-add-btn" :disabled="!item.stock_quantity" @tap.stop="quickAddCart(item)">加购</button>
+                  <button class="bag-add-btn" :disabled="!item.stock_quantity" @tap.stop="quickAddCart(item)">
+                    {{ item.specs?.some(s => s.is_active) ? '选规格' : '加购' }}
+                  </button>
                   <button class="bag-buy-btn" :disabled="!item.stock_quantity" @tap.stop="openProduct(item.id)">
                     {{ item.stock_quantity ? '去抢购' : '售罄' }}
                   </button>
@@ -1297,6 +1413,52 @@ onShareTimeline(() => ({
             </view>
           </view>
         </scroll-view>
+      </view>
+    </view>
+
+    <!-- 直播间内多规格 SKU 选择弹窗（不退出直播画面） -->
+    <view v-if="skuSheetProduct && selectedSheetSpec" class="bag-mask sku-mask" @tap="skuSheetProduct = null">
+      <view class="sku-sheet" @tap.stop>
+        <view class="sku-head">
+          <view class="sku-thumb">
+            <ProductCover :src="storefrontPhotos(skuSheetProduct)[0]" :name="skuSheetProduct.name" :emoji-size="44" />
+          </view>
+          <view class="sku-head-meta">
+            <text class="sku-price">¥{{ yuan(selectedSheetSpec.price) }}</text>
+            <text class="sku-stock">库存 {{ selectedSheetSpec.stock_quantity }} · {{ selectedSheetSpec.unit }}</text>
+            <text class="sku-picked">已选：{{ selectedSheetSpec.label }}</text>
+          </view>
+          <button class="bag-sheet-close" @tap="skuSheetProduct = null">关闭</button>
+        </view>
+        <view class="sku-group">
+          <text class="sku-group-label">选择规格</text>
+          <view class="sku-pills">
+            <button
+              v-for="spec in activeSpecsForSheet"
+              :key="spec.id"
+              class="sku-pill"
+              :class="{ active: spec.id === selectedSheetSpec.id, soldout: spec.stock_quantity < 1 }"
+              :disabled="spec.stock_quantity < 1"
+              @tap="skuSelectedId = spec.id; skuQty = 1"
+            >
+              {{ spec.label }} · ¥{{ yuan(spec.price) }}
+            </button>
+          </view>
+        </view>
+        <view class="sku-qty-row">
+          <text class="sku-group-label">购买数量</text>
+          <view class="sku-stepper">
+            <button class="sku-step-btn" :disabled="skuQty <= 1" @tap="skuQty = Math.max(1, skuQty - 1)">-</button>
+            <text class="sku-step-val">{{ skuQty }}</text>
+            <button class="sku-step-btn" :disabled="skuQty >= selectedSheetSpec.stock_quantity" @tap="skuQty = Math.min(selectedSheetSpec.stock_quantity, skuQty + 1)">+</button>
+          </view>
+        </view>
+        <view class="sku-actions">
+          <button class="sku-detail-btn" @tap="openSkuProductDetail">查看详情</button>
+          <button class="sku-confirm-btn" :disabled="skuBusy || selectedSheetSpec.stock_quantity < 1" @tap="confirmSkuAddCart">
+            {{ skuBusy ? '加购中…' : '加入购物车' }}
+          </button>
+        </view>
       </view>
     </view>
   </view>
@@ -1971,4 +2133,91 @@ onShareTimeline(() => ({
   background: rgba(10, 9, 8, 0.78);
   backdrop-filter: blur(12px);
 }
+.order-ticker-row { margin-bottom: 6px; display: flex; }
+.order-ticker-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 78%;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(220, 36, 48, 0.92), rgba(245, 130, 32, 0.9));
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(220, 36, 48, 0.28);
+}
+.order-ticker-dot {
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  font-size: 10px;
+  flex: none;
+}
+.order-ticker-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.comment-trigger.is-muted { opacity: 0.65; color: rgba(255, 255, 255, 0.7); }
+.bag-head-right { display: flex; align-items: center; gap: 8px; }
+.bag-pickup-link {
+  margin: 0;
+  padding: 0 10px;
+  height: 26px;
+  line-height: 26px;
+  border-radius: 999px;
+  border: 1px solid #bbf7d0;
+  background: #f0fdf4;
+  color: #166534;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.bag-pickup-link::after { border: 0; }
+.sku-mask { z-index: 55; }
+.sku-sheet {
+  width: 100%;
+  background: #fff;
+  border-radius: 18px 18px 0 0;
+  padding: 16px 16px calc(18px + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+}
+.sku-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+.sku-thumb { width: 64px; height: 64px; border-radius: 10px; overflow: hidden; flex: none; background: #f3f4f6; }
+.sku-head-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.sku-price { font-size: 18px; font-weight: 800; color: #dc2430; }
+.sku-stock { font-size: 12px; color: #6b7280; }
+.sku-picked { font-size: 12px; color: #111827; font-weight: 600; }
+.sku-group { margin-bottom: 14px; }
+.sku-group-label { display: block; font-size: 13px; font-weight: 700; color: #1f2937; margin-bottom: 8px; }
+.sku-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.sku-pill {
+  margin: 0;
+  padding: 0 12px;
+  height: 32px;
+  line-height: 30px;
+  border-radius: 999px;
+  border: 1px solid #d1d5db;
+  background: #fff;
+  color: #374151;
+  font-size: 12px;
+}
+.sku-pill::after { border: 0; }
+.sku-pill.active { border-color: #dc2430; background: #fff1f2; color: #dc2430; font-weight: 700; }
+.sku-pill.soldout { opacity: 0.45; }
+.sku-qty-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+.sku-stepper { display: inline-flex; align-items: center; gap: 10px; }
+.sku-step-btn {
+  width: 28px; height: 28px; line-height: 26px; margin: 0; padding: 0;
+  border-radius: 8px; border: 1px solid #d1d5db; background: #fff; color: #111827; font-size: 15px;
+}
+.sku-step-btn::after { border: 0; }
+.sku-step-val { font-size: 14px; font-weight: 700; min-width: 24px; text-align: center; color: #111827; }
+.sku-actions { display: grid; grid-template-columns: 1fr 1.6fr; gap: 10px; }
+.sku-detail-btn {
+  height: 40px; line-height: 38px; margin: 0; border-radius: 999px;
+  border: 1px solid #d1d5db; background: #fff; color: #374151; font-size: 13.5px; font-weight: 600;
+}
+.sku-detail-btn::after { border: 0; }
+.sku-confirm-btn {
+  height: 40px; line-height: 40px; margin: 0; border-radius: 999px; border: 0;
+  background: #dc2430; color: #fff; font-size: 14px; font-weight: 700;
+}
+.sku-confirm-btn::after { border: 0; }
 </style>

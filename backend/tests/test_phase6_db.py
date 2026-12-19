@@ -797,44 +797,6 @@ class OrderDatabaseTests(unittest.TestCase):
             self.assertIsNone(updated.json()["region"])
             self.assertIsNotNone(updated.json()["avatar_url"])
 
-    def test_invoice_is_scoped_to_paid_completed_store_and_private_file(self):
-        root = "/api/v1/consumer/invoices"
-        order = self.client.post("/api/v1/consumer/orders", headers=self.headers, json=self.payload()).json()
-        child, = order["stores"]
-        title = {"kind":"person","name":"隔离库开票验收","taxId":""}
-        self.assertEqual(self.client.post(root+"/titles",headers=self.headers,json=title).status_code, 201)
-        self.assertEqual(self.client.get(root+"/titles",headers=self.other_headers).json(), [])
-        application = {"merchant_order_id":child["id"], "request_id":str(uuid.uuid4()), "type":"ordinary",
-                       "content":"items", "title":title}
-        self.assertEqual(self.client.post(root,headers=self.headers,json=application).status_code,409)
-        self.assertEqual(self.client.post(root,headers=self.other_headers,json=application).status_code,404)
-        self.verify_payment(order)
-        seller = self.seller()
-        shipped = self.client.post(f"/api/v1/merchant/orders/{child['id']}/ship", headers=seller,
-                                   json={"carrier":"顺丰","tracking_number":"INV-001"})
-        self.assertEqual(shipped.status_code,200,shipped.text)
-        self.assertEqual(self.client.post(f"/api/v1/consumer/merchant-orders/{child['id']}/confirm-receipt",headers=self.headers).status_code,200)
-        eligible = self.client.get(root+"/eligible",headers=self.headers).json()["items"]
-        self.assertEqual([row["id"] for row in eligible], [child["id"]])
-        requested = self.client.post(root,headers=self.headers,json=application)
-        self.assertEqual(requested.status_code,201,requested.text)
-        row = requested.json()
-        self.assertEqual((row["order"]["amount"],row["status"]),("25.00","pending"))
-        self.assertEqual(self.client.post(root,headers=self.headers,json=application).json()["id"],row["id"])
-        self.assertEqual(self.client.post(root,headers=self.headers,json={**application,"request_id":str(uuid.uuid4())}).status_code,409)
-        issue = f"/api/v1/merchant/invoices/{row['id']}/issue"
-        pdf = b"%PDF-1.4\n% isolated test data\n%%EOF\n"
-        attachment = {"file":("issued.pdf",pdf,"application/pdf")}
-        number = "TEST-" + uuid.uuid4().hex[:16]
-        self.assertEqual(self.client.post(issue,headers=seller,data={"invoice_number":number,"amount_cents":2499},files=attachment).status_code,409)
-        ref = f"{root}/{row['id']}/pdf"
-        self.assertEqual(self.client.get(ref,headers=self.headers).status_code,404)
-        published = self.client.post(issue,headers=seller,data={"invoice_number":number,"amount_cents":2500},files=attachment)
-        self.assertEqual(published.status_code,200,published.text)
-        self.assertEqual(published.json()["status"],"issued")
-        self.assertEqual(self.client.get(ref,headers=self.other_headers).status_code,404)
-        self.assertEqual(self.client.get(ref,headers=self.headers).content,pdf)
-
     def test_live_follow_finds_next_public_session_and_history_clear_is_private(self):
         store = self.stores[0]
         with SessionLocal() as db:

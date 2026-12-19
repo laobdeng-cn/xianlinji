@@ -113,10 +113,6 @@
             <text class="step-text">{{ step }}</text>
           </view>
         </view>
-        <button v-if="selectedArticle.id === 'apply'" class="support-link answer-link" @tap="openOnboarding">
-          <text>查看商家入驻指引</text>
-          <text class="support-link-arrow" aria-hidden="true">›</text>
-        </button>
       </view>
 
       <!-- 卡片 4：联系客服 -->
@@ -382,11 +378,6 @@ function nextQuestions() {
 function openArticle(id: string) {
   selectedId.value = id
   void scrollTo('#help-answer')
-}
-
-function openOnboarding() {
-  if (getCurrentPages().slice(-2, -1)[0]?.route === 'pages/support/onboarding') uni.navigateBack()
-  else uni.navigateTo({ url: '/pages/support/onboarding' })
 }
 
 function contactInWechat() {

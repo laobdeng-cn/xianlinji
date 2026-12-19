@@ -1,0 +1,580 @@
+"""Phase 6 P2 routes: Local pickup points & reservations, group procurement + card issuance, and simple referral leaderboard (no paid/tiered memberships)."""
+
+from __future__ import annotations
+
+import secrets
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.api.v1.routes.p1_retention import _generate_card_code, _serialize_card
+from app.core.consumer_auth import get_current_consumer
+from app.core.security import get_current_platform_admin
+from app.db.session import get_db
+from app.models.consumer_membership import ConsumerMembership, MemberInviteRedemption
+from app.models.order import ConsumerOrder
+from app.models.phase5_p1 import RedemptionCard
+from app.models.phase6_p2 import GroupProcurementInquiry, PickupPoint, PickupReservation
+from app.models.product import Product, ProductSpec
+from app.models.store import Store
+from app.models.user import User
+from app.services.private_membership import ensure_personal_invite_code, require_private_member_access
+
+router = APIRouter(tags=["P2本地自提与内部集采"])
+Db = Annotated[Session, Depends(get_db)]
+Consumer = Annotated[User, Depends(get_current_consumer)]
+Admin = Annotated[User, Depends(get_current_platform_admin)]
+
+_PICKUP_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _today_cn() -> date:
+    return (_utc_now() + timedelta(hours=8)).date()
+
+
+def _yuan_str(cents: int) -> str:
+    return f"{cents / 100:.2f}"
+
+
+def _price_to_cents(val: Decimal | float | int) -> int:
+    return int((Decimal(str(val)) * Decimal("100")).quantize(Decimal("1")))
+
+
+def _mask_name(name: str | None) -> str:
+    text = (name or "").strip()
+    if not text:
+        return "邻里成员"
+    if len(text) == 1:
+        return f"{text}*"
+    return f"{text[0]}{'*' * min(2, len(text) - 1)}"
+
+
+def _generate_pickup_code(db: Session) -> str:
+    for _ in range(30):
+        code = "ZT-" + "".join(secrets.choice(_PICKUP_ALPHABET) for _ in range(6))
+        if db.scalar(select(PickupReservation.id).where(PickupReservation.pickup_code == code)) is None:
+            return code
+    raise HTTPException(500, "自提核销码生成冲突，请重试")
+
+
+def _serialize_point(pt: PickupPoint, store: Store | None = None) -> dict:
+    return {
+        "id": str(pt.id),
+        "store_id": str(pt.store_id),
+        "store_name": store.name if store else "自戎贡耕本地合作农场",
+        "name": pt.name,
+        "district": pt.district,
+        "address": pt.address,
+        "pickup_hours": pt.pickup_hours,
+        "contact_name": pt.contact_name,
+        "contact_phone": pt.contact_phone,
+        "note": pt.note,
+        "sort_order": pt.sort_order,
+        "is_active": pt.is_active,
+        "created_at": pt.created_at,
+    }
+
+
+def _serialize_reservation(
+    res: PickupReservation,
+    point: PickupPoint | None = None,
+    product: Product | None = None,
+) -> dict:
+    cover = None
+    if product is not None:
+        urls = product.image_urls
+        cover = urls[0] if urls else product.image_url
+    return {
+        "id": str(res.id),
+        "pickup_code": res.pickup_code,
+        "pickup_point_id": str(res.pickup_point_id),
+        "pickup_point_name": point.name if point else "本地自提点",
+        "pickup_point_address": point.address if point else "",
+        "pickup_hours": point.pickup_hours if point else "",
+        "product_id": str(res.product_id),
+        "product_name": res.product_name_snapshot,
+        "product_image": cover,
+        "unit_price_yuan": _yuan_str(res.unit_price_cents),
+        "quantity": res.quantity,
+        "total_yuan": _yuan_str(res.total_cents),
+        "pickup_date": res.pickup_date.isoformat(),
+        "contact_name": res.contact_name,
+        "contact_phone": res.contact_phone,
+        "note": res.note,
+        "status": res.status,
+        "picked_up_at": res.picked_up_at,
+        "created_at": res.created_at,
+    }
+
+
+def _serialize_inquiry(row: GroupProcurementInquiry) -> dict:
+    return {
+        "id": str(row.id),
+        "org_name": row.org_name,
+        "contact_name": row.contact_name,
+        "contact_phone": row.contact_phone,
+        "product_id": str(row.product_id) if row.product_id else None,
+        "product_name": row.product_name_snapshot,
+        "expected_quantity": row.expected_quantity,
+        "budget_note": row.budget_note,
+        "delivery_mode": row.delivery_mode,
+        "note": row.note,
+        "status": row.status,
+        "admin_reply": row.admin_reply,
+        "issued_batch_name": row.issued_batch_name,
+        "issued_card_count": row.issued_card_count,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+    }
+
+
+# ==============================================================================
+# P2-1: Local Pickup Points & Reservations (本地定点自提与免运费预约)
+# ==============================================================================
+
+class PickupPointCreateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    store_id: UUID
+    name: str = Field(min_length=1, max_length=100)
+    district: str = Field(default="", max_length=64)
+    address: str = Field(min_length=2, max_length=255)
+    pickup_hours: str = Field(default="每周三、周六 17:30-19:30", max_length=120)
+    contact_name: str = Field(default="", max_length=64)
+    contact_phone: str = Field(default="", max_length=32)
+    note: str = Field(default="", max_length=200)
+    sort_order: int = Field(default=0, ge=0, le=1000)
+    is_active: bool = True
+
+
+class PickupPointPatchIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    district: str | None = Field(default=None, max_length=64)
+    address: str | None = Field(default=None, min_length=2, max_length=255)
+    pickup_hours: str | None = Field(default=None, max_length=120)
+    contact_name: str | None = Field(default=None, max_length=64)
+    contact_phone: str | None = Field(default=None, max_length=32)
+    note: str | None = Field(default=None, max_length=200)
+    sort_order: int | None = Field(default=None, ge=0, le=1000)
+    is_active: bool | None = None
+
+
+class PickupReservationCreateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    pickup_point_id: UUID
+    product_id: UUID
+    quantity: int = Field(default=1, ge=1, le=50)
+    pickup_date: date | None = None
+    contact_name: str = Field(min_length=1, max_length=64)
+    contact_phone: str = Field(min_length=7, max_length=32)
+    note: str = Field(default="", max_length=200)
+
+
+@router.get("/storefront/pickup-points")
+def list_public_pickup_points(db: Db, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    rows = db.scalars(
+        select(PickupPoint)
+        .where(PickupPoint.is_active.is_(True))
+        .order_by(PickupPoint.sort_order, PickupPoint.created_at.desc())
+    ).all()
+    store_ids = {r.store_id for r in rows}
+    stores = {s.id: s for s in db.scalars(select(Store).where(Store.id.in_(store_ids))).all()} if store_ids else {}
+    return {"items": [_serialize_point(r, stores.get(r.store_id)) for r in rows]}
+
+
+@router.get("/consumer/pickup-reservations")
+def list_my_pickup_reservations(db: Db, user: Consumer, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    rows = db.scalars(
+        select(PickupReservation)
+        .where(PickupReservation.user_id == user.id)
+        .order_by(PickupReservation.created_at.desc())
+        .limit(30)
+    ).all()
+    point_ids = {r.pickup_point_id for r in rows}
+    prod_ids = {r.product_id for r in rows}
+    points = {p.id: p for p in db.scalars(select(PickupPoint).where(PickupPoint.id.in_(point_ids))).all()} if point_ids else {}
+    prods = {p.id: p for p in db.scalars(select(Product).where(Product.id.in_(prod_ids))).all()} if prod_ids else {}
+    return {"items": [_serialize_reservation(r, points.get(r.pickup_point_id), prods.get(r.product_id)) for r in rows]}
+
+
+@router.post("/consumer/pickup-reservations", status_code=201)
+def create_pickup_reservation(payload: PickupReservationCreateIn, db: Db, user: Consumer):
+    require_private_member_access(db, user, action_label="预约本地定点自提")
+    point = db.scalar(select(PickupPoint).where(PickupPoint.id == payload.pickup_point_id, PickupPoint.is_active.is_(True)))
+    if point is None:
+        raise HTTPException(404, "自提点不存在或已暂停开放")
+
+    product = db.scalar(select(Product).where(Product.id == payload.product_id).with_for_update())
+    if product is None or product.status != "on_sale":
+        raise HTTPException(404, "所选商品不存在或已下架")
+    if product.stock_quantity < payload.quantity:
+        raise HTTPException(409, f"商品当前剩余库存 {product.stock_quantity} 份，不足以预约 {payload.quantity} 份")
+
+    today = _today_cn()
+    target_date = payload.pickup_date or (today + timedelta(days=1))
+    if target_date < today:
+        raise HTTPException(400, "自提日期不能早于今天")
+
+    product.stock_quantity -= payload.quantity
+    unit_cents = _price_to_cents(product.price)
+    res = PickupReservation(
+        user_id=user.id,
+        pickup_point_id=point.id,
+        product_id=product.id,
+        product_name_snapshot=product.name,
+        unit_price_cents=unit_cents,
+        quantity=payload.quantity,
+        total_cents=unit_cents * payload.quantity,
+        pickup_code=_generate_pickup_code(db),
+        pickup_date=target_date,
+        contact_name=payload.contact_name,
+        contact_phone=payload.contact_phone,
+        note=payload.note,
+        status="reserved",
+    )
+    db.add(res)
+    db.commit()
+    db.refresh(res)
+    return _serialize_reservation(res, point, product)
+
+
+@router.post("/consumer/pickup-reservations/{res_id}/cancel")
+def cancel_pickup_reservation(res_id: UUID, db: Db, user: Consumer):
+    res = db.scalar(
+        select(PickupReservation)
+        .where(PickupReservation.id == res_id, PickupReservation.user_id == user.id)
+        .with_for_update()
+    )
+    if res is None:
+        raise HTTPException(404, "自提预约记录不存在")
+    if res.status != "reserved":
+        raise HTTPException(409, "仅待自提状态的预约可取消")
+
+    product = db.scalar(select(Product).where(Product.id == res.product_id).with_for_update())
+    if product is not None:
+        product.stock_quantity += res.quantity
+
+    res.status = "cancelled"
+    db.commit()
+    db.refresh(res)
+    return _serialize_reservation(res, db.get(PickupPoint, res.pickup_point_id), product)
+
+
+@router.get("/platform/pickup-points")
+def platform_list_pickup_points(db: Db, _admin: Admin):
+    rows = db.scalars(select(PickupPoint).order_by(PickupPoint.sort_order, PickupPoint.created_at.desc())).all()
+    store_ids = {r.store_id for r in rows}
+    stores = {s.id: s for s in db.scalars(select(Store).where(Store.id.in_(store_ids))).all()} if store_ids else {}
+    return {"items": [_serialize_point(r, stores.get(r.store_id)) for r in rows]}
+
+
+@router.post("/platform/pickup-points", status_code=201)
+def platform_create_pickup_point(payload: PickupPointCreateIn, db: Db, _admin: Admin):
+    store = db.get(Store, payload.store_id)
+    if store is None:
+        raise HTTPException(404, "所属店铺不存在")
+    row = PickupPoint(**payload.model_dump())
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _serialize_point(row, store)
+
+
+@router.patch("/platform/pickup-points/{point_id}")
+def platform_patch_pickup_point(point_id: UUID, payload: PickupPointPatchIn, db: Db, _admin: Admin):
+    row = db.scalar(select(PickupPoint).where(PickupPoint.id == point_id).with_for_update())
+    if row is None:
+        raise HTTPException(404, "自提点不存在")
+    for k, v in payload.model_dump(exclude_unset=True).items():
+        setattr(row, k, v)
+    db.commit()
+    db.refresh(row)
+    return _serialize_point(row, db.get(Store, row.store_id))
+
+
+@router.get("/platform/pickup-reservations")
+def platform_list_pickup_reservations(db: Db, _admin: Admin):
+    rows = db.scalars(select(PickupReservation).order_by(PickupReservation.created_at.desc()).limit(100)).all()
+    point_ids = {r.pickup_point_id for r in rows}
+    prod_ids = {r.product_id for r in rows}
+    points = {p.id: p for p in db.scalars(select(PickupPoint).where(PickupPoint.id.in_(point_ids))).all()} if point_ids else {}
+    prods = {p.id: p for p in db.scalars(select(Product).where(Product.id.in_(prod_ids))).all()} if prod_ids else {}
+    return {"items": [_serialize_reservation(r, points.get(r.pickup_point_id), prods.get(r.product_id)) for r in rows]}
+
+
+@router.post("/platform/pickup-reservations/{res_id}/verify")
+def platform_verify_pickup_reservation(res_id: UUID, db: Db, _admin: Admin):
+    res = db.scalar(select(PickupReservation).where(PickupReservation.id == res_id).with_for_update())
+    if res is None:
+        raise HTTPException(404, "自提预约记录不存在")
+    if res.status != "reserved":
+        raise HTTPException(409, "仅待自提记录可执行核销")
+    res.status = "picked_up"
+    res.picked_up_at = _utc_now()
+    db.commit()
+    db.refresh(res)
+    return _serialize_reservation(res, db.get(PickupPoint, res.pickup_point_id), db.get(Product, res.product_id))
+
+
+# ==============================================================================
+# P2-2: Group / Corporate Welfare Procurement Inquiries + 1-Click Card Issuance
+# ==============================================================================
+
+class GroupInquiryCreateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    org_name: str = Field(min_length=2, max_length=120)
+    contact_name: str = Field(min_length=1, max_length=64)
+    contact_phone: str = Field(min_length=7, max_length=32)
+    product_id: UUID | None = None
+    expected_quantity: int = Field(default=20, ge=1, le=10000)
+    budget_note: str = Field(default="", max_length=80)
+    delivery_mode: Literal["cards", "pickup", "delivery"] = "cards"
+    note: str = Field(default="", max_length=300)
+
+
+class GroupInquiryPatchIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    status: Literal["pending", "quoted", "issued", "closed"] | None = None
+    admin_reply: str | None = Field(default=None, max_length=300)
+
+
+class GroupInquiryIssueCardsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    product_id: UUID | None = None
+    product_spec_id: UUID | None = None
+    batch_name: str | None = Field(default=None, max_length=100)
+    count: int = Field(default=5, ge=1, le=50)
+    quantity: int = Field(default=1, ge=1, le=20)
+    expires_days: int = Field(default=180, ge=7, le=1095)
+
+
+@router.get("/consumer/group-inquiries")
+def list_my_group_inquiries(db: Db, user: Consumer, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    rows = db.scalars(
+        select(GroupProcurementInquiry)
+        .where(GroupProcurementInquiry.user_id == user.id)
+        .order_by(GroupProcurementInquiry.created_at.desc())
+        .limit(30)
+    ).all()
+    return {"items": [_serialize_inquiry(r) for r in rows]}
+
+
+@router.post("/consumer/group-inquiries", status_code=201)
+def create_group_inquiry(payload: GroupInquiryCreateIn, db: Db, user: Consumer):
+    prod_name = ""
+    if payload.product_id is not None:
+        prod = db.get(Product, payload.product_id)
+        if prod is None:
+            raise HTTPException(404, "所选意向商品不存在")
+        prod_name = prod.name
+    row = GroupProcurementInquiry(
+        user_id=user.id,
+        org_name=payload.org_name,
+        contact_name=payload.contact_name,
+        contact_phone=payload.contact_phone,
+        product_id=payload.product_id,
+        product_name_snapshot=prod_name,
+        expected_quantity=payload.expected_quantity,
+        budget_note=payload.budget_note,
+        delivery_mode=payload.delivery_mode,
+        note=payload.note,
+        status="pending",
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _serialize_inquiry(row)
+
+
+@router.get("/platform/group-inquiries")
+def platform_list_group_inquiries(db: Db, _admin: Admin):
+    rows = db.scalars(
+        select(GroupProcurementInquiry)
+        .order_by(GroupProcurementInquiry.created_at.desc())
+        .limit(100)
+    ).all()
+    return {"items": [_serialize_inquiry(r) for r in rows]}
+
+
+@router.patch("/platform/group-inquiries/{inquiry_id}")
+def platform_patch_group_inquiry(inquiry_id: UUID, payload: GroupInquiryPatchIn, db: Db, _admin: Admin):
+    row = db.scalar(select(GroupProcurementInquiry).where(GroupProcurementInquiry.id == inquiry_id).with_for_update())
+    if row is None:
+        raise HTTPException(404, "集采需求单不存在")
+    for k, v in payload.model_dump(exclude_unset=True).items():
+        setattr(row, k, v)
+    db.commit()
+    db.refresh(row)
+    return _serialize_inquiry(row)
+
+
+@router.post("/platform/group-inquiries/{inquiry_id}/issue-cards", status_code=201)
+def platform_issue_cards_for_inquiry(inquiry_id: UUID, payload: GroupInquiryIssueCardsIn, db: Db, _admin: Admin):
+    row = db.scalar(select(GroupProcurementInquiry).where(GroupProcurementInquiry.id == inquiry_id).with_for_update())
+    if row is None:
+        raise HTTPException(404, "集采需求单不存在")
+
+    target_prod_id = payload.product_id or row.product_id
+    if target_prod_id is None:
+        raise HTTPException(400, "请先指定要绑定的提货商品")
+
+    product = db.get(Product, target_prod_id)
+    if product is None:
+        raise HTTPException(404, "所选商品不存在")
+
+    spec_label = product.unit or "标准装"
+    if payload.product_spec_id is not None:
+        spec = db.scalar(select(ProductSpec).where(ProductSpec.id == payload.product_spec_id, ProductSpec.product_id == product.id))
+        if spec is None:
+            raise HTTPException(404, "商品规格不存在")
+        spec_label = spec.label
+
+    batch_name = (payload.batch_name or "").strip() or f"{row.org_name} · 集采电子提货卡"
+    expires_at = _utc_now() + timedelta(days=payload.expires_days)
+    created_cards: list[RedemptionCard] = []
+    for _ in range(payload.count):
+        card = RedemptionCard(
+            batch_name=batch_name,
+            card_code=_generate_card_code(db),
+            store_id=product.store_id,
+            product_id=product.id,
+            product_spec_id=payload.product_spec_id,
+            product_name=product.name,
+            spec_label=spec_label,
+            quantity=payload.quantity,
+            status="unused",
+            expires_at=expires_at,
+        )
+        db.add(card)
+        db.flush()
+        created_cards.append(card)
+
+    row.status = "issued"
+    row.issued_batch_name = batch_name
+    row.issued_card_count += len(created_cards)
+    if not row.admin_reply:
+        row.admin_reply = f"已生成批次「{batch_name}」共 {len(created_cards)} 张电子提货卡"
+    db.commit()
+    db.refresh(row)
+
+    store = db.get(Store, product.store_id)
+    return {
+        "inquiry": _serialize_inquiry(row),
+        "cards": [_serialize_card(c, product, store) for c in created_cards],
+    }
+
+
+# ==============================================================================
+# P2-3: Simple Internal Referral Leaderboard & Stats (无等级、纯按人数与成单统计)
+# ==============================================================================
+
+def _build_leaderboard(db: Session, *, masked: bool = True, limit: int = 10) -> list[dict]:
+    rows = db.execute(
+        select(
+            MemberInviteRedemption.inviter_user_id,
+            func.count(MemberInviteRedemption.id).label("invited_count"),
+            func.coalesce(func.sum(MemberInviteRedemption.inviter_points_granted), 0).label("points_earned"),
+        )
+        .where(MemberInviteRedemption.inviter_user_id.is_not(None))
+        .group_by(MemberInviteRedemption.inviter_user_id)
+        .order_by(func.count(MemberInviteRedemption.id).desc(), func.sum(MemberInviteRedemption.inviter_points_granted).desc())
+        .limit(limit)
+    ).all()
+
+    user_ids = [r.inviter_user_id for r in rows if r.inviter_user_id is not None]
+    users = {u.id: u for u in db.scalars(select(User).where(User.id.in_(user_ids))).all()} if user_ids else {}
+
+    out = []
+    for idx, r in enumerate(rows, start=1):
+        u = users.get(r.inviter_user_id)
+        raw_name = (u.nickname or u.email or "内部邻里") if u else "内部邻里"
+        out.append({
+            "rank": idx,
+            "user_id": str(r.inviter_user_id),
+            "display_name": _mask_name(raw_name) if masked else raw_name,
+            "invited_count": int(r.invited_count),
+            "points_earned": int(r.points_earned),
+        })
+    return out
+
+
+@router.get("/consumer/referrals/summary")
+def consumer_referral_summary(db: Db, user: Consumer, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    my_code = ensure_personal_invite_code(db, user.id)
+    if my_code is not None:
+        db.commit()
+
+    redemptions = db.scalars(
+        select(MemberInviteRedemption)
+        .where(MemberInviteRedemption.inviter_user_id == user.id)
+        .order_by(MemberInviteRedemption.created_at.desc())
+        .limit(30)
+    ).all()
+
+    invitee_ids = [r.invitee_user_id for r in redemptions]
+    invitees = {u.id: u for u in db.scalars(select(User).where(User.id.in_(invitee_ids))).all()} if invitee_ids else {}
+    ordered_set: set[UUID] = set()
+    if invitee_ids:
+        ordered_rows = db.scalars(
+            select(ConsumerOrder.user_id)
+            .where(ConsumerOrder.user_id.in_(invitee_ids), ConsumerOrder.status == "paid")
+            .distinct()
+        ).all()
+        ordered_set = set(ordered_rows)
+
+    earned_points = sum(r.inviter_points_granted for r in redemptions)
+    recent_list = []
+    for r in redemptions:
+        u = invitees.get(r.invitee_user_id)
+        raw_name = (u.nickname or u.email or "内部邻里") if u else "内部邻里"
+        recent_list.append({
+            "invitee_name": _mask_name(raw_name),
+            "has_ordered": r.invitee_user_id in ordered_set,
+            "reward_points": r.inviter_points_granted,
+            "joined_at": r.created_at,
+        })
+
+    return {
+        "my_invite_code": my_code.code if my_code else None,
+        "invited_total": len(redemptions),
+        "ordered_friends_count": len(ordered_set),
+        "earned_points": earned_points,
+        "free_membership_note": "自戎贡耕采用本地内部免费邀请制，永久免会费、不设等级；每邀 1 位邻里开通即可获赠积分与无门槛礼券。",
+        "recent_invitees": recent_list,
+        "leaderboard": _build_leaderboard(db, masked=True, limit=10),
+    }
+
+
+@router.get("/platform/referrals/overview")
+def platform_referral_overview(db: Db, _admin: Admin):
+    total_active_members = int(
+        db.scalar(select(func.count(ConsumerMembership.user_id)).where(ConsumerMembership.status == "active")) or 0
+    )
+    total_redemptions = int(db.scalar(select(func.count(MemberInviteRedemption.id))) or 0)
+    member_referred_count = int(
+        db.scalar(select(func.count(MemberInviteRedemption.id)).where(MemberInviteRedemption.inviter_user_id.is_not(None))) or 0
+    )
+    total_inviter_points = int(
+        db.scalar(select(func.coalesce(func.sum(MemberInviteRedemption.inviter_points_granted), 0))) or 0
+    )
+    return {
+        "total_active_members": total_active_members,
+        "total_redemptions": total_redemptions,
+        "member_referred_count": member_referred_count,
+        "total_inviter_points": total_inviter_points,
+        "leaderboard": _build_leaderboard(db, masked=False, limit=15),
+    }

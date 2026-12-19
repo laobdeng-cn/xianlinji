@@ -55,14 +55,6 @@
       "style": { "navigationStyle": "custom", "navigationBarTitleText": "会员与积分", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
     },
     {
-      "path": "pages/mine/following",
-      "style": { "navigationStyle": "custom", "navigationBarTitleText": "我的关注", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
-    },
-    {
-      "path": "pages/mine/history",
-      "style": { "navigationStyle": "custom", "navigationBarTitleText": "浏览记录", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
-    },
-    {
       "path": "pages/mine/notifications",
       "style": {
         "navigationStyle": "custom",
@@ -135,19 +127,6 @@
       ]
     },
     {
-      "root": "pages/replay",
-      "pages": [
-        {
-          "path": "index",
-          "style": { "navigationStyle": "custom", "navigationBarTitleText": "直播回放", "backgroundColor": "#f5f5f7", "enablePullDownRefresh": true }
-        },
-        {
-          "path": "detail",
-          "style": { "navigationStyle": "custom", "navigationBarTitleText": "直播回放", "backgroundColor": "#f5f7f4" }
-        }
-      ]
-    },
-    {
       "root": "pages/security",
       "pages": [
         {
@@ -166,10 +145,6 @@
         {
           "path": "help",
           "style": { "navigationStyle": "custom", "navigationBarTitleText": "帮助中心", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
-        },
-        {
-          "path": "onboarding",
-          "style": { "navigationStyle": "custom", "navigationBarTitleText": "商家入驻指引", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
         }
       ]
     },
@@ -212,31 +187,6 @@
       ]
     },
     {
-      "root": "pages/invoices",
-      "pages": [
-        {
-          "path": "index",
-          "style": { "navigationStyle": "custom", "navigationBarTitleText": "发票管理", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
-        },
-        {
-          "path": "apply",
-          "style": { "navigationStyle": "custom", "navigationBarTitleText": "申请开票", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
-        },
-        {
-          "path": "records",
-          "style": { "navigationStyle": "custom", "navigationBarTitleText": "开票记录", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
-        },
-        {
-          "path": "detail",
-          "style": { "navigationStyle": "custom", "navigationBarTitleText": "开票详情", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
-        },
-        {
-          "path": "titles",
-          "style": { "navigationStyle": "custom", "navigationBarTitleText": "发票抬头", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
-        }
-      ]
-    },
-    {
       "root": "pages/reviews",
       "pages": [
         {
@@ -250,19 +200,6 @@
         {
           "path": "feed",
           "style": { "navigationStyle": "custom", "navigationBarTitleText": "评价", "backgroundColor": "#f5f7f5" }
-        }
-      ]
-    },
-    {
-      "root": "pages/promotion",
-      "pages": [
-        {
-          "path": "index",
-          "style": { "navigationStyle": "custom", "navigationBarTitleText": "推广中心", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
-        },
-        {
-          "path": "wallet",
-          "style": { "navigationStyle": "custom", "navigationBarTitleText": "佣金账户", "navigationBarBackgroundColor": "#f5f5f7", "backgroundColor": "#f5f5f7" }
         }
       ]
     },
@@ -366,6 +303,27 @@
             "navigationStyle": "custom",
             "navigationBarTitleText": "好友赠礼",
             "backgroundColor": "#f5f4f1"
+          }
+        }
+      ]
+    },
+    {
+      "root": "pages/club",
+      "pages": [
+        {
+          "path": "wallet",
+          "style": {
+            "navigationStyle": "custom",
+            "navigationBarTitleText": "贡耕权益中心",
+            "backgroundColor": "#f5f4f1"
+          }
+        },
+        {
+          "path": "local",
+          "style": {
+            "navigationStyle": "custom",
+            "navigationBarTitleText": "本地熟人服务",
+            "backgroundColor": "#f5f4f0"
           }
         }
       ]

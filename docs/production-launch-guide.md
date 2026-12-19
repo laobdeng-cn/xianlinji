@@ -82,7 +82,7 @@ openssl rand -hex 24
 # 1. 上线前强制配置核验（存在红线问题会自动阻断退出）
 bash infra/scripts/prod-preflight.sh infra/.env.prod
 
-# 2. 构建并启动完整生产栈（自动执行数据库 0066 迁移 + 签发 HTTPS 证书）
+# 2. 构建并启动完整生产栈（自动执行数据库 0070 迁移 + 签发 HTTPS 证书）
 docker compose --env-file infra/.env.prod -f infra/compose.prod.yaml up -d --build
 
 # 3. 查看所有容器健康状态
@@ -90,7 +90,7 @@ docker compose --env-file infra/.env.prod -f infra/compose.prod.yaml ps
 ```
 
 > 如需启用自建 MediaMTX 直播或微信小店同步 Worker，在启动命令上按需追加：
-> `--profile self-hosted-live` 或 `--profile wechat-shop`。
+> 若使用自建流媒体，启动时追加 `--profile self-hosted-live`。
 
 ---
 

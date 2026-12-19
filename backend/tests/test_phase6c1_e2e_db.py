@@ -26,7 +26,9 @@ from app.models.order import ConsumerOrder, MerchantOrder
 from app.models.refund import RefundEvent, RefundRecord
 from app.models.user import User
 import test_phase6b_db as phase6b_fixtures
-from test_wechat_trade_bills import APPID, MERCHANT_NO, bill_csv, bill_row
+
+APPID = "wx1111111111111111"
+MERCHANT_NO = "1900000109"
 
 # Keep these payments outside the trade and fund reconciliation fixture windows.
 BILL_DAY = date(2026, 9, 10)
@@ -292,25 +294,6 @@ class Phase6C1EndToEndTests(unittest.TestCase):
         self.assertEqual(n_refund, 4)  # submitting, processing, succeeded, rejected stale query
         self.assertIn(-2, movements)
         self.assertNotIn(+2, movements)
-        bill_url = "/api/v1/platform/wechat-trade-bills"
-        trade = uuid.UUID(oid).hex
-        transaction = payment["transaction_id"]
-        statement = bill_csv(
-            bill_row(BILL_DAY, trade=trade, transaction=transaction, pay=created["total_amount"]),
-            bill_row(BILL_DAY, trade=trade, transaction=transaction, kind="REFUND", pay="0.00", refund=returned["refund"]["amount"],
-                     refund_number=refund_no, refund_id=provider.refunds[refund_no]["refund_id"], refund_state="SUCCESS"),
-        )
-        account = SimpleNamespace(wechat_pay_mchid=MERCHANT_NO, wechat_appid=APPID)
-        with patch("app.api.v1.routes.wechat_trade_bills.get_settings", return_value=account):
-            imported = self.client.post(bill_url, headers=admin, data={"bill_date": str(BILL_DAY)},
-                                        files={"file": ("sample.csv", statement, "text/csv")})
-            self.assertEqual(imported.status_code, 201, imported.text)
-            report = self.client.get(bill_url + "/" + imported.json()["bill"]["id"], headers=admin,
-                                     params={"outcome": "matched"})
-            self.assertEqual(report.status_code, 200, report.text)
-            sample = {item["kind"]: item for item in report.json()["items"] if item["trade_number"] == trade}
-            self.assertEqual({kind: item["outcome"] for kind, item in sample.items()},
-                             {"SUCCESS": "matched", "REFUND": "matched"})
 
     def test_multiple_stores_refund_only_child_subtotals(self):
         products = [

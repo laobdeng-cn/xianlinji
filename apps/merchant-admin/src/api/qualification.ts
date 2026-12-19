@@ -1,20 +1,4 @@
-import type { LiveComparePage } from './wechatShopLiveCompare'
-import type { LiveProductPage } from './wechatShopLiveProducts'
-import type { LiveShopDataStatus, ShopOperationsPage } from './wechatShopOperations'
-import type { ShopAlertDecision, ShopAlertDetail, ShopAlertPage } from './wechatShopAlerts'
-import type { AcceptanceRecord, ReadinessResult, TrialStore } from './wechatShopReadiness'
-import type { PilotDecision, PilotWorkbench } from './wechatShopPilot'
-import type { ShopReport } from './wechatShopLiveReport'
-import { periodPath, type PeriodEvent, type PeriodDetail, type PeriodFlowDetail, type PeriodList, type PeriodRequest, type ShopPeriod } from './wechatShopPeriod'
-import type { SettlementReviewPayload, SettlementBackfill, SettlementBackfillResult, SettlementDetail, SettlementPage, SettlementReviewEvent } from './wechatShopSettlement'
-import type { BillFilter, BillReviewDecision, BillReviewEvent, TradeBillHistory, TradeBillImport, TradeBillReport } from './tradeBills'
-import type { FundBill, FundBillHistory, FundFilter, FundReport, FundReviewEvent } from './fundBills'
-import type {
-  PayoutReconciliation, PayoutStatementRow, SandboxPayoutDecision, WithdrawalDecision,
-  WithdrawalDetail, WithdrawalQueue, WithdrawalStatus,
-} from './withdrawal'
-import { liveQuery, type LiveDetail, type LivePage, type LiveStatus, type LiveSummary, type ReplayMetrics, type ReplayMetricsWindow } from './live'
-import { pageQuery, type AffiliateLedger, type AffiliatePage, type AffiliateProfile, type AffiliateStatus } from './affiliate'
+import { liveQuery, type LiveDetail, type LivePage, type LiveStatus, type LiveSummary } from './live'
 import type { ShippingReport, ShippingReportPage, ShippingReportStatus } from './shipping'
 import { reactive } from 'vue'
 import { ApiError, merchantSession, type QualificationStatus } from './merchant'
@@ -145,125 +129,9 @@ export const qualificationApi = {
 }
 
 export const platformApi = {
-  shopSettlements: (filters: URLSearchParams) => request<SettlementPage>('/wechat-shop/settlements?' + filters, 'platform'),
-  backfillShopSettlements: (data: SettlementBackfill) =>
-    request<SettlementBackfillResult>('/wechat-shop/settlements/backfill', 'platform', { method: 'POST', body: JSON.stringify(data) }),
-  reviewShopSettlement: (id: string, data: SettlementReviewPayload) =>
-    request<SettlementDetail>('/wechat-shop/settlements/' + encodeURIComponent(id) + '/review', 'platform', { method: 'POST', body: JSON.stringify(data) }),
-  shopSettlementReviewHistory: (id: string, offset: number) =>
-    request<{ items: SettlementReviewEvent[] }>('/wechat-shop/settlements/' + encodeURIComponent(id) + '/review?limit=10&offset=' + offset, 'platform'),
-  shopSettlement: (id: string) => request<SettlementDetail>('/wechat-shop/settlements/' + encodeURIComponent(id), 'platform'),
-  refreshShopSettlement: (id: string) =>
-    request<SettlementDetail>('/wechat-shop/settlements/' + encodeURIComponent(id) + '/refresh', 'platform', { method: 'POST' }),
-  shopFundPeriods: (filters: URLSearchParams) => request<PeriodList>('/wechat-shop/fund-periods?' + filters, 'platform'),
-  queueShopFundPeriod: (data: PeriodRequest) =>
-    request<ShopPeriod>('/wechat-shop/fund-periods', 'platform', { method: 'POST', body: JSON.stringify(data) }),
-  shopFundPeriod: (id: string, filters: URLSearchParams) =>
-    request<PeriodDetail>('/wechat-shop/fund-periods/' + encodeURIComponent(id) + '?' + filters, 'platform'),
-  shopPeriodFlow: (id: string, flow: string) => request<PeriodFlowDetail>(periodPath(id, 'flow', flow), 'platform'),
-  repairPeriodFlow: (id: string, flow: string) =>
-    request<PeriodFlowDetail>(periodPath(id, 'repair', flow), 'platform', { method: 'POST' }),
-
-  reviewPeriodFlow: (id: string, flow: string, data: SettlementReviewPayload) =>
-    request<PeriodFlowDetail>(periodPath(id, 'review', flow), 'platform', { method: 'POST', body: JSON.stringify(data) }),
-  periodFlowHistory: (id: string, flow: string, offset: number) =>
-    request<{ items: PeriodEvent[] }>(periodPath(id, 'review', flow) + '&limit=10&offset=' + offset, 'platform'),
-  shopTradeStores: () => request<ShopTradeStore[]>('/wechat-shop/stores', 'platform'),
-  shopOperations: (filters: URLSearchParams) => request<ShopOperationsPage>('/wechat-shop/operations?' + filters, 'platform'),
-  shopReadinessStores: () => request<TrialStore[]>('/wechat-shop/operations/readiness/stores', 'platform'),
-  shopPilot: () => request<PilotWorkbench>('/wechat-shop/operations/pilot', 'platform'),
-  decideShopPilot: (decision: PilotDecision) =>
-    request<void>('/wechat-shop/operations/pilot', 'platform', { method: 'POST', body: JSON.stringify(decision) }),
-  shopReadiness: (id: string, filters: URLSearchParams) =>
-    request<ReadinessResult>('/wechat-shop/operations/readiness/' + encodeURIComponent(id) + '?' + filters, 'platform'),
-  recordShopAcceptance: (id: string, filters: URLSearchParams, record: AcceptanceRecord) =>
-    request<void>('/wechat-shop/operations/readiness/' + encodeURIComponent(id) + '/manual?' + filters, 'platform', {
-      method: 'PUT', body: JSON.stringify(record),
-    }),
-  shopAlerts: (filters: URLSearchParams) => request<ShopAlertPage>('/wechat-shop/operations/alerts?' + filters, 'platform'),
-  shopAlert: (id: string, filters = new URLSearchParams()) =>
-    request<ShopAlertDetail>('/wechat-shop/operations/alerts/' + encodeURIComponent(id) + '?' + filters, 'platform'),
-  actOnShopAlert: (id: string, decision: ShopAlertDecision) => request<ShopAlertDetail>(
-    '/wechat-shop/operations/alerts/' + encodeURIComponent(id) + '/action', 'platform',
-    { method: 'POST', body: JSON.stringify(decision) },
-  ),
-  shopLiveDataStatus: (id: string) =>
-    request<LiveShopDataStatus>('/wechat-shop/operations/live/' + encodeURIComponent(id), 'platform'),
-  shopTradeRecords: (kind: ShopTradeKind, filters: URLSearchParams) =>
-    request<ShopTradePage>('/wechat-shop/records/' + kind + '?' + filters, 'platform'),
-  shopTradeOrder: (id: string) => request<ShopOrderDetail>('/wechat-shop/orders/' + encodeURIComponent(id), 'platform'),
-  fundBills: (limit: number, offset: number) =>
-    request<FundBillHistory>(`/wechat-fund-bills?limit=${limit}&offset=${offset}`, 'platform'),
-  importFundBill(date: string, merchant: string, file: File) {
-    const body = new FormData()
-    body.set('bill_date', date)
-    body.set('merchant_no', merchant)
-    body.set('account_type', 'BASIC')
-    body.set('file', file)
-    return request<{ bill: FundBill; duplicate: boolean }>('/wechat-fund-bills', 'platform', { method: 'POST', body })
-  },
-  fundBill: (id: string, outcome: FundFilter, limit: number, offset: number) =>
-    request<FundReport>(`/wechat-fund-bills/${id}?outcome=${outcome}&limit=${limit}&offset=${offset}`, 'platform'),
-  fundReviewHistory: (id: string, key: string, offset: number) =>
-    request<{ items: FundReviewEvent[] }>(`/wechat-fund-bills/${id}/reviews/${encodeURIComponent(key)}?offset=${offset}`, 'platform'),
-  recordFundReview: (id: string, key: string, body: BillReviewDecision) =>
-    request<FundReviewEvent>(`/wechat-fund-bills/${id}/reviews/${encodeURIComponent(key)}`, 'platform',
-      { method: 'POST', body: JSON.stringify(body) }),
-  exportFundBill: (id: string, date: string) =>
-    download(`/wechat-fund-bills/${id}/differences.csv`, 'platform', `微信资金差异-${date}.csv`),
-  tradeBills: (limit: number, offset: number) =>
-    request<TradeBillHistory>(`/wechat-trade-bills?limit=${limit}&offset=${offset}`, 'platform'),
-  importTradeBill(date: string, file: File) {
-    const body = new FormData()
-    body.set('bill_date', date)
-    body.set('file', file)
-    return request<TradeBillImport>('/wechat-trade-bills', 'platform', { method: 'POST', body })
-  },
-  tradeBill: (id: string, outcome: BillFilter, limit: number, offset: number) =>
-    request<TradeBillReport>(`/wechat-trade-bills/${encodeURIComponent(id)}?outcome=${outcome}&limit=${limit}&offset=${offset}`, 'platform'),
-  tradeBillReviewHistory: (id: string, key: string, offset: number) =>
-    request<{ items: BillReviewEvent[] }>(`/wechat-trade-bills/${encodeURIComponent(id)}/reviews/${encodeURIComponent(key)}?offset=${offset}`, 'platform'),
-  recordTradeBillReview: (id: string, key: string, body: BillReviewDecision) =>
-    request<BillReviewEvent>(`/wechat-trade-bills/${encodeURIComponent(id)}/reviews/${encodeURIComponent(key)}`, 'platform',
-      { method: 'POST', body: JSON.stringify(body) }),
-  exportTradeBill: (id: string, date: string) =>
-    download(`/wechat-trade-bills/${encodeURIComponent(id)}/differences.csv`, 'platform', `微信交易差异-${date}.csv`),
-  withdrawalQueue: (status: WithdrawalStatus, page: number) =>
-    request<WithdrawalQueue>('/affiliate/withdrawals?status=' + status + '&' + pageQuery(page), 'platform'),
-  withdrawalDetail: (id: string) => request<WithdrawalDetail>('/affiliate/withdrawals/' + encodeURIComponent(id), 'platform'),
-  updateWithdrawal: (id: string, body: WithdrawalDecision) => request<WithdrawalDetail>(
-    '/affiliate/withdrawals/' + encodeURIComponent(id) + '/action', 'platform',
-    { method: 'POST', body: JSON.stringify(body) },
-  ),
-  sandboxPayout: (id: string, body: SandboxPayoutDecision) => request<WithdrawalDetail>(
-    '/affiliate/withdrawals/' + encodeURIComponent(id) + '/payout', 'platform',
-    { method: 'POST', body: JSON.stringify(body) },
-  ),
-  queryPayout: (id: string, attempt: string, wechat: boolean) => request<WithdrawalDetail & { query_outcome: string }>(
-    '/affiliate/withdrawals/' + encodeURIComponent(id) + '/payout/' + encodeURIComponent(attempt) + (wechat ? '/wechat-query' : '/query'), 'platform',
-    { method: 'POST' },
-  ),
-  reconcilePayout: (day: string, rows: PayoutStatementRow[], wechat: boolean) => request<PayoutReconciliation>(
-    wechat ? '/affiliate/wechat-payout-reconciliation' : '/affiliate/payout-reconciliation', 'platform', { method: 'POST', body: JSON.stringify({ day, rows }) },
-  ),
-  shopLiveComparison: (filters: URLSearchParams) =>
-    request<LiveComparePage>('/live/shop-comparison?' + filters, 'platform'),
-  shopLiveProducts: (filters: URLSearchParams) =>
-    request<LiveProductPage>('/live/shop-products?' + filters, 'platform'),
-  shopLiveReport: (id: string, filters: URLSearchParams) =>
-    request<ShopReport>('/live/sessions/' + encodeURIComponent(id) + '/wechat-shop-report?' + filters, 'platform'),
   liveSessions: (page: number, status: LiveStatus | '') =>
     request<LivePage<LiveSummary>>('/live/sessions?' + liveQuery(page, status ? { status } : {}), 'platform'),
   liveSessionDetail: (id: string) => request<LiveDetail>('/live/sessions/' + encodeURIComponent(id), 'platform'),
-  liveReplayMetrics: (id: string, window: ReplayMetricsWindow) =>
-    request<ReplayMetrics>(`/live/sessions/${encodeURIComponent(id)}/replay/metrics?window=${window}`, 'platform'),
-  affiliateProfiles: (status: AffiliateStatus, page: number) =>
-    request<AffiliatePage<AffiliateProfile>>('/affiliate/profiles?status=' + status + '&' + pageQuery(page), 'platform'),
-  reviewAffiliate: (id: string, status: Exclude<AffiliateStatus, 'pending'>, note: string) =>
-    request<Pick<AffiliateProfile, 'status' | 'review_note' | 'reviewed_at'>>(
-      '/affiliate/profiles/' + encodeURIComponent(id), 'platform', { method: 'PUT', body: JSON.stringify({ status, note }) },
-    ),
-  affiliateLedger: (page: number) => request<AffiliateLedger>('/affiliate/ledger?' + pageQuery(page), 'platform'),
   shippingReports(status: ShippingReportStatus | '', limit: number, offset: number) {
     const params = new URLSearchParams({ limit: String(limit), offset: String(offset) })
     if (status) params.set('status', status)
@@ -308,4 +176,3 @@ export const platformApi = {
     return await response.blob()
   },
 }
-import type { ShopOrderDetail, ShopTradeKind, ShopTradePage, ShopTradeStore } from './wechatShopTrade'

@@ -19,12 +19,9 @@ from app.models.live import LiveSession, LiveSessionProduct, WechatShopProductBi
 from app.models.wechat_shop_alert import WechatShopAlert
 from app.models.wechat_shop_period import WechatShopPeriod
 from app.models.wechat_shop_trade import WechatShopLiveBinding, WechatShopOrder, WechatShopSync
-from app.services import wechat_shop_connection, wechat_shop_period, wechat_shop_pilot, wechat_shop_settlement, wechat_shop_sync
+from app.services import wechat_shop_connection, wechat_shop_pilot
 from app.services.live import utc_now
 from app.services.wechat_shop import WechatShop
-from app.services.wechat_shop_alerts import monitor_heartbeat
-from app.services.wechat_shop_settlement import published_through
-from app.services.wechat_shop_worker import HEARTBEAT_KEYS, worker_heartbeats
 
 STORE = UUID("10000000-0000-4000-8000-000000000001")
 SCENE = UUID("10000000-0000-4000-8000-000000000002")
@@ -87,8 +84,6 @@ def seed() -> None:
                                          verification_status="verified", verification_generation=connection.generation, checked_at=now),
                 WechatShopLiveBinding(session_id=SCENE, store_id=STORE, shop_appid=APPID, finder_id=FINDER,
                                       live_id=LIVE_ID, title=show.title, started_at=show.started_at, verified_at=now),
-                WechatShopPeriod(store_id=STORE, shop_appid=APPID, day=published_through(now).date() - timedelta(days=1),
-                                 due_at=now),
             ])
         show = db.get(LiveSession, SCENE)
         anchor = int((show.started_at + timedelta(minutes=5)).timestamp())
@@ -144,10 +139,9 @@ def fake_provider(request: httpx.Request) -> httpx.Response:
 
 def install_simulator() -> None:
     client = WechatShop(httpx.Client(transport=httpx.MockTransport(fake_provider)))
-    from app.api.v1.routes import live, wechat_shop_live
+    from app.api.v1.routes import live
 
-    for module in (live, wechat_shop_live, wechat_shop_sync, wechat_shop_period, wechat_shop_settlement):
-        module.wechat_shop_client = lambda: client
+    live.wechat_shop_client = lambda: client
 
 
 def release_state() -> dict:
@@ -175,24 +169,13 @@ def smoke() -> None:
     with httpx.Client(base_url="http://web", timeout=8, trust_env=False) as client:
         client.get("/health/dependencies").raise_for_status()
         client.get("/platform-review").raise_for_status()
-        client.get("/wechat-shop-operations/readiness").raise_for_status()
-        public_route = client.get(f"/api/v1/live/sessions/{SCENE}")
-        with SessionLocal() as db:
-            _, public_id = wechat_shop_pilot.public_gate(db)
-        assert public_route.status_code == (200 if public_id == SCENE else 404)
         for role, login in (("merchant", MERCHANT_EMAIL), ("platform", PLATFORM_EMAIL)):
             root = f"/api/v1/{role}"
             auth = client.post(root + "/auth/login", json={"email": login, "password": PASSWORD}).raise_for_status()
             headers = {"Authorization": f"Bearer {auth.json()['access_token']}"}
-            detail = client.get(f"{root}/wechat-shop/operations/readiness/{STORE}", headers=headers).raise_for_status().json()
-            assert detail["store"]["appid"] == APPID
-            assert len(detail["manual"]) == 4
-            if role == "platform":
-                client.get(root + "/wechat-shop/operations/pilot", headers=headers).raise_for_status()
             scene = client.get(f"{root}/live/sessions/{SCENE}", headers=headers).raise_for_status().json()
             assert scene["wechat_channels"]["finder_id"] == FINDER
-            assert scene["products"][0]["wechat_shop"]["shop_product_id"] == PRODUCT
-        print("Merchant, platform, pilot visibility and readiness routes OK.")
+        print("Merchant, platform and live session routes OK.")
 
 
 def fresh(stamp: datetime | None) -> bool:
@@ -204,28 +187,15 @@ def main() -> int:
     operation = sys.argv.pop(1) if len(sys.argv) > 1 else ""
     if operation == "seed":
         seed()
-    elif operation == "sync":
-        from app.scripts.sync_wechat_shop import main as watch_sync
-
-        install_simulator()
-        sys.argv.insert(1, "--watch")
-        return watch_sync()
     elif operation == "probe":
         print(json.dumps(probe(), ensure_ascii=False))
     elif operation == "smoke":
         smoke()
     elif operation == "release-gate":
         redis_client.set(GATE, "ready")
-    elif operation == "expire-heartbeats":
-        redis_client.delete(*HEARTBEAT_KEYS.values())
     elif operation == "mark":
         with SessionLocal.begin() as db:
             db.get(Store, STORE).description = "候选版发布演练标记"
-    elif operation == "worker-health":
-        return int(not all(fresh(stamp) for stamp in worker_heartbeats().values()))
-    elif operation == "alert-health":
-        stamp = monitor_heartbeat()
-        return int(not stamp or not fresh(datetime.fromisoformat(stamp).astimezone(timezone.utc)))
     else:
         raise SystemExit("Unknown preproduction fixture operation.")
     return 0

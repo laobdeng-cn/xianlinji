@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import jwt
+from jwt import InvalidTokenError
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -15,7 +17,14 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.consumer_auth import get_current_consumer, get_optional_consumer, resolve_consumer_from_token_str
-from app.core.security import MerchantIdentity, get_current_merchant
+from app.core.security import (
+    MerchantIdentity,
+    PLATFORM_AUDIENCE,
+    TOKEN_AUDIENCE,
+    TOKEN_ISSUER,
+    get_current_merchant,
+    jwt_key,
+)
 from app.db.session import SessionLocal, get_db
 from app.models.coupon import CouponCampaign
 from app.models.live import LiveComment, LiveRoomMute, LiveSession
@@ -24,22 +33,30 @@ from app.models.product import Product
 from app.models.store import Store
 from app.models.user import User
 from app.services.catalog import public_store_conditions
-from app.services.live import PUBLIC_STATUSES, active_live_coupon, available_live_coupons, public_session_products, utc_now
+from app.services.live import PUBLIC_STATUSES, active_live_coupon, available_live_coupons, public_session_products, session_metrics, utc_now
 from app.services.live_room import (
+    check_live_rate_limit,
+    contains_blocked_live_words,
     ensure_stream_key,
+    extract_query_param,
     extract_query_token,
     extract_stream_key_from_path,
     generate_stream_key,
+    grant_playback_lease,
+    has_playback_lease,
     live_room_broker,
     merchant_stream_config,
     playback_descriptor,
     serialize_comment,
     serialize_coupon,
     serialize_featured_product,
+    verify_stream_playback_token,
     verify_stream_publish_token,
 )
 from app.services.private_membership import is_active_member, require_private_member_access
 from app.services.wechat_shop_pilot import public_gate
+
+_EMPTY_METRICS = {"orders": 0, "paid_orders": 0, "gross_amount": "0.00", "refund_amount": "0.00"}
 
 router = APIRouter(tags=["直播间实时互动与推流"])
 Db = Annotated[Session, Depends(get_db)]
@@ -125,11 +142,24 @@ def _display_name(user: User) -> str:
     if raw:
         return raw[:32]
     if user.phone and len(user.phone) >= 4:
-        return f"鲜邻用户{user.phone[-4:]}"
+        return f"自戎邻友{user.phone[-4:]}"
     return f"邻友{str(user.id)[:6]}"
 
 
-def _build_room_state(db: Session, row: LiveSession, store_name: str, *, viewer_user_id: UUID | None = None) -> dict:
+def _record_viewer_join(session_id: UUID, current_viewers: int) -> tuple[int, int]:
+    with SessionLocal() as db:
+        row = db.scalar(select(LiveSession).where(LiveSession.id == session_id).with_for_update())
+        if row is None:
+            return current_viewers, 0
+        row.total_view_count = int(row.total_view_count or 0) + 1
+        row.peak_viewer_count = max(int(row.peak_viewer_count or 0), current_viewers)
+        db.commit()
+        return row.peak_viewer_count, row.total_view_count
+
+
+def _build_room_state(db: Session, row: LiveSession, store_name: str, *, viewer_user_id: UUID | None = None, include_play_token: bool | None = None) -> dict:
+    if include_play_token is None:
+        include_play_token = get_settings().private_membership_gate_enabled
     recent_rows = list(
         reversed(
             db.scalars(
@@ -157,6 +187,7 @@ def _build_room_state(db: Session, row: LiveSession, store_name: str, *, viewer_
     muted = False
     if viewer_user_id is not None:
         muted = db.get(LiveRoomMute, (row.id, viewer_user_id)) is not None
+    current_viewers = live_room_broker.viewer_count(row.id)
     return {
         "session_id": str(row.id),
         "store_id": str(row.store_id),
@@ -164,8 +195,10 @@ def _build_room_state(db: Session, row: LiveSession, store_name: str, *, viewer_
         "status": row.status,
         "stream_mode": row.stream_mode,
         "stream_online": bool(row.stream_online),
-        "playback": playback_descriptor(row),
-        "viewer_count": live_room_broker.viewer_count(row.id),
+        "playback": playback_descriptor(row, include_play_token=include_play_token),
+        "viewer_count": current_viewers,
+        "peak_viewer_count": max(int(row.peak_viewer_count or 0), current_viewers),
+        "total_view_count": int(row.total_view_count or 0),
         "like_count": int(row.like_count or 0),
         "featured_product_id": str(featured_product.id) if featured_product else None,
         "featured_product": serialize_featured_product(featured_product),
@@ -192,6 +225,10 @@ def post_consumer_comment(session_id: UUID, payload: CommentIn, db: Db, consumer
         raise HTTPException(409, "直播已结束，暂不可发送弹幕")
     if db.get(LiveRoomMute, (row.id, consumer.id)) is not None:
         raise HTTPException(403, "您已在本场直播中被禁言")
+    if contains_blocked_live_words(payload.content):
+        raise HTTPException(422, "弹幕包含受限词，请修改后再发送")
+    if not check_live_rate_limit(f"comment:{row.id}:{consumer.id}", limit=3, window_seconds=5):
+        raise HTTPException(429, "发言太快啦，请稍后再试")
     comment = LiveComment(
         session_id=row.id,
         user_id=consumer.id,
@@ -216,6 +253,9 @@ def like_live_session(session_id: UUID, payload: LikeIn, db: Db, viewer: Optiona
     row, _ = _public_session(db, session_id)
     if row.status == "ended":
         raise HTTPException(409, "直播已结束")
+    rl_actor = str(viewer.id) if viewer else "anon"
+    if not check_live_rate_limit(f"like:{row.id}:{rl_actor}", limit=20, window_seconds=10):
+        raise HTTPException(429, "点赞太快啦，请稍后再试")
     new_count = db.scalar(
         update(LiveSession)
         .where(LiveSession.id == row.id)
@@ -234,21 +274,54 @@ def _room_state_snapshot(session_id: UUID) -> dict:
         return _build_room_state(db, row, name)
 
 
-def _initial_room_state(session_id: UUID, raw_token: str | None = None) -> dict:
+def _is_authorized_studio_host(db: Session, session_id: UUID, raw_token: str | None) -> bool:
+    if not raw_token:
+        return False
+    try:
+        key = jwt_key()
+    except HTTPException:
+        return False
+    # Accept merchant token owning the session's store
+    try:
+        claims = jwt.decode(raw_token, key, algorithms=["HS256"], audience=TOKEN_AUDIENCE, issuer=TOKEN_ISSUER)
+        merchant_id = UUID(str(claims.get("merchant_id")))
+        owned = db.scalar(
+            select(LiveSession.id)
+            .join(Store, LiveSession.store_id == Store.id)
+            .where(LiveSession.id == session_id, Store.merchant_id == merchant_id)
+        )
+        if owned is not None:
+            return True
+    except (InvalidTokenError, ValueError, TypeError):
+        pass
+    # Accept platform admin token
+    try:
+        claims = jwt.decode(raw_token, key, algorithms=["HS256"], audience=PLATFORM_AUDIENCE, issuer=TOKEN_ISSUER)
+        uid = UUID(str(claims.get("sub")))
+        user = db.get(User, uid)
+        if user is not None and user.is_platform_admin:
+            return True
+    except (InvalidTokenError, ValueError, TypeError):
+        pass
+    return False
+
+
+def _initial_room_state(session_id: UUID, raw_token: str | None = None) -> tuple[dict, bool]:
     with SessionLocal() as db:
-        viewer = resolve_consumer_from_token_str(db, raw_token) if raw_token else None
-        if get_settings().private_membership_gate_enabled:
+        is_host = _is_authorized_studio_host(db, session_id, raw_token)
+        viewer = None if is_host else (resolve_consumer_from_token_str(db, raw_token) if raw_token else None)
+        if get_settings().private_membership_gate_enabled and not is_host:
             if viewer is None or not is_active_member(db, viewer.id):
                 raise HTTPException(403, "membership_required")
         row, name = _public_session(db, session_id)
-        return _build_room_state(db, row, name, viewer_user_id=viewer.id if viewer else None)
+        return _build_room_state(db, row, name, viewer_user_id=viewer.id if viewer else None), is_host
 
 
 @router.websocket("/live/sessions/{session_id}/ws")
 async def live_room_websocket(websocket: WebSocket, session_id: UUID):
     raw_token = websocket.query_params.get("token")
     try:
-        initial_state = await asyncio.to_thread(_initial_room_state, session_id, raw_token)
+        initial_state, is_host = await asyncio.to_thread(_initial_room_state, session_id, raw_token)
     except HTTPException as exc:
         await websocket.close(code=4403 if exc.status_code in (401, 403) else 4404)
         return
@@ -265,6 +338,10 @@ async def live_room_websocket(websocket: WebSocket, session_id: UUID):
     tasks = []
     try:
         count, queue = await live_room_broker.connect(session_id, websocket, snapshot=_room_state_snapshot)
+        if not is_host:
+            peak, total_views = await asyncio.to_thread(_record_viewer_join, session_id, count)
+            initial_state["peak_viewer_count"] = max(int(initial_state.get("peak_viewer_count") or 0), peak)
+            initial_state["total_view_count"] = max(int(initial_state.get("total_view_count") or 0), total_views)
         initial_state["viewer_count"] = count
         await websocket.send_json({"type": "init", "state": initial_state})
         tasks = [asyncio.create_task(receive(queue)), asyncio.create_task(send(queue))]
@@ -323,6 +400,7 @@ def get_merchant_room_state(session_id: UUID, db: Db, auth: MerchantAuth, respon
         "stream_config": merchant_stream_config(row),
         "available_coupons": [serialize_coupon(item) for item in coupons],
         "muted_user_ids": muted_ids,
+        "metrics": session_metrics(db, [row.id]).get(row.id, _EMPTY_METRICS),
     }
 
 
@@ -422,6 +500,7 @@ def mute_viewer(session_id: UUID, user_id: UUID, db: Db, auth: MerchantAuth):
     if db.get(LiveRoomMute, (row.id, user_id)) is None:
         db.add(LiveRoomMute(session_id=row.id, user_id=user_id, muted_at=utc_now()))
         db.commit()
+    live_room_broker.publish_sync(row.id, {"type": "user_muted", "user_id": str(user_id), "muted": True})
 
 
 @router.delete("/merchant/live/sessions/{session_id}/mutes/{user_id}", status_code=204)
@@ -429,14 +508,16 @@ def unmute_viewer(session_id: UUID, user_id: UUID, db: Db, auth: MerchantAuth):
     row, _ = _owned_session(db, auth.merchant.id, session_id)
     db.execute(delete(LiveRoomMute).where(LiveRoomMute.session_id == row.id, LiveRoomMute.user_id == user_id))
     db.commit()
+    live_room_broker.publish_sync(row.id, {"type": "user_muted", "user_id": str(user_id), "muted": False})
 
 
-def _verify_media_secret(header_secret: str | None) -> None:
+def _verify_media_secret(header_secret: str | None, query_secret: str | None = None) -> None:
     expected = get_settings().live_media_webhook_secret
     if expected is None:
         return
     raw = expected.get_secret_value()
-    if raw and not hmac.compare_digest(raw, (header_secret or "").strip()):
+    provided = (header_secret or query_secret or "").strip()
+    if raw and not hmac.compare_digest(raw, provided):
         raise HTTPException(401, "invalid media webhook secret")
 
 
@@ -444,9 +525,10 @@ def _verify_media_secret(header_secret: str | None) -> None:
 def media_server_auth(
     payload: MediaAuthIn,
     db: Db,
+    secret: str | None = Query(default=None),
     x_live_media_secret: Annotated[str | None, Header(alias="X-Live-Media-Secret")] = None,
 ):
-    _verify_media_secret(x_live_media_secret)
+    _verify_media_secret(x_live_media_secret, secret)
     stream_key = extract_stream_key_from_path(payload.path or "")
     if not stream_key:
         raise HTTPException(401, "missing stream key")
@@ -456,6 +538,17 @@ def media_server_auth(
     if payload.action in ("read", "playback"):
         if row.status == "ended":
             raise HTTPException(401, "session ended")
+        pt = extract_query_param(payload.query or "", "pt")
+        client_ip = (payload.ip or "").strip()
+        if pt is not None:
+            if not verify_stream_playback_token(stream_key, pt):
+                raise HTTPException(401, "invalid playback token")
+            grant_playback_lease(stream_key, client_ip)
+            return {"ok": True}
+        if get_settings().private_membership_gate_enabled:
+            if has_playback_lease(stream_key, client_ip):
+                return {"ok": True}
+            raise HTTPException(401, "playback token required")
         return {"ok": True}
     if payload.action == "publish":
         if row.status == "ended":
@@ -471,9 +564,10 @@ def media_server_auth(
 def media_server_event(
     payload: MediaEventIn,
     db: Db,
+    secret: str | None = Query(default=None),
     x_live_media_secret: Annotated[str | None, Header(alias="X-Live-Media-Secret")] = None,
 ):
-    _verify_media_secret(x_live_media_secret)
+    _verify_media_secret(x_live_media_secret, secret)
     stream_key = extract_stream_key_from_path(payload.path)
     if not stream_key:
         raise HTTPException(404, "stream not found")
@@ -484,6 +578,6 @@ def media_server_event(
         return {"ok": True, "session_id": str(row.id), "stream_online": False}
     row.stream_online = payload.event == "ready"
     db.commit()
-    descriptor = playback_descriptor(row)
+    descriptor = playback_descriptor(row, include_play_token=get_settings().private_membership_gate_enabled)
     live_room_broker.publish_sync(row.id, {"type": "stream_state", "playback": descriptor})
     return {"ok": True, "session_id": str(row.id), "stream_online": row.stream_online}

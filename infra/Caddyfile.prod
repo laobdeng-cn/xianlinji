@@ -37,7 +37,10 @@
 
     # Optional self-hosted live HLS proxy (used only when --profile self-hosted-live is enabled)
     handle_path /live-hls/* {
-        reverse_proxy mediamtx:8888
+        reverse_proxy mediamtx:8888 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+        }
     }
 
     # Consumer H5 SPA

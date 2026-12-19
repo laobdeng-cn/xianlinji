@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from starlette.websockets import WebSocketDisconnect
 
-import test_affiliate_db as affiliate_fixtures
+import storefront_test_support as affiliate_fixtures
 from app.core.config import get_settings
 from app.core.consumer_auth import create_consumer_token
 from app.db.session import SessionLocal

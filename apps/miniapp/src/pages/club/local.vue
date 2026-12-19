@@ -1,0 +1,964 @@
+<template>
+  <view class="local-page">
+    <view class="local-nav" :style="{ paddingTop: navTop + 'px' }">
+      <view class="local-nav-bar" :style="{ height: navHeight + 'px' }">
+        <button class="nav-back" aria-label="返回" @tap="goBack">
+          <text class="nav-back-arrow">‹</text>
+        </button>
+        <text class="nav-title">本地熟人服务</text>
+        <view class="nav-spacer" />
+      </view>
+    </view>
+
+    <view class="local-hero">
+      <view class="hero-kicker">自戎贡耕 · 本地内部免费邀请制</view>
+      <text class="hero-title">免运费自提 · 单位集采 · 邻里荐新</text>
+      <text class="hero-sub">会员免费无等级门槛，内部熟人拼单自提、单位福利发卡一站搞定</text>
+      <view class="tab-bar">
+        <button
+          class="tab-btn"
+          :class="{ active: activeTab === 'pickup' }"
+          @tap="activeTab = 'pickup'"
+        >
+          定点自提
+        </button>
+        <button
+          class="tab-btn"
+          :class="{ active: activeTab === 'group' }"
+          @tap="activeTab = 'group'"
+        >
+          单位集采
+        </button>
+        <button
+          class="tab-btn"
+          :class="{ active: activeTab === 'referral' }"
+          @tap="activeTab = 'referral'"
+        >
+          老带新榜
+        </button>
+      </view>
+    </view>
+
+    <view class="local-body">
+      <!-- ==================== TAB 1: 定点自提 ==================== -->
+      <template v-if="activeTab === 'pickup'">
+        <view v-if="reservations.length" class="section-card">
+          <view class="section-head">
+            <text class="section-title">我的自提核销码</text>
+            <text class="section-meta">{{ reservations.length }} 条记录</text>
+          </view>
+          <view v-for="res in reservations" :key="res.id" class="res-card">
+            <view class="res-top">
+              <view class="code-box" @tap="copyText(res.pickup_code, '核销码')">
+                <text class="code-label">自提码</text>
+                <text class="code-val">{{ res.pickup_code }}</text>
+                <text class="code-copy">复制</text>
+              </view>
+              <text class="status-tag" :class="res.status">
+                {{ res.status === 'reserved' ? '待自提' : res.status === 'picked_up' ? '已核销' : '已取消' }}
+              </text>
+            </view>
+            <text class="res-prod">{{ res.product_name }} × {{ res.quantity }}（到点付 ¥{{ res.total_yuan }} · 免运费）</text>
+            <text class="res-meta">自提点：{{ res.pickup_point_name }} · 预计 {{ res.pickup_date }}</text>
+            <text class="res-meta">{{ res.pickup_point_address }}</text>
+            <view v-if="res.status === 'reserved'" class="res-actions">
+              <button class="ghost-btn" :disabled="busy" @tap="onCancelReservation(res)">取消预约</button>
+            </view>
+          </view>
+        </view>
+
+        <view class="section-card">
+          <view class="section-head">
+            <text class="section-title">本地自提点</text>
+            <text class="section-meta">免配送费 · 鲜摘直达</text>
+          </view>
+          <view v-if="!points.length" class="empty-tip">
+            {{ loading ? '正在加载自提点…' : '暂未开放自提点，请联系内部管家' }}
+          </view>
+          <view v-for="pt in points" :key="pt.id" class="point-card">
+            <view class="point-head">
+              <text class="point-name">{{ pt.name }}</text>
+              <text v-if="pt.district" class="district-pill">{{ pt.district }}</text>
+            </view>
+            <text class="point-line">地址：{{ pt.address }}</text>
+            <text class="point-line">取货时段：{{ pt.pickup_hours }}</text>
+            <text v-if="pt.contact_name || pt.contact_phone" class="point-line">
+              站长联系：{{ pt.contact_name }} {{ pt.contact_phone }}
+            </text>
+            <text v-if="pt.note" class="point-note">{{ pt.note }}</text>
+            <button class="primary-btn" @tap="openReserveModal(pt)">预约该点免运费自提</button>
+          </view>
+        </view>
+
+        <!-- 自提预约表单抽屉 -->
+        <view v-if="reservePoint" class="sheet-card">
+          <view class="section-head">
+            <text class="section-title">预约自提 · {{ reservePoint.name }}</text>
+            <button class="text-btn" @tap="reservePoint = null">收起</button>
+          </view>
+          <view class="field-group">
+            <text class="field-label">选择自提鲜货</text>
+            <scroll-view scroll-x class="prod-pills">
+              <view class="prod-pills-row">
+                <button
+                  v-for="p in products"
+                  :key="p.id"
+                  class="choice-pill"
+                  :class="{ picked: reserveForm.product_id === p.id }"
+                  @tap="reserveForm.product_id = p.id"
+                >
+                  {{ p.name }} ¥{{ p.price }}
+                </button>
+              </view>
+            </scroll-view>
+          </view>
+          <view class="field-row">
+            <view class="field-col">
+              <text class="field-label">预约份数</text>
+              <input v-model="reserveForm.quantity" type="number" class="field-input" placeholder="1" />
+            </view>
+            <view class="field-col">
+              <text class="field-label">预计取货日期</text>
+              <input v-model="reserveForm.pickup_date" class="field-input" placeholder="YYYY-MM-DD" />
+            </view>
+          </view>
+          <view class="field-row">
+            <view class="field-col">
+              <text class="field-label">取货人姓名</text>
+              <input v-model="reserveForm.contact_name" class="field-input" placeholder="请输入姓名" />
+            </view>
+            <view class="field-col">
+              <text class="field-label">联系电话</text>
+              <input v-model="reserveForm.contact_phone" type="tel" class="field-input" placeholder="请输入手机号" />
+            </view>
+          </view>
+          <view class="field-group">
+            <text class="field-label">备注（选填）</text>
+            <input v-model="reserveForm.note" class="field-input" placeholder="如 下班 18:30 左右顺路自提" />
+          </view>
+          <button class="primary-btn" :disabled="busy" @tap="submitReservation">
+            {{ busy ? '提交中…' : '确认预约并生成自提码' }}
+          </button>
+        </view>
+      </template>
+
+      <!-- ==================== TAB 2: 单位集采 ==================== -->
+      <template v-else-if="activeTab === 'group'">
+        <view class="section-card">
+          <view class="section-head">
+            <text class="section-title">单位 / 企业福利集采申请</text>
+            <text class="section-meta">可一键转电子提货卡</text>
+          </view>
+          <view class="field-group">
+            <text class="field-label">单位 / 部门名称 *</text>
+            <input v-model="groupForm.org_name" class="field-input" placeholder="如 宜宾临港某企业工会 / 综合部" />
+          </view>
+          <view class="field-row">
+            <view class="field-col">
+              <text class="field-label">联系人 *</text>
+              <input v-model="groupForm.contact_name" class="field-input" placeholder="请输入姓名" />
+            </view>
+            <view class="field-col">
+              <text class="field-label">联系电话 *</text>
+              <input v-model="groupForm.contact_phone" type="tel" class="field-input" placeholder="请输入手机号" />
+            </view>
+          </view>
+          <view class="field-group">
+            <text class="field-label">意向礼盒商品（选填）</text>
+            <scroll-view scroll-x class="prod-pills">
+              <view class="prod-pills-row">
+                <button
+                  class="choice-pill"
+                  :class="{ picked: !groupForm.product_id }"
+                  @tap="groupForm.product_id = ''"
+                >
+                  待管家推荐
+                </button>
+                <button
+                  v-for="p in products"
+                  :key="p.id"
+                  class="choice-pill"
+                  :class="{ picked: groupForm.product_id === p.id }"
+                  @tap="groupForm.product_id = p.id"
+                >
+                  {{ p.name }}
+                </button>
+              </view>
+            </scroll-view>
+          </view>
+          <view class="field-row">
+            <view class="field-col">
+              <text class="field-label">预计份数 *</text>
+              <input v-model="groupForm.expected_quantity" type="number" class="field-input" placeholder="30" />
+            </view>
+            <view class="field-col">
+              <text class="field-label">单份预算（选填）</text>
+              <input v-model="groupForm.budget_note" class="field-input" placeholder="如 ¥100-150/份" />
+            </view>
+          </view>
+          <view class="field-group">
+            <text class="field-label">交付偏好</text>
+            <view class="mode-row">
+              <button
+                class="choice-pill"
+                :class="{ picked: groupForm.delivery_mode === 'cards' }"
+                @tap="groupForm.delivery_mode = 'cards'"
+              >
+                电子提货卡
+              </button>
+              <button
+                class="choice-pill"
+                :class="{ picked: groupForm.delivery_mode === 'pickup' }"
+                @tap="groupForm.delivery_mode = 'pickup'"
+              >
+                单位定点自提
+              </button>
+              <button
+                class="choice-pill"
+                :class="{ picked: groupForm.delivery_mode === 'delivery' }"
+                @tap="groupForm.delivery_mode = 'delivery'"
+              >
+                集中配送
+              </button>
+            </view>
+          </view>
+          <view class="field-group">
+            <text class="field-label">补充需求（选填）</text>
+            <input v-model="groupForm.note" class="field-input" placeholder="如 节前一周发放、需开具单位发票" />
+          </view>
+          <button class="primary-btn" :disabled="busy" @tap="submitGroupInquiry">
+            {{ busy ? '提交中…' : '提交集采需求' }}
+          </button>
+        </view>
+
+        <view v-if="inquiries.length" class="section-card">
+          <view class="section-head">
+            <text class="section-title">我的集采进度</text>
+            <text class="section-meta">{{ inquiries.length }} 单</text>
+          </view>
+          <view v-for="inq in inquiries" :key="inq.id" class="inq-card">
+            <view class="point-head">
+              <text class="point-name">{{ inq.org_name }}</text>
+              <text class="status-tag" :class="inq.status">{{ inquiryStatusText(inq.status) }}</text>
+            </view>
+            <text class="res-meta">
+              {{ inq.product_name || '按预算定制组合' }} · 预计 {{ inq.expected_quantity }} 份 · {{ modeLabel(inq.delivery_mode) }}
+            </text>
+            <text v-if="inq.budget_note" class="res-meta">预算：{{ inq.budget_note }}</text>
+            <view v-if="inq.admin_reply" class="reply-box">
+              <text class="reply-label">平台回复：</text>
+              <text class="reply-text">{{ inq.admin_reply }}</text>
+            </view>
+            <text v-if="inq.issued_batch_name" class="issued-pill">
+              已发卡批次：{{ inq.issued_batch_name }}（共 {{ inq.issued_card_count }} 张）
+            </text>
+          </view>
+        </view>
+      </template>
+
+      <!-- ==================== TAB 3: 老带新榜 ==================== -->
+      <template v-else>
+        <view v-if="!signedIn" class="section-card">
+          <text class="empty-tip">登录后查看您的免费内部邀请码与邻里推荐战绩</text>
+          <button class="primary-btn" @tap="openLogin">立即登录</button>
+        </view>
+
+        <template v-else-if="referral">
+          <view class="section-card">
+            <view class="section-head">
+              <text class="section-title">我的内部推荐战绩</text>
+              <text class="free-badge">免费邀请 · 无等级</text>
+            </view>
+            <text class="free-note">{{ referral.free_membership_note }}</text>
+            <view v-if="referral.my_invite_code" class="my-code-bar">
+              <view>
+                <text class="code-label">我的专属邀请码</text>
+                <text class="my-code-text">{{ referral.my_invite_code }}</text>
+              </view>
+              <button class="copy-btn" @tap="copyText(referral.my_invite_code || '', '邀请码')">复制邀请码</button>
+            </view>
+            <view class="stats-grid">
+              <view class="stat-box">
+                <text class="stat-num">{{ referral.invited_total }}</text>
+                <text class="stat-label">累计邀请邻里</text>
+              </view>
+              <view class="stat-box">
+                <text class="stat-num">{{ referral.ordered_friends_count }}</text>
+                <text class="stat-label">已成单好友</text>
+              </view>
+              <view class="stat-box">
+                <text class="stat-num">{{ referral.earned_points }}</text>
+                <text class="stat-label">获赠积分</text>
+              </view>
+            </view>
+          </view>
+
+          <view class="section-card">
+            <view class="section-head">
+              <text class="section-title">内部邻里老带新榜</text>
+              <text class="section-meta">仅按实际邀请人数统计</text>
+            </view>
+            <view v-if="!referral.leaderboard.length" class="empty-tip">
+              暂无推荐上榜记录，快把邀请码分享给身边熟人吧
+            </view>
+            <view v-for="row in referral.leaderboard" :key="row.user_id" class="rank-row">
+              <view class="rank-left">
+                <text class="rank-badge" :class="{ top3: row.rank <= 3 }">{{ row.rank }}</text>
+                <text class="rank-name">{{ row.display_name }}</text>
+              </view>
+              <view class="rank-right">
+                <text class="rank-count">已邀 {{ row.invited_count }} 位邻里</text>
+                <text class="rank-pts">+{{ row.points_earned }} 积分</text>
+              </view>
+            </view>
+          </view>
+
+          <view v-if="referral.recent_invitees.length" class="section-card">
+            <view class="section-head">
+              <text class="section-title">我邀请的邻里</text>
+              <text class="section-meta">最近 {{ referral.recent_invitees.length }} 位</text>
+            </view>
+            <view v-for="(item, idx) in referral.recent_invitees" :key="idx" class="rank-row">
+              <view class="rank-left">
+                <text class="rank-name">{{ item.invitee_name }}</text>
+                <text class="mini-pill" :class="{ ok: item.has_ordered }">
+                  {{ item.has_ordered ? '已下单' : '已开通' }}
+                </text>
+              </view>
+              <text class="rank-pts">+{{ item.reward_points }} 积分</text>
+            </view>
+          </view>
+        </template>
+      </template>
+    </view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { onLoad, onShow } from '@dcloudio/uni-app'
+import { reactive, ref } from 'vue'
+import { isLoggedIn } from '../../services/consumer'
+import {
+  cancelPickupReservation,
+  createGroupInquiry,
+  createPickupReservation,
+  fetchMyGroupInquiries,
+  fetchMyPickupReservations,
+  fetchPublicPickupPoints,
+  fetchReferralSummary,
+  fetchSimpleCatalogProducts,
+  type ConsumerReferralSummary,
+  type GroupInquiryItem,
+  type PickupPointItem,
+  type PickupReservationItem,
+  type SimpleCatalogProduct,
+} from '../../services/p2-local'
+
+const navTop = ref(0)
+const navHeight = ref(44)
+try {
+  const sys = uni.getSystemInfoSync()
+  navTop.value = sys.statusBarHeight || 0
+} catch {
+  navTop.value = 0
+}
+
+const activeTab = ref<'pickup' | 'group' | 'referral'>('pickup')
+const signedIn = ref(isLoggedIn())
+const loading = ref(false)
+const busy = ref(false)
+
+const points = ref<PickupPointItem[]>([])
+const products = ref<SimpleCatalogProduct[]>([])
+const reservations = ref<PickupReservationItem[]>([])
+const inquiries = ref<GroupInquiryItem[]>([])
+const referral = ref<ConsumerReferralSummary | null>(null)
+
+const reservePoint = ref<PickupPointItem | null>(null)
+const tomorrowDate = new Date(Date.now() + 86400000 + 28800000).toISOString().slice(0, 10)
+const reserveForm = reactive({
+  product_id: '',
+  quantity: '1',
+  pickup_date: tomorrowDate,
+  contact_name: '',
+  contact_phone: '',
+  note: '',
+})
+
+const groupForm = reactive({
+  org_name: '',
+  contact_name: '',
+  contact_phone: '',
+  product_id: '',
+  expected_quantity: '30',
+  budget_note: '',
+  delivery_mode: 'cards' as 'cards' | 'pickup' | 'delivery',
+  note: '',
+})
+
+function goBack() {
+  const pages = getCurrentPages()
+  if (pages.length > 1) uni.navigateBack()
+  else uni.reLaunch({ url: '/pages/mine/membership' })
+}
+
+function openLogin() {
+  uni.navigateTo({ url: '/pages/auth/login' })
+}
+
+function copyText(text: string, label: string) {
+  if (!text) return
+  uni.setClipboardData({
+    data: text,
+    success: () => uni.showToast({ title: `${label}已复制`, icon: 'success' }),
+  })
+}
+
+function errMsg(reason: unknown): string {
+  const r = reason as { message?: string; detail?: string | { message?: string } }
+  if (typeof r?.detail === 'string') return r.detail
+  if (typeof r?.detail === 'object' && r.detail?.message) return r.detail.message
+  return r?.message || '操作失败，请稍后重试'
+}
+
+function inquiryStatusText(status: GroupInquiryItem['status']) {
+  if (status === 'pending') return '待报价'
+  if (status === 'quoted') return '已报价'
+  if (status === 'issued') return '已发提货卡'
+  return '已完结'
+}
+
+function modeLabel(mode: GroupInquiryItem['delivery_mode']) {
+  if (mode === 'cards') return '电子提货卡'
+  if (mode === 'pickup') return '单位定点自提'
+  return '集中配送'
+}
+
+function openReserveModal(pt: PickupPointItem) {
+  if (!isLoggedIn()) {
+    uni.showToast({ title: '请先登录后预约自提', icon: 'none' })
+    openLogin()
+    return
+  }
+  reservePoint.value = pt
+  if (!reserveForm.product_id && products.value.length) {
+    reserveForm.product_id = products.value[0].id
+  }
+}
+
+async function submitReservation() {
+  if (!reservePoint.value) return
+  if (!reserveForm.product_id) {
+    uni.showToast({ title: '请选择自提商品', icon: 'none' })
+    return
+  }
+  if (!reserveForm.contact_name.trim() || !reserveForm.contact_phone.trim()) {
+    uni.showToast({ title: '请填写取货人姓名与电话', icon: 'none' })
+    return
+  }
+  const qty = Math.max(1, Number(reserveForm.quantity) || 1)
+  busy.value = true
+  try {
+    const created = await createPickupReservation({
+      pickup_point_id: reservePoint.value.id,
+      product_id: reserveForm.product_id,
+      quantity: qty,
+      pickup_date: reserveForm.pickup_date.trim() || undefined,
+      contact_name: reserveForm.contact_name.trim(),
+      contact_phone: reserveForm.contact_phone.trim(),
+      note: reserveForm.note.trim(),
+    })
+    uni.showToast({ title: `预约成功！自提码 ${created.pickup_code}`, icon: 'success' })
+    reservePoint.value = null
+    reserveForm.note = ''
+    await loadAll()
+  } catch (e) {
+    uni.showToast({ title: errMsg(e), icon: 'none' })
+  } finally {
+    busy.value = false
+  }
+}
+
+async function onCancelReservation(res: PickupReservationItem) {
+  busy.value = true
+  try {
+    await cancelPickupReservation(res.id)
+    uni.showToast({ title: '已取消预约并释放库存', icon: 'success' })
+    await loadAll()
+  } catch (e) {
+    uni.showToast({ title: errMsg(e), icon: 'none' })
+  } finally {
+    busy.value = false
+  }
+}
+
+async function submitGroupInquiry() {
+  if (!isLoggedIn()) {
+    uni.showToast({ title: '请先登录后提交集采申请', icon: 'none' })
+    openLogin()
+    return
+  }
+  if (!groupForm.org_name.trim() || !groupForm.contact_name.trim() || !groupForm.contact_phone.trim()) {
+    uni.showToast({ title: '请填写单位名称、联系人与电话', icon: 'none' })
+    return
+  }
+  busy.value = true
+  try {
+    await createGroupInquiry({
+      org_name: groupForm.org_name.trim(),
+      contact_name: groupForm.contact_name.trim(),
+      contact_phone: groupForm.contact_phone.trim(),
+      product_id: groupForm.product_id || null,
+      expected_quantity: Math.max(1, Number(groupForm.expected_quantity) || 20),
+      budget_note: groupForm.budget_note.trim(),
+      delivery_mode: groupForm.delivery_mode,
+      note: groupForm.note.trim(),
+    })
+    uni.showToast({ title: '集采需求已提交，管家将尽快报价', icon: 'success' })
+    groupForm.org_name = ''
+    groupForm.budget_note = ''
+    groupForm.note = ''
+    await loadAll()
+  } catch (e) {
+    uni.showToast({ title: errMsg(e), icon: 'none' })
+  } finally {
+    busy.value = false
+  }
+}
+
+async function loadAll() {
+  signedIn.value = isLoggedIn()
+  loading.value = true
+  try {
+    const [pts, prods, resList, inqList, refSum] = await Promise.all([
+      fetchPublicPickupPoints().catch(() => ({ items: [] })),
+      fetchSimpleCatalogProducts().catch(() => ({ items: [] })),
+      fetchMyPickupReservations().catch(() => ({ items: [] })),
+      fetchMyGroupInquiries().catch(() => ({ items: [] })),
+      fetchReferralSummary().catch(() => null),
+    ])
+    points.value = pts.items || []
+    products.value = prods.items || []
+    reservations.value = resList.items || []
+    inquiries.value = inqList.items || []
+    referral.value = refSum
+  } finally {
+    loading.value = false
+  }
+}
+
+onLoad((params) => {
+  const tab = typeof params?.tab === 'string' ? params.tab : ''
+  if (tab === 'pickup' || tab === 'group' || tab === 'referral') {
+    activeTab.value = tab
+  }
+})
+
+onShow(() => {
+  void loadAll()
+})
+</script>
+
+<style scoped>
+.local-page {
+  min-height: 100vh;
+  background: #f5f4f0;
+  color: #1f2937;
+  padding-bottom: 36px;
+  box-sizing: border-box;
+}
+.local-nav {
+  background: #1b4332;
+  color: #fff;
+}
+.local-nav-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+}
+.nav-back {
+  width: 36px;
+  height: 36px;
+  border: 0;
+  background: transparent;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+}
+.nav-back::after { border: 0; }
+.nav-back-arrow { font-size: 26px; line-height: 1; }
+.nav-title { font-size: 16px; font-weight: 700; color: #fff; }
+.nav-spacer { width: 36px; }
+
+.local-hero {
+  background: linear-gradient(155deg, #1b4332 0%, #2d6a4f 100%);
+  padding: 12px 16px 18px;
+  color: #fff;
+}
+.hero-kicker {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  font-size: 11px;
+  font-weight: 600;
+  color: #d8f3dc;
+}
+.hero-title {
+  display: block;
+  margin-top: 8px;
+  font-size: 19px;
+  font-weight: 800;
+  color: #fff;
+}
+.hero-sub {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.85);
+}
+.tab-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 14px;
+}
+.tab-btn {
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.1);
+  color: #e9f5ee;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 34px;
+  padding: 0;
+  margin: 0;
+}
+.tab-btn::after { border: 0; }
+.tab-btn.active {
+  background: #fff;
+  color: #1b4332;
+  border-color: #fff;
+}
+
+.local-body {
+  padding: 14px 14px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.section-card,
+.sheet-card {
+  background: #fff;
+  border-radius: 16px;
+  padding: 16px;
+  box-shadow: 0 4px 16px rgba(17, 24, 39, 0.04);
+}
+.sheet-card {
+  border: 1.5px solid #2d6a4f;
+}
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.section-title { font-size: 15px; font-weight: 700; color: #111827; }
+.section-meta { font-size: 12px; color: #6b7280; }
+.empty-tip {
+  display: block;
+  text-align: center;
+  font-size: 13px;
+  color: #6b7280;
+  padding: 16px 8px;
+}
+
+.point-card,
+.res-card,
+.inq-card {
+  border: 1px solid #ecebe6;
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 10px;
+  background: #fcfcfa;
+}
+.point-card:last-child,
+.res-card:last-child,
+.inq-card:last-child { margin-bottom: 0; }
+.point-head,
+.res-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.point-name { font-size: 14px; font-weight: 700; color: #111827; flex: 1; min-width: 0; }
+.district-pill {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e9f5ee;
+  color: #1b4332;
+  font-size: 11px;
+  font-weight: 600;
+}
+.point-line,
+.res-meta {
+  display: block;
+  font-size: 12.5px;
+  color: #4b5563;
+  line-height: 1.5;
+}
+.point-note {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #b45309;
+}
+.res-prod {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #111827;
+  margin-bottom: 4px;
+}
+.code-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #edf7f1;
+  border: 1px dashed #2d6a4f;
+  border-radius: 8px;
+  padding: 4px 10px;
+}
+.code-label { font-size: 11px; color: #40916c; }
+.code-val { font-size: 14px; font-weight: 800; color: #1b4332; font-family: monospace; }
+.code-copy { font-size: 11px; color: #2d6a4f; text-decoration: underline; }
+
+.status-tag {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #f3f4f6;
+  color: #4b5563;
+}
+.status-tag.reserved,
+.status-tag.pending { background: #fef3c7; color: #92400e; }
+.status-tag.picked_up,
+.status-tag.issued { background: #dcfce7; color: #166534; }
+.status-tag.quoted { background: #dbeafe; color: #1e40af; }
+
+.res-actions { margin-top: 8px; display: flex; justify-content: flex-end; }
+.primary-btn {
+  width: 100%;
+  height: 40px;
+  line-height: 40px;
+  margin-top: 10px;
+  border-radius: 10px;
+  border: 0;
+  background: #1b4332;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+}
+.primary-btn::after { border: 0; }
+.primary-btn[disabled] { opacity: 0.6; }
+.ghost-btn {
+  height: 30px;
+  line-height: 28px;
+  padding: 0 12px;
+  margin: 0;
+  border-radius: 8px;
+  border: 1px solid #d1d5db;
+  background: #fff;
+  color: #4b5563;
+  font-size: 12px;
+}
+.ghost-btn::after { border: 0; }
+.text-btn {
+  margin: 0;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: #6b7280;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.text-btn::after { border: 0; }
+
+.field-group { margin-bottom: 10px; }
+.field-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.field-col { min-width: 0; }
+.field-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #374151;
+  margin-bottom: 5px;
+}
+.field-input {
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 13px;
+  box-sizing: border-box;
+}
+.prod-pills { width: 100%; white-space: nowrap; }
+.prod-pills-row { display: inline-flex; gap: 8px; padding-bottom: 2px; }
+.mode-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.choice-pill {
+  flex: none;
+  height: 32px;
+  line-height: 30px;
+  padding: 0 12px;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid #d1d5db;
+  background: #fff;
+  color: #374151;
+  font-size: 12px;
+}
+.choice-pill::after { border: 0; }
+.choice-pill.picked {
+  border-color: #1b4332;
+  background: #e9f5ee;
+  color: #1b4332;
+  font-weight: 700;
+}
+
+.reply-box {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f0fdf4;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.reply-label { color: #166534; font-weight: 700; }
+.reply-text { color: #1f2937; }
+.issued-pill {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: #dcfce7;
+  color: #166534;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.free-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e9f5ee;
+  color: #1b4332;
+  font-size: 11px;
+  font-weight: 600;
+}
+.free-note {
+  display: block;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #4b5563;
+  margin-bottom: 12px;
+}
+.my-code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #edf7f1;
+  margin-bottom: 12px;
+}
+.my-code-text {
+  display: block;
+  font-size: 18px;
+  font-weight: 800;
+  color: #1b4332;
+  font-family: monospace;
+  margin-top: 2px;
+}
+.copy-btn {
+  flex: none;
+  height: 32px;
+  line-height: 32px;
+  padding: 0 12px;
+  margin: 0;
+  border-radius: 999px;
+  border: 0;
+  background: #1b4332;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
+.copy-btn::after { border: 0; }
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.stat-box {
+  background: #f9fafb;
+  border: 1px solid #ecebe6;
+  border-radius: 10px;
+  padding: 10px 6px;
+  text-align: center;
+}
+.stat-num { display: block; font-size: 20px; font-weight: 800; color: #1b4332; }
+.stat-label { display: block; font-size: 11px; color: #6b7280; margin-top: 2px; }
+
+.rank-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-bottom: 1px solid #f1f2ee;
+}
+.rank-row:last-child { border-bottom: 0; }
+.rank-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rank-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: #e5e7eb;
+  color: #374151;
+  font-size: 12px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.rank-badge.top3 { background: #1b4332; color: #fff; }
+.rank-name { font-size: 13.5px; font-weight: 600; color: #111827; }
+.rank-right { text-align: right; }
+.rank-count { display: block; font-size: 12.5px; font-weight: 600; color: #1b4332; }
+.rank-pts { display: block; font-size: 11.5px; color: #6b7280; }
+.mini-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  background: #f3f4f6;
+  color: #4b5563;
+}
+.mini-pill.ok { background: #dcfce7; color: #166534; }
+</style>

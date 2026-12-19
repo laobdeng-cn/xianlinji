@@ -10,12 +10,11 @@ from unittest.mock import patch
 
 from sqlalchemy import select
 
-import test_affiliate_db as affiliate_tests
+import storefront_test_support as affiliate_tests
 from test_phase6c_db import FakeRefundGateway
 
 from app.db.session import SessionLocal
 from app.models.after_sales import AfterSaleRequest
-from app.models.affiliate import AffiliateLedgerEntry
 from app.models.live import LiveSession
 from app.models.order import ConsumerOrder, OrderItem
 from app.models.product import Product
@@ -38,13 +37,6 @@ class ItemRefundTests(unittest.TestCase):
     mchid = fixture.mchid
     paid_provider_data = fixture.paid_provider_data
     mark_verified_payment = fixture.mark_verified_payment
-    rate = fixture.rate
-    apply = fixture.apply
-    approve = fixture.approve
-    link = fixture.link
-    visit = fixture.visit
-    ready = fixture.ready
-    ledger = fixture.ledger
     consumer = fixture.consumer
     merchant = fixture.merchant
     platform = fixture.platform
@@ -124,12 +116,8 @@ class ItemRefundTests(unittest.TestCase):
             db.get(Product, self.products[0]).price = Decimal("1.01")
             db.get(Product, self.products[1]).store_id = self.stores[0]
             db.commit()
-        _, first_token = self.ready(self.products[0], 333)
-        self.assertEqual(self.rate(self.products[1], 1000).status_code, 200)
-        second_code = self.link(self.products[1]).json()["ref"]
         order = self.place_paid(
             [{"product_id": str(self.products[0]), "quantity": 3}, {"product_id": str(self.products[1]), "quantity": 1}],
-            {str(self.products[0]): first_token, str(self.products[1]): self.visit(self.products[1], second_code)},
         )
         store, = order["stores"]
         child = store["id"]
@@ -196,12 +184,6 @@ class ItemRefundTests(unittest.TestCase):
         self.assertEqual(reviewed.json()["items"], [])
         self.assertEqual(reviewed.json()["counts"]["review"], 0)
         with SessionLocal() as db:
-            entries = list(db.scalars(select(AffiliateLedgerEntry).where(
-                AffiliateLedgerEntry.order_item_id.in_([UUID(item_id), UUID(untouched["id"])]),
-            )))
-            self.assertEqual({str(entry.after_sale_request_id): entry.amount_cents for entry in entries if entry.kind == "reversed"},
-                             {case1: -4, case2: -3, case3: -3})
-            self.assertEqual(sum(entry.amount_cents for entry in entries), 199)
             self.assertEqual(db.get(OrderItem, UUID(item_id)).shipped_quantity, 2)
             self.assertEqual(session_metrics(db, [sid])[sid]["refund_amount"], "3.03")
         self.assertEqual(self.stock(self.products[0]), 2)

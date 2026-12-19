@@ -13,7 +13,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import select
 from starlette.websockets import WebSocketDisconnect
 
-import test_affiliate_db as affiliate_fixtures
+import storefront_test_support as affiliate_fixtures
 from app.db.session import SessionLocal
 from app.models.coupon import CouponCampaign, CouponClaim
 from app.models.product import Product
@@ -453,12 +453,15 @@ class LiveRoomDatabaseTests(unittest.TestCase):
             self.assertEqual(ws_del["type"], "comment_deleted")
             self.assertEqual(ws_del["comment_id"], comment["id"])
 
-            # Mute viewer -> next comment returns 403
+            # Mute viewer -> next comment returns 403 & WS pushes user_muted
             mute_res = self.client.post(
                 f"{self.session_url}/{session_id}/mutes/{comment['user_id']}",
                 headers=self.merchant_headers,
             )
             self.assertEqual(mute_res.status_code, 204)
+            ws_muted = ws.receive_json()
+            self.assertEqual(ws_muted["type"], "user_muted")
+            self.assertTrue(ws_muted["muted"])
             blocked = self.client.post(
                 f"{self.public_url}/{session_id}/comments",
                 json={"content": "还能发吗"},
@@ -466,12 +469,15 @@ class LiveRoomDatabaseTests(unittest.TestCase):
             )
             self.assertEqual(blocked.status_code, 403)
 
-            # Unmute viewer -> allowed again
+            # Unmute viewer -> allowed again & WS pushes user_muted=False
             unmute_res = self.client.delete(
                 f"{self.session_url}/{session_id}/mutes/{comment['user_id']}",
                 headers=self.merchant_headers,
             )
             self.assertEqual(unmute_res.status_code, 204)
+            ws_unmuted = ws.receive_json()
+            self.assertEqual(ws_unmuted["type"], "user_muted")
+            self.assertFalse(ws_unmuted["muted"])
             allowed = self.client.post(
                 f"{self.public_url}/{session_id}/comments",
                 json={"content": "解禁成功"},

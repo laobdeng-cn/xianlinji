@@ -151,7 +151,17 @@
             <button class="mem-outline invite-btn" @tap="copyMyInviteLink">复制链接</button>
           </view>
           <button class="poster-launch-btn" @tap="posterOpen = true">生成黑金专属邀请海报</button>
-          <button class="gift-history-link" @tap="openMyGifts">查看我的赠礼记录（送出 / 收到） ›</button>
+          <view class="club-quick-links">
+            <button class="gift-history-link" @tap="openMyGifts">我的赠礼 ›</button>
+            <button class="gift-history-link" @tap="openClubWallet('wallet')">会员储值 ›</button>
+            <button class="gift-history-link" @tap="openClubWallet('subs')">周期购 ›</button>
+            <button class="gift-history-link" @tap="openClubWallet('card')">提货卡 ›</button>
+          </view>
+          <view class="gift-history-row gift-history-row--local">
+            <button class="gift-history-link" @tap="openLocalHub('pickup')">定点自提 ›</button>
+            <button class="gift-history-link" @tap="openLocalHub('group')">单位集采 ›</button>
+            <button class="gift-history-link" @tap="openLocalHub('referral')">老带新榜 ›</button>
+          </view>
           <view v-if="inviteInfo.invited_friends.length" class="invited-list">
             <text class="invited-head">已成功邀请 {{ inviteInfo.invited_friends.length }} 位好友</text>
             <view v-for="friend in inviteInfo.invited_friends" :key="friend.id" class="invited-row">
@@ -375,6 +385,14 @@ function copyMyInviteCode() {
 
 function openMyGifts() {
   uni.navigateTo({ url: '/pages/gift/claim' })
+}
+
+function openClubWallet(tab: 'wallet' | 'subs' | 'card') {
+  uni.navigateTo({ url: '/pages/club/wallet?tab=' + tab })
+}
+
+function openLocalHub(tab: 'pickup' | 'group' | 'referral') {
+  uni.navigateTo({ url: '/pages/club/local?tab=' + tab })
 }
 
 function copyMyInviteLink() {

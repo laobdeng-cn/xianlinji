@@ -387,18 +387,6 @@
         </view>
       </view>
 
-      <!-- 直播回放 轻量入口条 -->
-      <button class="hall-card replay-bar" @tap="openReplay">
-        <view class="replay-icon-wrap">
-          <image class="replay-icon" src="/static/storefront/icons/live-cam-red.svg" mode="aspectFit" aria-hidden="true" />
-        </view>
-        <view class="replay-copy">
-          <text class="replay-title">直播回放</text>
-          <text class="replay-note">回看已发布的直播场次</text>
-        </view>
-        <view class="more-chevron more-chevron--lg" aria-hidden="true" />
-      </button>
-
       <!-- 直播预告 白卡 -->
       <view v-if="upcomingRooms.length" id="hall-upcoming" class="hall-card section-card">
         <view class="section-head">
@@ -470,7 +458,6 @@ import { fetchLiveDetail, fetchLiveSessions, type LiveDetail } from '@/services/
 import { liveHallPreview, liveTopics, matchesLiveTopic, sampleLiveRooms, upcomingTime, type HallProduct, type HallRoom, type LiveTopic } from '@/services/live-hall'
 import { productImageSource } from '@/services/product-image'
 import { marketHero, orderPreviewProducts, storefrontCover, storefrontPhotos } from '@/services/storefront-media'
-import { replayListUrl } from '@/services/live-replay'
 import { getWechatLiveRuntime } from '@/services/wechat-live'
 
 const navTop = ref(0)
@@ -488,7 +475,7 @@ onMounted(() => uni.onWindowResize?.(measureNav))
 onUnmounted(() => uni.offWindowResize?.(measureNav))
 // #endif
 
-const tabs = [{ key: 'live', label: '直播' }, { key: 'featured', label: '精选' }, { key: 'replay', label: '回放' }] as const
+const tabs = [{ key: 'live', label: '直播' }, { key: 'featured', label: '精选' }] as const
 type Tab = typeof tabs[number]['key']
 type CuratedGood = HallProduct & { unit?: string; tag?: string; catalogProduct?: boolean }
 const featuredTags = ['直播价', '严选', '直发']
@@ -504,7 +491,7 @@ const busy = ref(false)
 const error = ref('')
 const opening = ref('')
 const cartItems = ref(0)
-const tab = ref<Exclude<Tab, 'replay'>>('live')
+const tab = ref<Tab>('live')
 const topic = ref<LiveTopic>('recommended')
 const pickedId = ref('')
 const pinHidden = ref(false)
@@ -731,10 +718,7 @@ watch(selected, room => {
   }
 }, { immediate: true })
 
-function openReplay() { uni.navigateTo({ url: replayListUrl }) }
-
 function chooseTab(key: Tab) {
-  if (key === 'replay') return openReplay()
   tab.value = key
   pickedId.value = ''
   showAllLive.value = false

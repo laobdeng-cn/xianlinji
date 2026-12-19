@@ -35,8 +35,10 @@ paths:
     runOnAvailable: >
       sh -c 'curl -sS --max-time 3 -X POST http://api:8000/api/v1/internal/live/media-event
       -H "Content-Type: application/json"
+      -H "X-Live-Media-Secret: ${LIVE_MEDIA_WEBHOOK_SECRET:-}"
       -d "{\"path\":\"$MTX_PATH\",\"event\":\"ready\"}" >/dev/null || true'
     runOnUnavailable: >
       sh -c 'curl -sS --max-time 3 -X POST http://api:8000/api/v1/internal/live/media-event
       -H "Content-Type: application/json"
+      -H "X-Live-Media-Secret: ${LIVE_MEDIA_WEBHOOK_SECRET:-}"
       -d "{\"path\":\"$MTX_PATH\",\"event\":\"not_ready\"}" >/dev/null || true'

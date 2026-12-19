@@ -1,24 +1,12 @@
-import type { LiveComparePage } from './wechatShopLiveCompare'
-import type { LiveProductPage } from './wechatShopLiveProducts'
-import type { LiveShopDataStatus, ShopOperationsPage } from './wechatShopOperations'
-import type { ShopAlertDetail, ShopAlertPage } from './wechatShopAlerts'
-import type { AcceptanceRecord, ReadinessResult, TrialStore } from './wechatShopReadiness'
-import type { ShopReport } from './wechatShopLiveReport'
-import { periodPath, type PeriodDetail, type PeriodFlowDetail, type PeriodList, type PeriodRequest, type ShopPeriod } from './wechatShopPeriod'
-import type { SettlementBackfill, SettlementBackfillResult, SettlementDetail, SettlementPage } from './wechatShopSettlement'
 import {
   liveQuery, type LiveAction, type LiveCommentItem, type LiveCouponOption, type LiveDetail, type LiveDraft,
-  type LivePage, type LiveProduct, type LiveSource, type LiveStreamConfig, type LiveSummary, type MerchantReplayResult,
-  type MerchantRoomState, type ReplayDraft, type ReplayMetrics, type ReplayMetricsWindow,
-  type WechatShopBinding, type WechatShopBindingInput, type WechatShopConnection,
-  type WechatShopProduct, type WechatShopProductPage, type ShopLiveCandidate, type ShopLiveLookup,
+  type LivePage, type LiveProduct, type LiveSource, type LiveStreamConfig, type LiveSummary,
+  type MerchantRoomState,
 } from './live'
 import { reactive } from 'vue'
 import type { Page, Product, ProductSpec, Store } from './catalog'
 import type { MerchantShippingStatus, ShippingProvider } from './shipping'
 import type { ShipmentBatches, TraceBatch } from './productTrace'
-import type { PullShopTrade, ShopOrderDetail, ShopSyncProgress, ShopTradeKind, ShopTradePage, ShopTradeStore } from './wechatShopTrade'
-import { pageQuery, type AffiliateLedger, type AffiliatePage, type AffiliateProduct } from './affiliate'
 
 export type ProductStatus = 'draft' | 'on_sale' | 'off_sale'
 export type ProductReviewStatus = 'unsubmitted' | 'pending' | 'approved' | 'rejected'
@@ -230,42 +218,6 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const merchantApi = {
-  shopSettlements: (filters: URLSearchParams) => request<SettlementPage>('/wechat-shop/settlements?' + filters),
-  backfillShopSettlements: (data: SettlementBackfill) =>
-    request<SettlementBackfillResult>('/wechat-shop/settlements/backfill', { method: 'POST', body: JSON.stringify(data) }),
-  shopSettlement: (id: string) => request<SettlementDetail>('/wechat-shop/settlements/' + encodeURIComponent(id)),
-  refreshShopSettlement: (id: string) =>
-    request<SettlementDetail>('/wechat-shop/settlements/' + encodeURIComponent(id) + '/refresh', { method: 'POST' }),
-  shopFundPeriods: (filters: URLSearchParams) => request<PeriodList>('/wechat-shop/fund-periods?' + filters),
-  queueShopFundPeriod: (data: PeriodRequest) =>
-    request<ShopPeriod>('/wechat-shop/fund-periods', { method: 'POST', body: JSON.stringify(data) }),
-  shopFundPeriod: (id: string, filters: URLSearchParams) =>
-    request<PeriodDetail>('/wechat-shop/fund-periods/' + encodeURIComponent(id) + '?' + filters),
-  shopPeriodFlow: (id: string, flow: string) => request<PeriodFlowDetail>(periodPath(id, 'flow', flow)),
-  repairPeriodFlow: (id: string, flow: string) =>
-    request<PeriodFlowDetail>(periodPath(id, 'repair', flow), { method: 'POST' }),
-  shopTradeStores: () => request<ShopTradeStore[]>('/wechat-shop/stores'),
-  shopOperations: (filters: URLSearchParams) => request<ShopOperationsPage>('/wechat-shop/operations?' + filters),
-  shopReadinessStores: () => request<TrialStore[]>('/wechat-shop/operations/readiness/stores'),
-  shopReadiness: (id: string, filters: URLSearchParams) =>
-    request<ReadinessResult>('/wechat-shop/operations/readiness/' + encodeURIComponent(id) + '?' + filters),
-  recordShopAcceptance: (id: string, filters: URLSearchParams, record: AcceptanceRecord) =>
-    request<void>('/wechat-shop/operations/readiness/' + encodeURIComponent(id) + '/manual?' + filters, {
-      method: 'PUT', body: JSON.stringify(record),
-    }),
-  shopAlerts: (filters: URLSearchParams) => request<ShopAlertPage>('/wechat-shop/operations/alerts?' + filters),
-  shopAlert: (id: string, filters = new URLSearchParams()) =>
-    request<ShopAlertDetail>('/wechat-shop/operations/alerts/' + encodeURIComponent(id) + '?' + filters),
-  shopLiveDataStatus: (id: string) => request<LiveShopDataStatus>('/wechat-shop/operations/live/' + encodeURIComponent(id)),
-  shopTradeRecords: (kind: ShopTradeKind, filters: URLSearchParams) =>
-    request<ShopTradePage>('/wechat-shop/records/' + kind + '?' + filters),
-  shopTradeOrder: (id: string) => request<ShopOrderDetail>('/wechat-shop/orders/' + encodeURIComponent(id)),
-  syncShopTrade: (store: string, data: PullShopTrade) =>
-    request<ShopSyncProgress>('/wechat-shop/stores/' + encodeURIComponent(store) + '/sync', {
-      method: 'POST', body: JSON.stringify(data),
-    }),
-  cancelShopTrade: (store: string, kind: ShopTradeKind) =>
-    request<ShopSyncProgress>('/wechat-shop/stores/' + encodeURIComponent(store) + '/sync/' + kind + '/cancel', { method: 'POST' }),
   login: (email: string, password: string) => request<{ access_token: string; token_type: string; expires_in: number }>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
   me: () => request<MerchantProfile>('/me'),
   updateStoreProfile: (id: string, data: StoreProfileUpdate) =>
@@ -361,52 +313,10 @@ export const merchantApi = {
     request<{ items: MerchantCouponCampaign[]; has_more: boolean }>(`/coupon-campaigns?offset=${offset}`),
   createCoupon: (data: MerchantCouponCreate) =>
     request<MerchantCouponCampaign>('/coupon-campaigns', { method: 'POST', body: JSON.stringify(data) }),
-  shopLiveComparison: (filters: URLSearchParams) =>
-    request<LiveComparePage>('/live/shop-comparison?' + filters),
-  shopLiveProducts: (filters: URLSearchParams) =>
-    request<LiveProductPage>('/live/shop-products?' + filters),
-  shopLiveReport: (id: string, filters: URLSearchParams) =>
-    request<ShopReport>('/live/sessions/' + encodeURIComponent(id) + '/wechat-shop-report?' + filters),
   liveSessions: (page: number) => request<LivePage<LiveSummary>>('/live/sessions?' + liveQuery(page)),
   liveDetail: (id: string) => request<LiveDetail>('/live/sessions/' + id),
-  liveReplay: (id: string) => request<MerchantReplayResult>(`/live/sessions/${id}/replay`),
-  liveReplayMetrics: (id: string, window: ReplayMetricsWindow) =>
-    request<ReplayMetrics>(`/live/sessions/${encodeURIComponent(id)}/replay/metrics?window=${window}`),
-  saveReplay: (id: string, draft: ReplayDraft) => request<MerchantReplayResult>(`/live/sessions/${id}/replay`, {
-    method: 'PUT', body: JSON.stringify(draft),
-  }),
-  uploadReplayMedia: (id: string, kind: 'video' | 'cover', file: File) => {
-    const body = new FormData()
-    body.set('file', file)
-    return request<MerchantReplayResult>(`/live/sessions/${id}/replay/media/${kind}`, { method: 'PUT', body })
-  },
-  replayAction: (id: string, action: 'publish' | 'withdraw') =>
-    request<MerchantReplayResult>(`/live/sessions/${id}/replay/state`, { method: 'POST', body: JSON.stringify({ action }) }),
-  shopLiveCandidates: (id: string, lookup: ShopLiveLookup) =>
-    request<{ items: ShopLiveCandidate[] }>('/live/sessions/' + id + '/wechat-shop-attribution/candidates?' + new URLSearchParams(lookup)),
-  saveShopLiveSource: (id: string, lookup: ShopLiveLookup, liveId: string) =>
-    request<LiveDetail>('/live/sessions/' + id + '/wechat-shop-attribution', {
-      method: 'PUT', body: JSON.stringify({ ...lookup, live_id: liveId }),
-    }),
-  removeShopLiveSource: (id: string) =>
-    request<LiveDetail>('/live/sessions/' + id + '/wechat-shop-attribution', { method: 'DELETE' }),
   liveProducts: (storeId: string, page: number, q: string) =>
     request<LivePage<LiveProduct>>('/live/stores/' + storeId + '/products?' + liveQuery(page, { q })),
-  wechatShopConnection: (storeId: string, method: 'GET' | 'PUT' | 'DELETE' = 'GET') =>
-    request<WechatShopConnection>('/live/stores/' + encodeURIComponent(storeId) + '/wechat-shop', { method }),
-  wechatShopProducts: (storeId: string, cursor: string | null) =>
-    request<WechatShopProductPage>('/live/stores/' + encodeURIComponent(storeId) + '/wechat-shop/products'
-      + (cursor ? '?' + new URLSearchParams({ cursor }) : '')),
-  wechatShopProduct: (storeId: string, shopProductId: string) =>
-    request<WechatShopProduct>('/live/stores/' + encodeURIComponent(storeId) + '/wechat-shop/products/' + encodeURIComponent(shopProductId)),
-  saveWechatShopBinding: (productId: string, data: WechatShopBindingInput) =>
-    request<WechatShopBinding>('/live/products/' + encodeURIComponent(productId) + '/wechat-shop', {
-      method: 'PUT', body: JSON.stringify(data),
-    }),
-  removeWechatShopBinding: (productId: string) =>
-    request<void>('/live/products/' + encodeURIComponent(productId) + '/wechat-shop', { method: 'DELETE' }),
-  recheckWechatShopBinding: (productId: string) =>
-    request<WechatShopBinding>('/live/products/' + encodeURIComponent(productId) + '/wechat-shop/recheck', { method: 'POST' }),
   saveLive: (data: LiveDraft, id?: string) => request<LiveDetail>('/live/sessions' + (id ? '/' + id : ''), {
     method: id ? 'PUT' : 'POST', body: JSON.stringify(data),
   }),
@@ -444,11 +354,6 @@ export const merchantApi = {
     request<void>('/live/sessions/' + encodeURIComponent(id) + '/mutes/' + encodeURIComponent(userId), {
       method: 'DELETE',
     }),
-  affiliateProducts: (page: number) => request<AffiliatePage<AffiliateProduct>>('/affiliate/products?' + pageQuery(page)),
-  affiliateLedger: (page: number) => request<AffiliateLedger>('/affiliate/ledger?' + pageQuery(page)),
-  saveAffiliateRate: (id: string, rate_bps: number) => request<{ product_id: string; rate_bps: number }>(
-    '/affiliate/products/' + encodeURIComponent(id), { method: 'PUT', body: JSON.stringify({ rate_bps }) },
-  ),
   shippingProviders: () => request<{ enabled: boolean; items: ShippingProvider[] }>('/shipping/providers'),
   shipOrder: (id: string, carrier: string, tracking_number?: string, shipping_provider_code?: string, batches?: ShipmentBatches) => request<MerchantOrder>(`/orders/${id}/ship`, {
     method: "POST", body: JSON.stringify({ carrier, tracking_number, shipping_provider_code, batches }),

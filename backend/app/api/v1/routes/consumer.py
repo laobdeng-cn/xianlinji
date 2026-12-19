@@ -40,6 +40,7 @@ from app.services.consumer_order_feed import order_feed, order_search, order_sho
 from app.services.consumer_policies import consent_status, current_query, current_versions
 from app.services.consumer_security import record_issued_session, record_security_event
 from app.services.fulfillment_followup import record_receipt
+from app.services.live_room import broadcast_live_order_tickers
 from app.services.payment_flow import is_unattempted_payment
 from app.services.private_membership import require_private_member_access
 
@@ -336,6 +337,10 @@ def place_order(payload: CreateOrderIn, db: Db, user: Auth):
     try:
         order = create_order(db, user.id, payload)
         db.commit()
+        try:
+            broadcast_live_order_tickers(db, order)
+        except Exception:
+            logger.exception("Failed to broadcast live order ticker for order %s", order.id)
         return snapshot(db, order)
     except HTTPException:
         db.rollback()

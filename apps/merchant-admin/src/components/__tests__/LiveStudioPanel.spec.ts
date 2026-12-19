@@ -618,4 +618,97 @@ describe('LiveStudioPanel', () => {
     await flushPromises()
     expect(MockWebSocket.instances).toHaveLength(2)
   })
+
+  it('renders live report metrics bar from room state and updates peak viewers on WS', async () => {
+    api.liveRoomState.mockResolvedValue(makeRoomState({
+      viewer_count: 18,
+      peak_viewer_count: 42,
+      total_view_count: 156,
+      metrics: {
+        orders: 9,
+        paid_orders: 8,
+        gross_amount: '358.20',
+        refund_amount: '0.00',
+      },
+    }))
+
+    const wrapper = mount(LiveStudioPanel, { props: { detail: sampleDetail } })
+    await flushPromises()
+
+    const reportBar = wrapper.get('.studio-report-bar')
+    expect(reportBar.text()).toContain('本场实时战报')
+    expect(reportBar.text()).toContain('当前在线')
+    expect(reportBar.text()).toContain('18')
+    expect(reportBar.text()).toContain('峰值在线')
+    expect(reportBar.text()).toContain('42')
+    expect(reportBar.text()).toContain('累计观看')
+    expect(reportBar.text()).toContain('156')
+    expect(reportBar.text()).toContain('直播成单')
+    expect(reportBar.text()).toContain('9')
+    expect(reportBar.text()).toContain('直播成交额')
+    expect(reportBar.text()).toContain('¥358.20')
+
+    const ws1 = MockWebSocket.instances[0]!
+    ws1.emitMessage({ type: 'viewer_count', viewer_count: 60 })
+    await flushPromises()
+    expect(reportBar.text()).toContain('60')
+    wrapper.unmount()
+  })
+
+  it('handles order_ticker banner and real-time user_muted sync over WebSocket without reloading room state', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+
+    api.liveRoomState.mockResolvedValue(makeRoomState({
+      comments: [
+        {
+          id: 'c-user-1',
+          session_id: 'live-session-1',
+          user_id: 'viewer-99',
+          sender_role: 'consumer',
+          sender_name: '自戎邻友8899',
+          content: '玉米怎么保存？',
+          is_pinned: false,
+          created_at: '2026-12-12T10:05:00Z',
+        },
+      ],
+      muted_user_ids: [],
+    }))
+
+    const wrapper = mount(LiveStudioPanel, { props: { detail: sampleDetail } })
+    await flushPromises()
+    expect(api.liveRoomState).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.order-ticker-banner').exists()).toBe(false)
+    expect(wrapper.findAll('.chat-ops button').some(b => b.text() === '禁言')).toBe(true)
+
+    const ws1 = MockWebSocket.instances[0]!
+    ws1.emitMessage({
+      type: 'order_ticker',
+      session_id: 'live-session-1',
+      buyer_name: '张**',
+      product_name: '嫩甜玉米',
+      quantity: 2,
+    })
+    await flushPromises()
+
+    const banner = wrapper.get('.order-ticker-banner')
+    expect(banner.text()).toContain('实时成单播报')
+    expect(banner.text()).toContain('张** 刚刚拍下了 嫩甜玉米 × 2')
+    expect(banner.classes()).not.toContain('faded')
+
+    vi.advanceTimersByTime(6000)
+    await flushPromises()
+    expect(wrapper.get('.order-ticker-banner').classes()).toContain('faded')
+    expect(wrapper.get('.order-ticker-banner').text()).toContain('张** 刚刚拍下了 嫩甜玉米 × 2')
+
+    ws1.emitMessage({ type: 'user_muted', user_id: 'viewer-99', muted: true })
+    await flushPromises()
+    expect(wrapper.findAll('.chat-ops button').some(b => b.text() === '解禁')).toBe(true)
+
+    ws1.emitMessage({ type: 'user_muted', user_id: 'viewer-99', muted: false })
+    await flushPromises()
+    expect(wrapper.findAll('.chat-ops button').some(b => b.text() === '禁言')).toBe(true)
+
+    expect(api.liveRoomState).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
 })

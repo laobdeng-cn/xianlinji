@@ -10,6 +10,13 @@ export interface LivePlaybackDescriptor {
   stream_online: boolean
   hls_url: string | null
   flv_url: string | null
+  play_token?: string | null
+}
+
+export interface LiveOrderTickerEvent {
+  buyer_name: string
+  product_name: string
+  quantity: number
 }
 
 export interface LiveCouponBanner {
@@ -93,11 +100,12 @@ export function resolvePlaybackUrl(url: string | null | undefined): string {
 
 export function deriveWhepUrl(hlsUrl: string | null | undefined): string {
   if (!hlsUrl) return ''
-  const match = hlsUrl.match(/^(https?:\/\/[^/]+)?\/live-hls\/(.+?)\/index\.m3u8(?:\?.*)?$/i)
+  const match = hlsUrl.match(/^(https?:\/\/[^/]+)?\/live-hls\/(.+?)\/index\.m3u8(\?.*)?$/i)
   if (!match) return ''
   const origin = match[1] || ''
   const streamPath = match[2]
-  return `${origin}/live-rtc/${streamPath}/whep`
+  const query = match[3] || ''
+  return `${origin}/live-rtc/${streamPath}/whep${query}`
 }
 
 export function liveRoomWsUrl(sessionId: string): string {

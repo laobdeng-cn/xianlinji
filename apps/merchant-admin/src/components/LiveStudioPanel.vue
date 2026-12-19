@@ -7,6 +7,7 @@ import {
   type LiveCommentItem,
   type LiveCouponOption,
   type LiveDetail,
+  type LiveOrderTickerEvent,
   type LivePlaybackDescriptor,
   type MerchantRoomState,
 } from '../api/live'
@@ -33,10 +34,13 @@ const broadcasting = ref(false)
 const broadcastError = ref('')
 const copiedKey = ref('')
 const confirmDialog = ref<InstanceType<typeof ActionConfirmDialog> | null>(null)
+const latestTicker = ref<LiveOrderTickerEvent | null>(null)
+const tickerFaded = ref(false)
 
 const WS_HEARTBEAT_MS = 20000
 const WS_RECONNECT_BASE_MS = 1000
 const WS_RECONNECT_MAX_MS = 15000
+const ORDER_TICKER_FADE_MS = 6000
 
 interface LivePublicRoomSnapshot {
   session_id?: string
@@ -45,6 +49,8 @@ interface LivePublicRoomSnapshot {
   stream_online?: boolean
   playback?: LivePlaybackDescriptor | null
   viewer_count?: number
+  peak_viewer_count?: number
+  total_view_count?: number
   like_count?: number
   featured_product_id?: string | null
   active_coupon?: LiveCouponOption | null
@@ -55,6 +61,7 @@ interface LivePublicRoomSnapshot {
 let ws: WebSocket | null = null
 let wsHeartbeat: number | undefined
 let wsReconnectTimer: number | undefined
+let tickerFadeTimer: number | undefined
 let wsReconnectAttempts = 0
 let wsSeq = 0
 let wsManuallyClosed = false
@@ -69,6 +76,10 @@ let localStream: MediaStream | null = null
 const hlsUrl = computed(() => state.value?.playback.hls_url || state.value?.stream_config.hls_url || null)
 const streamOnline = computed(() => Boolean(state.value?.stream_online || broadcasting.value))
 const mutedSet = computed(() => new Set(state.value?.muted_user_ids ?? []))
+const currentViewers = computed(() => state.value?.viewer_count ?? 0)
+const peakViewers = computed(() => Math.max(state.value?.peak_viewer_count ?? 0, currentViewers.value))
+const totalViews = computed(() => state.value?.total_view_count ?? 0)
+const liveMetrics = computed(() => state.value?.metrics ?? props.detail.metrics)
 const wsStatusLabel = computed(() => {
   if (props.detail.status === 'draft') return '预告发布后连接'
   if (props.detail.status === 'ended') return '实时通道已关闭'
@@ -158,6 +169,28 @@ function clearWsReconnectTimer() {
   }
 }
 
+function clearTickerFadeTimer() {
+  if (tickerFadeTimer !== undefined) {
+    window.clearTimeout(tickerFadeTimer)
+    tickerFadeTimer = undefined
+  }
+}
+
+function showOrderTicker(event: LiveOrderTickerEvent) {
+  latestTicker.value = {
+    buyer_name: event.buyer_name,
+    product_name: event.product_name,
+    quantity: Number(event.quantity),
+    session_id: event.session_id,
+  }
+  tickerFaded.value = false
+  clearTickerFadeTimer()
+  tickerFadeTimer = window.setTimeout(() => {
+    tickerFadeTimer = undefined
+    tickerFaded.value = true
+  }, ORDER_TICKER_FADE_MS)
+}
+
 function isWsAllowedStatus(status?: string): boolean {
   return status !== 'draft' && status !== 'ended'
 }
@@ -221,6 +254,13 @@ function applyPublicSnapshot(snapshot: LivePublicRoomSnapshot) {
   }
   if (typeof snapshot.viewer_count === 'number') {
     state.value.viewer_count = snapshot.viewer_count
+    state.value.peak_viewer_count = Math.max(state.value.peak_viewer_count ?? 0, snapshot.viewer_count)
+  }
+  if (typeof snapshot.peak_viewer_count === 'number') {
+    state.value.peak_viewer_count = Math.max(state.value.peak_viewer_count ?? 0, snapshot.peak_viewer_count)
+  }
+  if (typeof snapshot.total_view_count === 'number') {
+    state.value.total_view_count = Math.max(state.value.total_view_count ?? 0, snapshot.total_view_count)
   }
   if (typeof snapshot.like_count === 'number') {
     state.value.like_count = snapshot.like_count
@@ -284,7 +324,14 @@ function connectWs(sessionId = props.detail.id, options: { resetBackoff?: boolea
   }
   const seq = wsSeq
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  const url = `${proto}//${window.location.host}/api/v1/live/sessions/${encodeURIComponent(sessionId)}/ws`
+  let hostToken = ''
+  try {
+    hostToken = window.sessionStorage?.getItem('xianlinji.merchant.access') || ''
+  } catch {
+    hostToken = ''
+  }
+  const qs = hostToken ? `?token=${encodeURIComponent(hostToken)}` : ''
+  const url = `${proto}//${window.location.host}/api/v1/live/sessions/${encodeURIComponent(sessionId)}/ws${qs}`
   try {
     const socket = new WebSocket(url)
     ws = socket
@@ -307,6 +354,9 @@ function connectWs(sessionId = props.detail.id, options: { resetBackoff?: boolea
           applyPublicSnapshot(msg.state as LivePublicRoomSnapshot)
         } else if (msg.type === 'viewer_count') {
           state.value.viewer_count = msg.viewer_count
+          if (typeof msg.viewer_count === 'number') {
+            state.value.peak_viewer_count = Math.max(state.value.peak_viewer_count ?? 0, msg.viewer_count)
+          }
         } else if (msg.type === 'like') {
           state.value.like_count = msg.like_count
         } else if (msg.type === 'comment' && msg.comment) {
@@ -316,6 +366,21 @@ function connectWs(sessionId = props.detail.id, options: { resetBackoff?: boolea
         } else if (msg.type === 'comment_deleted') {
           state.value.comments = state.value.comments.filter(c => c.id !== msg.comment_id)
           if (state.value.pinned_comment?.id === msg.comment_id) state.value.pinned_comment = null
+        } else if (msg.type === 'user_muted' && typeof msg.user_id === 'string') {
+          if (msg.muted) {
+            if (!state.value.muted_user_ids.includes(msg.user_id)) {
+              state.value.muted_user_ids = [...state.value.muted_user_ids, msg.user_id]
+            }
+          } else {
+            state.value.muted_user_ids = state.value.muted_user_ids.filter(id => id !== msg.user_id)
+          }
+        } else if (msg.type === 'order_ticker' && typeof msg.buyer_name === 'string' && typeof msg.product_name === 'string') {
+          showOrderTicker({
+            buyer_name: msg.buyer_name,
+            product_name: msg.product_name,
+            quantity: Number(msg.quantity ?? 1),
+            session_id: typeof msg.session_id === 'string' ? msg.session_id : undefined,
+          })
         } else if (msg.type === 'featured_product') {
           state.value.featured_product_id = msg.featured_product_id
           emit('featuredChanged', msg.featured_product_id)
@@ -609,6 +674,9 @@ watch(() => props.detail.id, () => {
   roomLoadSeq += 1
   actionSeq += 1
   actionBusy.value = false
+  clearTickerFadeTimer()
+  latestTicker.value = null
+  tickerFaded.value = false
   stopBrowserBroadcast()
   destroyHls()
   closeWs()
@@ -641,6 +709,7 @@ onBeforeUnmount(() => {
   unmounted = true
   roomLoadSeq += 1
   actionSeq += 1
+  clearTickerFadeTimer()
   stopBrowserBroadcast()
   destroyHls()
   closeWs()
@@ -666,6 +735,39 @@ onBeforeUnmount(() => {
 
     <p v-if="error" class="studio-error" role="alert">{{ error }}</p>
     <p v-if="feedback" class="studio-feedback" role="status">{{ feedback }}</p>
+
+    <div v-if="state" class="studio-report-bar" aria-label="本场实时战报">
+      <div class="report-title">本场实时战报</div>
+      <div class="report-metrics">
+        <div class="report-metric">
+          <span class="report-label">当前在线</span>
+          <strong class="report-value">{{ currentViewers }}</strong>
+        </div>
+        <div class="report-metric">
+          <span class="report-label">峰值在线</span>
+          <strong class="report-value">{{ peakViewers }}</strong>
+        </div>
+        <div class="report-metric">
+          <span class="report-label">累计观看</span>
+          <strong class="report-value">{{ totalViews }}</strong>
+        </div>
+        <div class="report-metric">
+          <span class="report-label">直播成单</span>
+          <strong class="report-value">{{ liveMetrics.orders }}</strong>
+        </div>
+        <div class="report-metric">
+          <span class="report-label">直播成交额</span>
+          <strong class="report-value report-value--accent">¥{{ liveMetrics.gross_amount }}</strong>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="latestTicker" class="order-ticker-banner" :class="{ faded: tickerFaded }" role="status" aria-live="polite">
+      <span class="ticker-badge">实时成单播报</span>
+      <span class="ticker-text">
+        <strong>{{ latestTicker.buyer_name }}</strong> 刚刚拍下了 {{ latestTicker.product_name }} × {{ latestTicker.quantity }}
+      </span>
+    </div>
 
     <div v-if="state" class="studio-grid">
       <!-- 1. 视频画面与推流控制 -->
@@ -842,6 +944,99 @@ onBeforeUnmount(() => {
 .ws-pill.ok { background: #ecfdf5; color: #15803d; }
 .studio-error { color: #dc2430; font-size: 13px; margin: 6px 0; }
 .studio-feedback { color: #15803d; font-size: 13px; margin: 6px 0; }
+.studio-report-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  border: 1px solid #ececf1;
+  background: #fff;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.report-title {
+  flex: none;
+  font-size: 12px;
+  font-weight: 700;
+  color: #3f3f46;
+  white-space: nowrap;
+}
+.report-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 8px 10px;
+  min-width: 0;
+}
+.report-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #fafafa;
+  border: 1px solid #f1f1f4;
+  min-width: 0;
+}
+.report-label {
+  font-size: 11px;
+  color: #6b7280;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.report-value {
+  font-size: 15px;
+  font-weight: 700;
+  color: #18181b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.report-value--accent { color: #dc2430; }
+.order-ticker-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  border: 1px solid #fecdd3;
+  background: #fff5f5;
+  color: #9f1239;
+  font-size: 12px;
+  transition: opacity 0.35s ease, background-color 0.35s ease, border-color 0.35s ease;
+  min-width: 0;
+}
+.order-ticker-banner.faded {
+  opacity: 0.65;
+  background: #f8f8fa;
+  border-color: #e4e4e7;
+  color: #52525b;
+}
+.ticker-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #dc2430;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+}
+.order-ticker-banner.faded .ticker-badge { background: #71717a; }
+.ticker-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 820px) {
+  .studio-report-bar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .report-title { border-right: 0; border-bottom: 1px solid #ececf1; padding-right: 0; padding-bottom: 6px; }
+  .report-metrics { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+}
 .studio-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
 .studio-card {
   background: #fff;

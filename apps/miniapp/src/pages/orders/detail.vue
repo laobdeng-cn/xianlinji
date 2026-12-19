@@ -271,9 +271,6 @@
       <view class="summary-card surface-card">
         <view class="card-heading">
           <text class="card-heading-title">订单信息</text>
-          <button v-if="hasCompletedStore" class="detail-button soft sm" @tap="openInvoice">
-            {{ issuedInvoiceId ? '查看发票' : '发票管理' }} ›
-          </button>
         </view>
         <view class="order-meta">
           <text class="meta-key">订单编号</text>
@@ -316,7 +313,6 @@ import { afterSaleApplyUrl, caseUrl, hasRefundOption as canApply } from '@/servi
 import { paymentPageUrl } from '@/services/order-payment'
 import { chooseLogisticsStore, logisticsTimeline, orderLinkUnavailable, orderLogisticsUrl, returnToOrderList } from '@/services/order-logistics'
 import { returnToInbox } from '@/services/notifications'
-import { invoiceApply, invoiceDetailUrl, invoiceHome, readAccountInvoices, readInvoiceRecords } from '@/services/invoices-ui'
 import { detailPreviewId, makeDetailPreview, orderPreviewEnabled } from '@/services/order-list-demo'
 import { fetchProduct, yuan, type Product } from '@/services/api'
 import { addReorderedProducts } from '@/services/cart'
@@ -345,7 +341,6 @@ const paymentEnabled = ref(false)
 const paymentChecked = ref(false)
 const reviewed = ref(new Set<string>())
 const activeSaleStoreId = ref('')
-const issuedInvoiceId = ref('')
 const logisticsStoreId = ref('')
 const loading = ref(false)
 const error = ref('')
@@ -721,12 +716,6 @@ async function reorderThisOrder() {
     reordering.value = false
   }
 }
-function openInvoice() {
-  uni.navigateTo({
-    url: issuedInvoiceId.value ? invoiceDetailUrl(issuedInvoiceId.value)
-      : demo.value ? invoiceHome : invoiceApply + '?order=' + encodeURIComponent(orderId.value),
-  })
-}
 
 onLoad(options => {
   orderId.value = String(options?.id || '')
@@ -748,14 +737,6 @@ onLoad(options => {
 })
 onShow(() => {
   reviewed.value = demo.value ? reviewedIds(DEMO_REVIEW_OWNER) : new Set()
-  if (demo.value) issuedInvoiceId.value = readInvoiceRecords().find(record => record.status === 'issued' && record.order.id === orderId.value)?.id || ''
-  else {
-    const current = token(), id = orderId.value
-    issuedInvoiceId.value = ''
-    if (current && id) void readAccountInvoices(0, id).then(page => {
-      if (token() === current && orderId.value === id) issuedInvoiceId.value = page.items.find(record => record.status === 'issued')?.id || ''
-    }).catch(() => {})
-  }
   if (demo.value && order.value) void showFocusedSection(order.value)
   else if (orderId.value && (order.value || resumeAfterLogin)) void load()
   resumeAfterLogin = false

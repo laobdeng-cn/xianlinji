@@ -15,7 +15,7 @@ const labels: Record<DiagnosticCode, { title: string; unit: string; action: stri
   late_fulfillment: { title: '付款后仍待发货', unit: '笔店铺子单', action: '联系店铺，核对备货进度和预计发货时间。' },
   out_of_stock: { title: '在售商品已售罄', unit: '个商品', action: '联系店铺核对库存，确认到货时间或调整在售状态。' },
   low_stock: { title: '在售商品库存偏低', unit: '个商品', action: '结合可信销量、实际库存和供货周期安排补货。' },
-  low_conversion: { title: '成熟订单支付转化偏低', unit: '笔未支付订单', action: '核对超时和取消订单，检查支付入口及异常核查记录。' },
+  low_conversion: { title: '成熟订单支付转化偏低', unit: '笔未支付订单', action: '核对超时和取消订单，检查支付入口状态。' },
   zero_sales: { title: '在售商品窗口内零销量', unit: '个商品', action: '核对商品展示、价格和配送范围，再决定是否调整经营策略。' },
 }
 
@@ -68,7 +68,6 @@ function isOrderSignal(code: DiagnosticCode) {
         </ul>
         <p v-if="item.examples.length === report.example_limit" class="sample-note">最多列出 {{ report.example_limit }} 条明细。</p>
         <RouterLink v-if="item.code === 'refund_review'" to="/platform-refunds">打开退款工作台</RouterLink>
-        <RouterLink v-if="item.code === 'low_conversion'" to="/platform-payments">打开支付异常核查</RouterLink>
       </article>
     </div>
     <ul class="unavailable" v-if="report.conversion.created < report.conversion.minimum_orders || report.zero_sales.elapsed_days < report.zero_sales.minimum_days">

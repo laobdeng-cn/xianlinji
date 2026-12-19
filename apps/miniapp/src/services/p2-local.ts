@@ -1,0 +1,143 @@
+import { requestCatalog } from './api'
+import { isLoggedIn, request } from './consumer'
+
+export interface PickupPointItem {
+  id: string
+  store_id: string
+  store_name: string
+  name: string
+  district: string
+  address: string
+  pickup_hours: string
+  contact_name: string
+  contact_phone: string
+  note: string
+  sort_order: number
+  is_active: boolean
+}
+
+export interface PickupReservationItem {
+  id: string
+  pickup_code: string
+  pickup_point_id: string
+  pickup_point_name: string
+  pickup_point_address: string
+  pickup_hours: string
+  product_id: string
+  product_name: string
+  product_image: string | null
+  unit_price_yuan: string
+  quantity: number
+  total_yuan: string
+  pickup_date: string
+  contact_name: string
+  contact_phone: string
+  note: string
+  status: 'reserved' | 'picked_up' | 'cancelled'
+  picked_up_at: string | null
+  created_at: string
+}
+
+export interface GroupInquiryItem {
+  id: string
+  org_name: string
+  contact_name: string
+  contact_phone: string
+  product_id: string | null
+  product_name: string
+  expected_quantity: number
+  budget_note: string
+  delivery_mode: 'cards' | 'pickup' | 'delivery'
+  note: string
+  status: 'pending' | 'quoted' | 'issued' | 'closed'
+  admin_reply: string
+  issued_batch_name: string | null
+  issued_card_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface ReferralInviteeRow {
+  invitee_name: string
+  has_ordered: boolean
+  reward_points: number
+  joined_at: string
+}
+
+export interface ReferralLeaderboardRow {
+  rank: number
+  user_id: string
+  display_name: string
+  invited_count: number
+  points_earned: number
+}
+
+export interface ConsumerReferralSummary {
+  my_invite_code: string | null
+  invited_total: number
+  ordered_friends_count: number
+  earned_points: number
+  free_membership_note: string
+  recent_invitees: ReferralInviteeRow[]
+  leaderboard: ReferralLeaderboardRow[]
+}
+
+export interface SimpleCatalogProduct {
+  id: string
+  name: string
+  price: string
+  unit: string
+  stock_quantity: number
+}
+
+export function fetchPublicPickupPoints() {
+  return requestCatalog<{ items: PickupPointItem[] }>('/api/v1/storefront/pickup-points')
+}
+
+export function fetchSimpleCatalogProducts() {
+  return requestCatalog<{ items: SimpleCatalogProduct[] }>('/api/v1/products?limit=20')
+}
+
+export function fetchMyPickupReservations() {
+  if (!isLoggedIn()) return Promise.resolve({ items: [] as PickupReservationItem[] })
+  return request<{ items: PickupReservationItem[] }>('GET', '/api/v1/consumer/pickup-reservations')
+}
+
+export function createPickupReservation(payload: {
+  pickup_point_id: string
+  product_id: string
+  quantity: number
+  pickup_date?: string
+  contact_name: string
+  contact_phone: string
+  note?: string
+}) {
+  return request<PickupReservationItem>('POST', '/api/v1/consumer/pickup-reservations', payload)
+}
+
+export function cancelPickupReservation(id: string) {
+  return request<PickupReservationItem>('POST', `/api/v1/consumer/pickup-reservations/${encodeURIComponent(id)}/cancel`)
+}
+
+export function fetchMyGroupInquiries() {
+  if (!isLoggedIn()) return Promise.resolve({ items: [] as GroupInquiryItem[] })
+  return request<{ items: GroupInquiryItem[] }>('GET', '/api/v1/consumer/group-inquiries')
+}
+
+export function createGroupInquiry(payload: {
+  org_name: string
+  contact_name: string
+  contact_phone: string
+  product_id?: string | null
+  expected_quantity: number
+  budget_note?: string
+  delivery_mode: 'cards' | 'pickup' | 'delivery'
+  note?: string
+}) {
+  return request<GroupInquiryItem>('POST', '/api/v1/consumer/group-inquiries', payload)
+}
+
+export function fetchReferralSummary() {
+  if (!isLoggedIn()) return Promise.resolve(null)
+  return request<ConsumerReferralSummary>('GET', '/api/v1/consumer/referrals/summary')
+}

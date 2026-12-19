@@ -34,6 +34,8 @@ class LiveSession(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     stream_online: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
     active_coupon_id: Mapped[UUID | None] = mapped_column(ForeignKey("coupon_campaigns.id", ondelete="SET NULL"))
     like_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    peak_viewer_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    total_view_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

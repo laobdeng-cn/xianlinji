@@ -205,7 +205,6 @@ import { caseUrl } from '@/services/after-sale-ui'
 import { cartCount } from '@/services/cart'
 import { downloadConsumerPhoto, fetchMe, fetchOrderCounts, isLoggedIn, token, type ConsumerProfile } from '@/services/consumer'
 import { couponWalletUrl } from '@/services/coupons-ui'
-import { invoiceHome } from '@/services/invoices-ui'
 import { fetchLiveSessions, type LiveSession } from '@/services/live'
 import { fetchMembership, fetchPoints } from '@/services/membership'
 import { demoInboxEnabled, demoMessages, fetchInbox, readMessageIds } from '@/services/notifications'
@@ -248,7 +247,7 @@ const usableCouponCount = ref<number | null>(null)
 const pointsBalance = ref<number | null>(null)
 
 const benefits = computed(() => [
-  { key: 'commission' as const, label: '佣金账户', icon: 'mine-ben-wallet', note: '查看明细' },
+  { key: 'wallet' as const, label: '会员储值', icon: 'mine-ben-wallet', note: '充赠通用' },
   {
     key: 'coupons' as const,
     label: '优惠券',
@@ -280,19 +279,19 @@ const memberBannerCta = computed(() => {
   return session.value ? '去开通' : '了解会员'
 })
 const services = [
+  { key: 'pickup', label: '定点自提', icon: 'mine-srv-pin' },
+  { key: 'group', label: '单位集采', icon: 'mine-srv-promo' },
+  { key: 'subs', label: '周期购', icon: 'mine-srv-clock' },
+  { key: 'card', label: '提货卡', icon: 'mine-srv-invoice' },
+  { key: 'referral', label: '老带新榜', icon: 'mine-srv-follow' },
   { key: 'addresses', label: '收货地址', icon: 'mine-srv-pin' },
   { key: 'favorites', label: '我的收藏', icon: 'mine-srv-heart' },
-  { key: 'following', label: '我的关注', icon: 'mine-srv-follow' },
-  { key: 'history', label: '浏览记录', icon: 'mine-srv-clock' },
-  { key: 'contact', label: '在线客服', icon: 'mine-srv-headset' },
-  { key: 'feedback', label: '意见反馈', icon: 'mine-srv-edit' },
+  { key: 'contact', label: '专属管家', icon: 'mine-srv-headset' },
   { key: 'security', label: '账号与安全', icon: 'mine-srv-shield' },
-  { key: 'promotion', label: '推广中心', icon: 'mine-srv-promo' },
-  { key: 'invoice', label: '发票管理', icon: 'mine-srv-invoice' },
   { key: 'help', label: '帮助中心', icon: 'mine-srv-help' },
 ] as const
 
-type Benefit = 'commission' | 'coupons' | 'points'
+type Benefit = 'wallet' | 'coupons' | 'points'
 type Service = typeof services[number]['key']
 
 const session = ref(false)
@@ -421,7 +420,7 @@ function profileAction() {
 function openSettings() { uni.navigateTo({ url: '/pages/mine/settings' }) }
 function showMembership() { return goProtected('/pages/mine/membership') }
 function openBenefit(key: Benefit) {
-  if (key === 'commission') return goProtected('/pages/promotion/wallet')
+  if (key === 'wallet') return goProtected('/pages/club/wallet?tab=wallet')
   if (key === 'coupons') return uni.navigateTo({ url: couponWalletUrl })
   return goProtected('/pages/mine/membership?focus=points')
 }
@@ -431,19 +430,18 @@ function openLive() {
 }
 function openService(key: Service) {
   switch (key) {
+    case 'pickup': return uni.navigateTo({ url: '/pages/club/local?tab=pickup' })
+    case 'group': return uni.navigateTo({ url: '/pages/club/local?tab=group' })
+    case 'referral': return uni.navigateTo({ url: '/pages/club/local?tab=referral' })
+    case 'subs': return uni.navigateTo({ url: '/pages/club/wallet?tab=subs' })
+    case 'card': return uni.navigateTo({ url: '/pages/club/wallet?tab=card' })
     case 'addresses': return goProtected('/pages/address/index')
-    case 'promotion': return goProtected('/pages/promotion/index')
     case 'security': return uni.navigateTo({ url: securityHome })
-    case 'contact': return notice('在线客服', '请在微信小程序内打开在线客服。')
+    case 'contact': conciergeOpen.value = true; return
     case 'favorites': return uni.navigateTo({ url: '/pages/mine/favorites' })
-    case 'following': return uni.navigateTo({ url: '/pages/mine/following' })
-    case 'history': return uni.navigateTo({ url: '/pages/mine/history' })
-    case 'feedback': return notice('意见反馈', '请通过「在线客服」反馈使用问题。')
-    case 'invoice': return uni.navigateTo({ url: invoiceHome })
     case 'help': return uni.navigateTo({ url: '/pages/support/help' })
   }
 }
-function merchantInfo() { uni.navigateTo({ url: '/pages/support/onboarding' }) }
 function openFarms() { uni.navigateTo({ url: '/pages/nearby/index' }) }
 
 onShow(() => {

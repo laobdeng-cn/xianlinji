@@ -110,28 +110,6 @@ class AfterSalesAndTrackingTests(unittest.TestCase):
             records = db.scalars(select(LogisticsEvent).where(LogisticsEvent.merchant_order_id == uuid.UUID(child))).all()
             self.assertEqual([x.event_type for x in records], ["shipped", "in_transit", "received"])
 
-    def test_payment_anomaly_queue_access_and_recheck_fail_closed(self):
-        order = self.order()
-        outcome = self.mark_verified_payment(order["id"], amount=2400)
-        self.assertEqual(outcome, "exception")
-        with SessionLocal() as db:
-            reviewer = db.get(User, self.other_id)
-            reviewer.is_platform_admin = True
-            db.commit()
-        token, _ = create_platform_access_token(self.other_id)
-        platform_headers = {"Authorization": "Bearer " + token}
-        url = "/api/v1/platform/payment-anomalies"
-        unauthorized = self.client.get(url, headers=self.merchant_headers())
-        self.assertEqual(unauthorized.status_code, 401)
-        rows = self.client.get(url, headers=platform_headers)
-        self.assertEqual(rows.status_code, 200, rows.text)
-        self.assertGreaterEqual(rows.json()["total"], 1)
-        self.assertTrue(any(x["id"] == order["id"] for x in rows.json()["items"]))
-        self.assertNotIn("recipient_phone", rows.text)
-        recheck = self.client.post(url + "/" + order["id"] + "/recheck", headers=platform_headers)
-        self.assertEqual(recheck.status_code, 503, recheck.text)
-        self.assertEqual(self.stock(self.products[0]), 3)
-
 
 if __name__ == "__main__":
     unittest.main()

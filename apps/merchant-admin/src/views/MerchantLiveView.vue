@@ -3,19 +3,15 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import ActionConfirmDialog from '../components/ActionConfirmDialog.vue'
 import LiveChannelDetails from '../components/LiveChannelDetails.vue'
-import LiveReplayEditor from '../components/LiveReplayEditor.vue'
-import LiveReplayMetricsPanel from '../components/LiveReplayMetricsPanel.vue'
 import LiveSessionTable from '../components/LiveSessionTable.vue'
-import LiveShopAttribution from '../components/LiveShopAttribution.vue'
 import LiveStudioPanel from '../components/LiveStudioPanel.vue'
-import WechatShopBindingDialog from '../components/WechatShopBindingDialog.vue'
 import { pushToast } from '../utils/toast'
 import { money } from '../api/catalog'
 import { merchantApi, type MerchantStore } from '../api/merchant'
 import {
-  liveDate, livePageSize, liveStatusLabels, liveStreamModeLabels, wechatConnectionLabels, wechatMappingLabels,
+  livePageSize, liveStatusLabels, liveStreamModeLabels,
   type LiveAction, type LiveDetail, type LiveDraft, type LivePage, type LiveProduct, type LiveStreamMode,
-  type LiveSummary, type WechatShopBinding, type WechatShopConnection,
+  type LiveSummary,
 } from '../api/live'
 
 type Selection = LiveProduct & { available: boolean }
@@ -44,10 +40,6 @@ const optionSearch = ref('')
 const appliedSearch = ref('')
 const choice = ref('')
 const searching = ref(false)
-const bindingProduct = ref<LiveProduct | null>(null)
-const shopConnection = ref<WechatShopConnection | null>(null)
-const shopBusy = ref(false)
-const shopError = ref('')
 const canEdit = computed(() => current.value?.status !== 'ended')
 const dirty = computed(() => sessionSignature(form.value) !== baseline.value)
 const selectedIds = computed(() => new Set(form.value?.products.map(row => row.id)))
@@ -62,8 +54,6 @@ function sessionSignature(editor: Editor | null) {
 
 function applyForm(detail: LiveDetail | null) {
   current.value = detail
-  shopError.value = ''
-  shopConnection.value = detail?.wechat_shop_connection ?? null
   form.value = {
     storeId: detail?.store_id || stores.value[0]?.id || '', title: detail?.title ?? '',
     description: detail?.description ?? '', schedule: dateInput(detail?.scheduled_at ?? null),
@@ -131,7 +121,7 @@ async function open(id?: string) {
     appliedSearch.value = ''
     await nextTick()
     panel.value?.scrollIntoView({ block: 'start', behavior: 'smooth' })
-    await Promise.all([loadProducts(), ...(id ? [] : [refreshShop()])])
+    await loadProducts()
   } catch (reason) {
     fail(reason)
   } finally {
@@ -144,9 +134,7 @@ function changeStore() {
   form.value.products = []
   form.value.featured = ''
   options.value = []
-  shopConnection.value = null
   void loadProducts(1, '')
-  void refreshShop()
 }
 
 function addProduct() {
@@ -202,51 +190,6 @@ async function save() {
   }
 }
 
-async function refreshShop(method: 'GET' | 'PUT' | 'DELETE' = 'GET') {
-  const storeId = form.value?.storeId
-  if (!storeId || shopBusy.value) return
-  shopBusy.value = true
-  shopError.value = ''
-  try {
-    const previous = shopConnection.value
-    const connection = await merchantApi.wechatShopConnection(storeId, method)
-    if (!form.value || form.value.storeId !== storeId) return
-    shopConnection.value = connection
-    if (previous && (previous.status !== connection.status || previous.shop_appid !== connection.shop_appid)) {
-      const state = connection.status
-      for (const item of [...form.value.products, ...options.value]) {
-        const binding = item.wechat_shop
-        if (!binding) continue
-        if (state === 'connected') {
-          binding.verification_status = binding.shop_appid === connection.shop_appid ? 'unchecked' : 'shop_mismatch'
-        } else {
-          binding.verification_status = state === 'not_configured' || state === 'not_connected'
-            ? 'authorization_required' : state
-        }
-      }
-    }
-  } catch (reason) {
-    shopError.value = reason instanceof Error ? reason.message : '暂时无法读取微信小店连接'
-  } finally {
-    shopBusy.value = false
-  }
-}
-
-function bindingUpdated(saved: WechatShopBinding | null) {
-  const id = bindingProduct.value?.id
-  for (const item of [...(form.value?.products ?? []), ...options.value]) {
-    if (item.id === id) item.wechat_shop = saved
-  }
-  notice.value = saved ? '小店映射 · ' + wechatMappingLabels[saved.verification_status] : '已解除微信小店商品绑定。'
-  void refreshShop()
-}
-
-async function attributionUpdated(updated: LiveDetail) {
-  current.value = updated
-  notice.value = updated.wechat_shop_attribution ? '已保存微信直播归因关联。' : '已解除微信直播归因关联。'
-  await list()
-}
-
 async function transition(action: LiveAction) {
   if (!current.value || busy.value || dirty.value) return
   if (action === 'end') {
@@ -286,15 +229,10 @@ onMounted(async () => {
     <ActionConfirmDialog ref="confirmDialog" />
     <header class="page-heading">
       <div><h1>直播带货</h1><p>管理直播场次、视频号入口和商品选品。</p></div>
-      <div class="compare-actions">
-        <RouterLink class="text-link" to="/live/shop-comparison">跨场次对比</RouterLink>
-        <button type="button" class="primary-button" :disabled="busy || searching || !stores.length" @click="open()">新建场次</button>
-      </div>
+      <button type="button" class="primary-button" :disabled="busy || searching || !stores.length" @click="open()">新建场次</button>
     </header>
     <p v-if="error" class="alert-error" role="alert">{{ error }}</p>
     <p v-if="notice" class="live-notice" role="status">{{ notice }}</p>
-    <WechatShopBindingDialog v-if="bindingProduct && form" :store-id="form.storeId" :product="bindingProduct" :connection="shopConnection"
-      @close="bindingProduct = null" @updated="bindingUpdated" @refresh-connection="refreshShop()" />
     <div class="live-workspace" :class="{ 'live-workspace--editing': form }">
     <section class="panel live-session-list">
       <header class="editor-heading table-heading"><h2>场次列表</h2><button class="outline-button" type="button" :disabled="busy" @click="list()">刷新</button></header>
@@ -308,7 +246,7 @@ onMounted(async () => {
     <section class="panel live-panel" ref="panel" v-if="form">
       <header class="editor-heading">
         <div><h2>{{ current?.title || '新建直播场次' }}</h2><small>{{ current ? liveStatusLabels[current.status] : '草稿设置' }}</small></div>
-        <button type="button" class="outline-button" :disabled="busy || searching || shopBusy" @click="form = null">关闭</button>
+        <button type="button" class="outline-button" :disabled="busy || searching" @click="form = null">关闭</button>
       </header>
       <LiveStudioPanel
         v-if="current && current.status !== 'ended'"
@@ -320,7 +258,7 @@ onMounted(async () => {
         <fieldset :disabled="busy">
           <div class="form-grid">
             <label>店铺
-              <select v-model="form.storeId" required :disabled="!!current || searching || shopBusy" @change="changeStore">
+              <select v-model="form.storeId" required :disabled="!!current || searching" @change="changeStore">
                 <option v-for="store in stores" :key="store.id" :value="store.id">{{ store.name }}</option>
               </select>
             </label>
@@ -365,28 +303,6 @@ onMounted(async () => {
               <p class="channel-hint">两项需要同时填写。只填视频号 ID 时，入口打开该视频号当前直播。</p>
             </details>
           </section>
-          <section class="shop-connection" aria-label="微信小店连接">
-            <div class="connection-copy">
-              <h3>微信小店连接</h3>
-              <p v-if="shopConnection" :class="{ 'shop-warning': shopConnection.status !== 'connected' }">
-                <strong>{{ wechatConnectionLabels[shopConnection.status] }}</strong>
-                <template v-if="shopConnection.shop_name"> · {{ shopConnection.shop_name }}</template>
-                <code v-if="shopConnection.shop_appid">{{ shopConnection.shop_appid }}</code>
-              </p>
-              <p v-else>{{ shopBusy ? '正在读取连接…' : '暂未读取连接' }}</p>
-              <p v-if="shopConnection?.status === 'not_configured'" class="channel-hint">联系平台为本店配置微信小店接入。</p>
-              <p v-if="shopConnection?.checked_at" class="channel-hint">最近验证 {{ liveDate(shopConnection.checked_at) }}</p>
-              <p v-if="shopError" class="shop-warning" role="alert">{{ shopError }}</p>
-            </div>
-            <div class="editor-actions">
-              <button v-if="!shopConnection" type="button" class="outline-button" :disabled="shopBusy" @click="refreshShop()">刷新连接状态</button>
-              <button v-if="shopConnection?.shop_appid" type="button" class="outline-button" :disabled="shopBusy" @click="refreshShop('PUT')">
-                {{ shopBusy ? '正在验证…' : shopConnection.status === 'connected' ? '重新验证连接' : '验证连接' }}
-              </button>
-              <button v-if="shopConnection?.status === 'connected'" type="button" class="outline-button"
-                :disabled="shopBusy" @click="refreshShop('DELETE')">停用连接</button>
-            </div>
-          </section>
           <h3>直播商品</h3>
           <div class="product-picker">
             <label>搜索本店在售商品 <input v-model.trim="optionSearch" maxlength="80" @keydown.enter.prevent="loadProducts(1, optionSearch)" /></label>
@@ -409,15 +325,7 @@ onMounted(async () => {
             <li v-for="(product, index) in form.products" :key="product.id">
               <div class="product-names">
                 <strong>{{ product.name }}<small v-if="!product.available">当前不可售</small></strong>
-                <span v-if="product.wechat_shop" class="binding-badge" :class="{ 'shop-warning': product.wechat_shop.verification_status !== 'verified' }">
-                  {{ wechatMappingLabels[product.wechat_shop.verification_status] }}
-                  <template v-if="product.wechat_shop.checked_at"> · {{ liveDate(product.wechat_shop.checked_at) }}</template>
-                </span>
               </div>
-              <button type="button" class="outline-button" :disabled="shopBusy || (!product.wechat_shop && shopConnection?.status !== 'connected')"
-                @click="bindingProduct = product">
-                {{ product.wechat_shop ? '编辑小店绑定' : '绑定微信小店' }}
-              </button>
               <label class="feature"><input v-model="form.featured" type="radio" :value="product.id" /> 主推</label>
               <button type="button" class="outline-button" :disabled="index === 0" @click="move(index, -1)" :aria-label="product.name + '上移'">上移</button>
               <button type="button" class="outline-button" :disabled="index === form.products.length - 1" @click="move(index, 1)" :aria-label="product.name + '下移'">下移</button>
@@ -431,10 +339,6 @@ onMounted(async () => {
         </fieldset>
       </form>
       <LiveChannelDetails v-else-if="current" :detail="current" />
-      <LiveReplayEditor v-if="current?.status === 'ended'" :key="current.id" :session-id="current.id" />
-      <LiveReplayMetricsPanel v-if="current?.status === 'ended'" :key="'metrics-' + current.id" :session-id="current.id" />
-      <LiveShopAttribution v-if="current" :key="current.id" :detail="current" merchant
-        :connected="shopConnection?.status === 'connected'" :disabled="busy || shopBusy" @updated="attributionUpdated" />
       <div v-if="current" class="editor-actions state-actions">
         <button v-if="current.status === 'draft'" type="button" class="outline-button" :disabled="busy || dirty" @click="transition('publish')">发布预告</button>
         <button v-if="current.status === 'scheduled'" type="button" class="outline-button" :disabled="busy || dirty" @click="transition('unpublish')">撤回预告</button>
@@ -477,17 +381,10 @@ onMounted(async () => {
 .selected-products .feature { display:flex; align-items:center; }
 .selected-products button { padding:5px 9px; }
 .state-actions { border-top:1px solid var(--border); margin-top:14px; padding-top:14px; }
-.live-notice,.binding-badge { color:var(--success); }
-.binding-badge { display:block; font-size:12px; margin-top:3px; }
+.live-notice { color:var(--success); }
 .channel-settings { margin-top:16px; padding:0 0 12px; border-bottom:1px solid var(--border); }
 .channel-settings>label { max-width:425px; }
 .channel-settings summary,.channel-hint { font-size:13px; color:var(--muted); }
 .channel-context { margin-top:10px; }
-.shop-connection { display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap;
-  margin-top:14px; padding:12px 14px; border:1px solid var(--border); border-radius:10px; }
-.shop-connection h3 { margin:0 0 5px; }
-.connection-copy p { margin:3px 0; font-size:13px; }
-.connection-copy code { margin-left:9px; color:var(--muted); overflow-wrap:anywhere; }
-.shop-warning { color:var(--warning); }
 .table-heading,.table-footer { padding:14px 16px; margin:0; }.table-footer { justify-content:flex-end; }
 </style>

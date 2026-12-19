@@ -1,12 +1,40 @@
-"""Public catalog and authenticated merchant API v1."""
+"""Public catalog and authenticated merchant/platform API v1."""
 
 from fastapi import APIRouter
 
-from app.api.v1.routes import affiliate, categories, consumer, delivery, live, merchant, merchant_orders, payments, product_review, products, qualification, stores, order_followup, payment_investigations, refunds, platform_analytics, platform_analytics_detail, wechat_shipping, wechat_trade_bills, withdrawals
-from app.api.v1.routes import wechat_fund_bills, wechat_shop_alerts, wechat_shop_live, wechat_shop_operations, wechat_shop_period, wechat_shop_settlement, wechat_shop_trade
-from app.api.v1.routes import consumer_cart, consumer_inbox, consumer_library, consumer_membership, consumer_reviews, coupons, invoices, live_replays, market_region, product_batches
-from app.api.v1.routes import consumer_phone, consumer_replay_watches, consumer_security, gifts_presale, live_replay_metrics, live_room, storefront_cms
-
+from app.api.v1.routes import (
+    categories,
+    consumer,
+    consumer_cart,
+    consumer_inbox,
+    consumer_library,
+    consumer_membership,
+    consumer_phone,
+    consumer_reviews,
+    consumer_security,
+    coupons,
+    delivery,
+    gifts_presale,
+    live,
+    live_room,
+    market_region,
+    merchant,
+    merchant_orders,
+    order_followup,
+    p1_retention,
+    p2_local,
+    payments,
+    platform_analytics,
+    platform_analytics_detail,
+    product_batches,
+    product_review,
+    products,
+    qualification,
+    refunds,
+    storefront_cms,
+    stores,
+    wechat_shipping,
+)
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(categories.router)
@@ -22,10 +50,11 @@ api_router.include_router(consumer_cart.router)
 api_router.include_router(consumer_inbox.router)
 api_router.include_router(consumer_reviews.router)
 api_router.include_router(coupons.router)
-api_router.include_router(invoices.router)
 api_router.include_router(market_region.router)
 api_router.include_router(storefront_cms.router)
 api_router.include_router(gifts_presale.router)
+api_router.include_router(p1_retention.router)
+api_router.include_router(p2_local.router)
 api_router.include_router(consumer_membership.router)
 api_router.include_router(consumer_membership.platform_router)
 api_router.include_router(product_batches.router)
@@ -34,7 +63,6 @@ api_router.include_router(merchant_orders.router)
 api_router.include_router(delivery.router)
 api_router.include_router(order_followup.consumer_router)
 api_router.include_router(order_followup.merchant_router)
-api_router.include_router(payment_investigations.router)
 api_router.include_router(refunds.platform_router)
 api_router.include_router(refunds.callback_router)
 api_router.include_router(platform_analytics.router)
@@ -44,18 +72,5 @@ api_router.include_router(qualification.consumer_router)
 api_router.include_router(qualification.platform_router)
 api_router.include_router(product_review.router)
 api_router.include_router(wechat_shipping.router)
-api_router.include_router(affiliate.router)
 api_router.include_router(live_room.router)
 api_router.include_router(live.router)
-api_router.include_router(live_replays.router)
-api_router.include_router(consumer_replay_watches.router)
-api_router.include_router(live_replay_metrics.router)
-api_router.include_router(withdrawals.router)
-api_router.include_router(wechat_trade_bills.router)
-api_router.include_router(wechat_fund_bills.router)
-api_router.include_router(wechat_shop_trade.router)
-api_router.include_router(wechat_shop_settlement.router)
-api_router.include_router(wechat_shop_period.router)
-api_router.include_router(wechat_shop_live.router)
-api_router.include_router(wechat_shop_operations.router)
-api_router.include_router(wechat_shop_alerts.router)
