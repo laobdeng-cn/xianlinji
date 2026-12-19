@@ -9,7 +9,7 @@ from sqlalchemy import String, and_, cast, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.security import MerchantIdentity, get_current_merchant
+from app.core.security import MerchantIdentity, get_current_merchant, require_merchant_roles
 from app.db.session import get_db
 from app.models.after_sales import AfterSaleRequest
 from app.models.live import LiveSession
@@ -194,6 +194,7 @@ def order_after_sales(merchant_order_id: uuid.UUID, db: Db, auth: Auth,
 
 @router.post("/{merchant_order_id}/ship")
 def ship_order(merchant_order_id: uuid.UUID, payload: ShipmentIn, db: Db, auth: Auth):
+    require_merchant_roles(auth, "owner", "verifier")
     visible = authorized_order(db, auth, merchant_order_id)
     reporting = get_settings().wechat_shipping_enabled
     provider = None

@@ -1162,6 +1162,7 @@ onPullDownRefresh(async () => {
   color: #ffffff;
   font-size: 13px;
   font-weight: 700;
+  cursor: pointer;
 }
 .pill-solid.sm {
   height: 28px;
@@ -1425,6 +1426,7 @@ onPullDownRefresh(async () => {
   display: flex;
   align-items: center;
   gap: 6px;
+  cursor: pointer;
 }
 .pin-check {
   width: 16px;

@@ -379,6 +379,25 @@
             "backgroundColor": "#f5f5f7",
             "enablePullDownRefresh": true
           }
+        },
+        {
+          "path": "staff",
+          "style": {
+            "navigationStyle": "custom",
+            "navigationBarTitleText": "员工分权与提醒",
+            "navigationBarBackgroundColor": "#f5f5f7",
+            "backgroundColor": "#f5f5f7",
+            "enablePullDownRefresh": true
+          }
+        },
+        {
+          "path": "onboarding",
+          "style": {
+            "navigationStyle": "custom",
+            "navigationBarTitleText": "受邀合作农户入驻",
+            "navigationBarBackgroundColor": "#f5f5f7",
+            "backgroundColor": "#f5f5f7"
+          }
         }
       ]
     }

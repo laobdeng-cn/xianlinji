@@ -232,9 +232,9 @@ def _require_onboarding():
 
 
 def _onboarding_identity(db: Session, user: User, *, write: bool = False) -> MerchantIdentity:
-    if write:
-        _require_onboarding()
     merchant = _consumer_merchant(db, user)
+    if write and merchant is None:
+        _require_onboarding()
     if merchant is None:
         raise HTTPException(404, "认证申请不存在")
     if write and merchant.status == "suspended":
@@ -253,22 +253,23 @@ def consumer_applications(db: DbSession, user: Buyer, response: Response):
         store = db.scalar(select(Store).where(Store.merchant_id == merchant.id).order_by(Store.created_at).limit(1))
         return {
             **state,
-            "enabled": enabled and merchant.status != "suspended",
+            "enabled": merchant.status != "suspended",
+            "invited": True,
             "merchant_status": merchant.status,
             "store_id": store.id if store else None,
             "store_status": store.status if store else None,
         }
     existing = db.scalar(select(Merchant.id).where(Merchant.owner_user_id == user.id).limit(1))
-    return {"enabled": enabled and existing is None, "existing_merchant": existing is not None, "applications": []}
+    return {"enabled": enabled and existing is None, "invited": False, "existing_merchant": existing is not None, "applications": []}
 
 
 @consumer_router.post("", response_model=ApplicationOut, status_code=201)
 def create_consumer_application(payload: ApplicationCreateIn, db: DbSession, user: Buyer):
-    _require_onboarding()
     # Serialize starting a draft and resubmitting after rejection for this account.
     db.scalar(select(User.id).where(User.id == user.id).with_for_update())
     merchant = _consumer_merchant(db, user)
     if merchant is None:
+        _require_onboarding()
         if db.scalar(select(Merchant.id).where(Merchant.owner_user_id == user.id).limit(1)) is not None:
             raise HTTPException(409, "已有商家账号，请到商家后台办理资质认证")
         merchant = Merchant(owner_user_id=user.id, business_name=payload.legal_name, contact_phone=payload.contact_phone,

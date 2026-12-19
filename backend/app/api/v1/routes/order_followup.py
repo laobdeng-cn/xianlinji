@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.consumer_auth import get_current_consumer
-from app.core.security import MerchantIdentity, get_current_merchant
+from app.core.security import MerchantIdentity, get_current_merchant, require_merchant_roles
 from app.db.session import get_db
 from app.models.after_sales import AfterSaleEvent, AfterSaleItem, AfterSaleRequest
 from app.models.logistics import LogisticsEvent
@@ -357,6 +357,7 @@ def merchant_locked_case(request_id: uuid.UUID, db: Session, auth: MerchantIdent
 
 @merchant_router.post("/after-sales/{request_id}/review")
 def merchant_review(request_id: uuid.UUID, payload: ReviewIn, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     parent, ticket = merchant_locked_case(request_id, db, auth)
     returning = ticket.kind == "return_refund" and payload.decision == "approved"
     address = payload.return_address.model_dump() if payload.return_address else None
@@ -384,6 +385,7 @@ def merchant_review(request_id: uuid.UUID, payload: ReviewIn, db: Db, auth: Merc
 
 @merchant_router.post("/after-sales/{request_id}/return-action")
 def merchant_return_action(request_id: uuid.UUID, payload: ReturnActionIn, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner")
     parent, ticket = merchant_locked_case(request_id, db, auth)
     expected, target = {
         "receive": ("return_in_transit", "return_received"),

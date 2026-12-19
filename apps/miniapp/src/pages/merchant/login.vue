@@ -26,46 +26,93 @@
         </button>
       </view>
 
-      <!-- 商家账号密码登录（并支持绑定当前微信） -->
+      <!-- 商家账号密码登录 / 员工邀请码绑定 -->
       <view class="card form-card">
-        <text class="card-title">{{ portalStatus?.linked ? '切换其他合作商家账号' : '商家账号密码登录' }}</text>
-        <text class="card-desc">请输入平台审核通过的合作商家邮箱与密码，登录凭证独立保存，不影响买家端体验。</text>
-
-        <view class="field">
-          <text class="label">商家登录邮箱</text>
-          <input
-            v-model="email"
-            class="input"
-            type="text"
-            placeholder="例如 merchant@farm.com"
-            :disabled="busy"
-            confirm-type="next"
-          />
+        <view class="mode-tabs">
+          <button class="mode-tab" :class="{ active: loginMode === 'password' }" @tap="loginMode = 'password'; errorText = ''">
+            店主账号登录
+          </button>
+          <button class="mode-tab" :class="{ active: loginMode === 'staff' }" @tap="loginMode = 'staff'; errorText = ''">
+            员工邀请码绑定
+          </button>
         </view>
 
-        <view class="field">
-          <text class="label">登录密码</text>
-          <input
-            v-model="password"
-            class="input"
-            password
-            placeholder="请输入商家登录密码"
-            :disabled="busy"
-            confirm-type="done"
-            @confirm="submitLogin"
-          />
+        <template v-if="loginMode === 'password'">
+          <text class="card-title">{{ portalStatus?.linked ? '切换其他合作商家账号' : '商家账号密码登录' }}</text>
+          <text class="card-desc">请输入平台审核通过的合作商家邮箱与密码，登录凭证独立保存，不影响买家端体验。</text>
+
+          <view class="field">
+            <text class="label">商家登录邮箱</text>
+            <input
+              v-model="email"
+              class="input"
+              type="text"
+              placeholder="例如 merchant@farm.com"
+              :disabled="busy"
+              confirm-type="next"
+            />
+          </view>
+
+          <view class="field">
+            <text class="label">登录密码</text>
+            <input
+              v-model="password"
+              class="input"
+              password
+              placeholder="请输入商家登录密码"
+              :disabled="busy"
+              confirm-type="done"
+              @confirm="submitLogin"
+            />
+          </view>
+
+          <view v-if="consumerSignedIn" class="bind-row" @tap="bindWechat = !bindWechat">
+            <view class="checkbox" :class="{ checked: bindWechat }">{{ bindWechat ? '✓' : '' }}</view>
+            <text class="bind-text">绑定到当前微信账号（下次在「我的」免密一键进入）</text>
+          </view>
+
+          <text v-if="errorText" class="error-box" role="alert">{{ errorText }}</text>
+
+          <button class="primary-btn" :disabled="busy" @tap="submitLogin">
+            {{ busy ? '验证中…' : '登录商家工作台' }}
+          </button>
+        </template>
+
+        <template v-else>
+          <text class="card-title">员工一次性邀请码绑定</text>
+          <text class="card-desc">向店铺主理人获取 24 小时有效的 STF-XXXXXX 邀请码，绑定当前微信后即可按「主播场控 / 自提核销员」角色进入工作台。</text>
+
+          <view class="field">
+            <text class="label">员工邀请码</text>
+            <input
+              v-model="staffCode"
+              class="input code-upper"
+              maxlength="24"
+              placeholder="请输入 STF-XXXXXX"
+              :disabled="busy"
+              confirm-type="done"
+              @confirm="submitStaffInvite"
+            />
+          </view>
+
+          <text v-if="errorText" class="error-box" role="alert">{{ errorText }}</text>
+
+          <button v-if="!consumerSignedIn" class="primary-btn" @tap="goConsumerLogin">
+            先登录微信账号再绑定员工码
+          </button>
+          <button v-else class="primary-btn" :disabled="busy || !staffCode.trim()" @tap="submitStaffInvite">
+            {{ busy ? '核验中…' : '核验邀请码并进入工作台' }}
+          </button>
+        </template>
+      </view>
+
+      <!-- 定向受邀合作农户入驻入口（严格凭平台邀请码进入） -->
+      <view class="invite-onb-card" @tap="openOnboarding">
+        <view class="invite-onb-copy">
+          <text class="invite-onb-title">受邀合作农户 / 基地入驻</text>
+          <text class="invite-onb-sub">凭平台签发的定向入驻码（MCH-XXXXXX）在手机端提交资质</text>
         </view>
-
-        <view v-if="consumerSignedIn" class="bind-row" @tap="bindWechat = !bindWechat">
-          <view class="checkbox" :class="{ checked: bindWechat }">{{ bindWechat ? '✓' : '' }}</view>
-          <text class="bind-text">绑定到当前微信账号（下次在「我的」免密一键进入）</text>
-        </view>
-
-        <text v-if="errorText" class="error-box" role="alert">{{ errorText }}</text>
-
-        <button class="primary-btn" :disabled="busy" @tap="submitLogin">
-          {{ busy ? '验证中…' : '登录商家工作台' }}
-        </button>
+        <text class="invite-onb-cta">凭码入驻 ›</text>
       </view>
 
       <view class="tips-card">
@@ -84,6 +131,7 @@ import { onShow } from '@dcloudio/uni-app'
 import AccountPageHeader from '@/components/AccountPageHeader.vue'
 import { isLoggedIn } from '@/services/consumer'
 import {
+  acceptMerchantStaffInvite,
   bindAndEnterMerchantPortal,
   enterLinkedMerchantPortal,
   fetchMerchantPortalStatus,
@@ -94,8 +142,10 @@ import {
 
 const consumerSignedIn = ref(isLoggedIn())
 const portalStatus = ref<MerchantPortalStatus | null>(null)
+const loginMode = ref<'password' | 'staff'>('password')
 const email = ref('')
 const password = ref('')
+const staffCode = ref('')
 const bindWechat = ref(true)
 const busy = ref(false)
 const errorText = ref('')
@@ -108,6 +158,26 @@ function roleLabel(role: string | null | undefined) {
 
 function goWorkbench() {
   uni.redirectTo({ url: '/pages/merchant/index' })
+}
+function goConsumerLogin() {
+  uni.navigateTo({ url: '/pages/auth/login' })
+}
+function openOnboarding() {
+  uni.navigateTo({ url: '/pages/merchant/onboarding' })
+}
+async function submitStaffInvite() {
+  if (busy.value || !staffCode.value.trim()) return
+  busy.value = true
+  errorText.value = ''
+  try {
+    const res = await acceptMerchantStaffInvite(staffCode.value)
+    uni.showToast({ title: `已按${roleLabel(res.role)}绑定进入`, icon: 'success' })
+    goWorkbench()
+  } catch (err) {
+    errorText.value = err instanceof Error ? err.message : '员工邀请码核验失败'
+  } finally {
+    busy.value = false
+  }
 }
 
 async function loadStatus() {
@@ -366,5 +436,69 @@ onShow(() => {
   font-size: 11.5px;
   color: #71717a;
   line-height: 1.5;
+}
+.mode-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.mode-tab {
+  margin: 0;
+  flex: 1;
+  height: 34px;
+  line-height: 32px;
+  border-radius: 999px;
+  background: #f6f7f9;
+  border: 1px solid #ececf0;
+  color: #666666;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.mode-tab.active {
+  background: #fff4f5;
+  border-color: #dc2430;
+  color: #dc2430;
+  font-weight: 700;
+}
+.mode-tab::after {
+  border: 0;
+}
+.code-upper {
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.invite-onb-card {
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.025);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+}
+.invite-onb-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.invite-onb-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #1a1a1a;
+}
+.invite-onb-sub {
+  font-size: 11.5px;
+  color: #8c8c8c;
+}
+.invite-onb-cta {
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #dc2430;
 }
 </style>

@@ -676,3 +676,192 @@ export function merchantAfterSaleReturnAction(
     payload,
   )
 }
+
+// --- Phase M3: Staff Sub-Roles, Alerts & Directed Onboarding ---
+
+export interface MerchantStaffMember {
+  id: string
+  user_id: string
+  nickname: string
+  role: 'owner' | 'host' | 'verifier'
+  label: string
+  is_owner_account: boolean
+  bound_at: string
+}
+
+export interface MerchantStaffInviteItem {
+  id: string
+  code: string
+  role: 'host' | 'verifier'
+  note: string
+  expires_at: string
+  created_at: string
+}
+
+export interface MerchantStaffOverview {
+  merchant_id: string
+  business_name: string
+  staff: MerchantStaffMember[]
+  invites: MerchantStaffInviteItem[]
+}
+
+export interface MerchantAlertPrefs {
+  notify_new_order: boolean
+  notify_pickup_order: boolean
+  notify_after_sale: boolean
+  notify_low_stock: boolean
+  subscribe_quota: number
+  wechat_templates: { new_order?: string | null; after_sale?: string | null }
+  wechat_subscribe_ready: boolean
+}
+
+export interface ConsumerOnboardingDoc {
+  id: string
+  document_type: 'identity_proof' | 'agriculture_proof' | 'business_license'
+  file_name?: string
+  mime_type?: string
+}
+
+export interface ConsumerOnboardingApp {
+  id: string
+  entity_type: 'farmer' | 'individual' | 'company'
+  legal_name: string
+  contact_name: string
+  contact_phone: string
+  business_address: string
+  status: 'draft' | 'submitted' | 'approved' | 'rejected'
+  review_note: string | null
+  submitted_at: string | null
+  documents: ConsumerOnboardingDoc[]
+}
+
+export interface ConsumerOnboardingState {
+  enabled: boolean
+  invited?: boolean
+  existing_merchant?: boolean
+  qualification_status?: string
+  merchant_status?: string
+  store_id?: string | null
+  store_status?: string | null
+  applications: ConsumerOnboardingApp[]
+}
+
+export function fetchMerchantStaff() {
+  return merchantRequest<MerchantStaffOverview>('GET', '/api/v1/merchant/mobile/staff')
+}
+
+export function createMerchantStaffInvite(role: 'host' | 'verifier', note = '', expiresHours = 24) {
+  return merchantRequest<MerchantStaffInviteItem>('POST', '/api/v1/merchant/mobile/staff/invites', {
+    role,
+    note: note.trim(),
+    expires_hours: expiresHours,
+  })
+}
+
+export function revokeMerchantStaffInvite(inviteId: string) {
+  return merchantRequest<void>('DELETE', `/api/v1/merchant/mobile/staff/invites/${encodeURIComponent(inviteId)}`)
+}
+
+export function updateMerchantStaffRole(bindingId: string, role: 'host' | 'verifier', label?: string) {
+  const body: Record<string, string> = { role }
+  if (label !== undefined) body.label = label
+  return merchantRequest<{ id: string; role: string; label: string }>(
+    'POST',
+    `/api/v1/merchant/mobile/staff/${encodeURIComponent(bindingId)}/role`,
+    body,
+  )
+}
+
+export function removeMerchantStaffBinding(bindingId: string) {
+  return merchantRequest<void>('DELETE', `/api/v1/merchant/mobile/staff/${encodeURIComponent(bindingId)}`)
+}
+
+export async function acceptMerchantStaffInvite(code: string): Promise<MerchantSessionInfo> {
+  const res = await consumerRequest<MerchantSessionInfo>('POST', '/api/v1/consumer/merchant-portal/accept-staff-invite', {
+    code: code.trim().toUpperCase(),
+  })
+  saveMerchantToken(res.access_token)
+  return res
+}
+
+export function fetchMerchantAlerts() {
+  return merchantRequest<MerchantAlertPrefs>('GET', '/api/v1/merchant/mobile/alerts')
+}
+
+export function updateMerchantAlerts(payload: {
+  notify_new_order?: boolean
+  notify_pickup_order?: boolean
+  notify_after_sale?: boolean
+  notify_low_stock?: boolean
+  subscribe_granted_count?: number
+}) {
+  return merchantRequest<MerchantAlertPrefs>('POST', '/api/v1/merchant/mobile/alerts', payload)
+}
+
+export function fetchConsumerOnboardingState() {
+  return consumerRequest<ConsumerOnboardingState>('GET', '/api/v1/consumer/merchant-onboarding')
+}
+
+export function unlockConsumerOnboardingInvite(code: string) {
+  return consumerRequest<{
+    unlocked: boolean
+    merchant_id: string
+    merchant_status: string
+    qualification_status: string
+    label: string
+  }>('POST', '/api/v1/consumer/merchant-onboarding/unlock-invite', {
+    code: code.trim().toUpperCase(),
+  })
+}
+
+export function createConsumerOnboardingApp(payload: {
+  entity_type: 'farmer' | 'individual' | 'company'
+  legal_name: string
+  contact_name: string
+  contact_phone: string
+  business_address: string
+}) {
+  return consumerRequest<ConsumerOnboardingApp>('POST', '/api/v1/consumer/merchant-onboarding', payload)
+}
+
+export function submitConsumerOnboardingApp(appId: string) {
+  return consumerRequest<ConsumerOnboardingApp>(
+    'POST',
+    `/api/v1/consumer/merchant-onboarding/${encodeURIComponent(appId)}/submit`,
+    {},
+  )
+}
+
+export function uploadConsumerOnboardingDoc(
+  appId: string,
+  documentType: 'identity_proof' | 'agriculture_proof' | 'business_license',
+  filePath: string,
+): Promise<ConsumerOnboardingDoc> {
+  const access = String(uni.getStorageSync('xianlinji:consumer-token:v1') || '')
+  if (!access) return Promise.reject(new Error('请先登录消费者微信账号'))
+  return new Promise((resolve, reject) => {
+    uni.uploadFile({
+      url: API_BASE + `/api/v1/consumer/merchant-onboarding/${encodeURIComponent(appId)}/documents`,
+      filePath,
+      name: 'file',
+      formData: { document_type: documentType },
+      header: { Authorization: 'Bearer ' + access },
+      success(res) {
+        let parsed: unknown = null
+        try {
+          parsed = typeof res.data === 'string' ? JSON.parse(res.data) : res.data
+        } catch {
+          parsed = null
+        }
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          resolve(parsed as ConsumerOnboardingDoc)
+        } else {
+          reject(new Error(extractMessage(res.statusCode, parsed)))
+        }
+      },
+      fail(err) {
+        reject(new Error(err.errMsg || '证明材料上传失败'))
+      },
+    })
+  })
+}

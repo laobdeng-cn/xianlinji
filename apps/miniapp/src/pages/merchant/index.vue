@@ -57,11 +57,11 @@
         </view>
       </view>
 
-      <!-- 一键扫码核销自提（最高频现场动作） -->
-      <view class="scan-banner" @tap="scanPickup">
+      <!-- 一键扫码核销自提（店主与自提核销员可见） -->
+      <view v-if="overview.role !== 'host'" class="scan-banner" @tap="scanPickup">
         <view class="scan-copy">
           <text class="scan-title">扫码核销自提订单</text>
-          <text class="scan-sub">扫会员订单详情页自提二维码，1 秒完成自提核销</text>
+          <text class="scan-sub">扫会员自提二维码，1 秒完成到店核销</text>
         </view>
         <view class="scan-cta">扫一扫</view>
       </view>
@@ -92,11 +92,11 @@
         </view>
       </view>
 
-      <!-- 工作台核心功能入口 -->
+      <!-- 工作台核心功能入口（按店主 / 主播场控 / 自提核销员自动分权展示） -->
       <view class="section-card">
         <text class="section-title">快捷工作台</text>
         <view class="action-list">
-          <button class="action-item action-item--live" @tap="openLiveStudio">
+          <button v-if="overview.role !== 'verifier'" class="action-item action-item--live" @tap="openLiveStudio">
             <view class="action-copy">
               <view class="action-title-row">
                 <text class="action-name">移动直播中控台</text>
@@ -105,22 +105,31 @@
                 <text v-else class="live-status-chip">随时开播</text>
               </view>
               <text class="action-desc">
-                {{ overview.active_live_session ? `当前场次：${overview.active_live_session.title}` : '手机一键开播，实时切换讲解品、发直播专享券与弹幕场控' }}
+                {{ overview.active_live_session ? `当前场次：${overview.active_live_session.title}` : '手机一键开播，实时切换讲解品、发专享券与弹幕场控' }}
               </text>
             </view>
             <text class="action-arrow">›</text>
           </button>
-          <button class="action-item" @tap="openProducts('all')">
+          <button v-if="overview.role !== 'verifier'" class="action-item" @tap="openProducts('all')">
             <view class="action-copy">
               <text class="action-name">商品实时快管</text>
-              <text class="action-desc">秒改价格、库存与多规格，一键上下架/估清，手机直拍换主图</text>
+              <text class="action-desc">秒改价格、库存与多规格，一键上下架或换图</text>
             </view>
             <text class="action-arrow">›</text>
           </button>
-          <button class="action-item" @tap="openOrders('all')">
+          <button v-if="overview.role !== 'host'" class="action-item" @tap="openOrders('all')">
             <view class="action-copy">
               <text class="action-name">订单履约与售后核销</text>
               <text class="action-desc">自提扫码核销、快递扫码录单发货与手机端售后审核</text>
+            </view>
+            <text class="action-arrow">›</text>
+          </button>
+          <button class="action-item" @tap="openStaffAndAlerts(overview.role === 'owner' ? 'staff' : 'alerts')">
+            <view class="action-copy">
+              <text class="action-name">{{ overview.role === 'owner' ? '员工分权与新单提醒' : '微信新单与售后提醒' }}</text>
+              <text class="action-desc">
+                {{ overview.role === 'owner' ? '生成一次性员工码分配主播/核销员，配置微信订单订阅提醒' : '管理本人的新订单、自提预约与低库存微信订阅提醒' }}
+              </text>
             </view>
             <text class="action-arrow">›</text>
           </button>
@@ -200,6 +209,10 @@ function openOrders(status: string) {
 
 function openLiveStudio() {
   uni.navigateTo({ url: '/pages/merchant/live' })
+}
+
+function openStaffAndAlerts(tab: 'staff' | 'alerts') {
+  uni.navigateTo({ url: '/pages/merchant/staff?tab=' + tab })
 }
 
 function scanPickup() {

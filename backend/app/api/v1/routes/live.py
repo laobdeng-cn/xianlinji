@@ -17,7 +17,7 @@ from starlette.background import BackgroundTask
 
 from app.core.config import get_settings
 from app.core.consumer_auth import get_current_consumer, get_optional_consumer
-from app.core.security import MerchantIdentity, get_current_merchant, get_current_platform_admin
+from app.core.security import MerchantIdentity, get_current_merchant, get_current_platform_admin, require_merchant_roles
 from app.db.session import get_db
 from app.models.live import LiveSession, LiveSessionProduct, WechatShopConnection, WechatShopProductBinding
 from app.models.merchant import Merchant
@@ -567,6 +567,7 @@ def update_fields(db: Session, row: LiveSession, payload: SessionIn):
 
 @router.post(MERCHANT + "/sessions", status_code=201)
 def create(session: SessionIn, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner", "host")
     store = owned_store(db, auth.merchant.id, session.store_id)
     row = LiveSession(store_id=store.id, title=session.title, status="draft")
     db.add(row)
@@ -577,6 +578,7 @@ def create(session: SessionIn, db: Db, auth: MerchantAuth):
 
 @router.put(MERCHANT + "/sessions/{session_id}")
 def edit(session_id: UUID, session: SessionIn, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner", "host")
     row, store_name = owned_session(db, auth.merchant.id, session_id, lock=True)
     if row.status not in EDITABLE:
         raise HTTPException(409, "场次已结束")
@@ -589,6 +591,7 @@ def edit(session_id: UUID, session: SessionIn, db: Db, auth: MerchantAuth):
 
 @router.post(MERCHANT + "/sessions/{session_id}/{action}")
 def change_status(session_id: UUID, action: Action, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner", "host")
     row, name = owned_session(db, auth.merchant.id, session_id, lock=True)
     sources, target = {
         "publish": (("draft",), "scheduled"), "unpublish": (("scheduled",), "draft"),

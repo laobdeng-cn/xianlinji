@@ -28,6 +28,7 @@ from app.core.security import (
     create_access_token,
     get_current_merchant,
     hash_password,
+    require_merchant_roles,
     verify_password,
 )
 from app.db.session import get_db
@@ -390,6 +391,7 @@ def quick_update_product(product_id: uuid.UUID, payload: ProductQuickUpdateIn, d
     Increases above +20% on approved listings are rejected (409) to prevent accidental typos
     or abusive price hikes bypassing platform review.
     """
+    require_merchant_roles(auth, "owner", "host")
     product = _my_product(db, auth.merchant.id, product_id, lock=True)
     if product.review_status == "pending":
         raise HTTPException(409, "商品审核中暂不可修改，请等待审核完成")
@@ -504,6 +506,7 @@ class MerchantScanPickupIn(BaseModel):
 @router.post("/merchant/pickup/verify-code")
 def merchant_verify_pickup_by_code(payload: MerchantScanPickupIn, db: Db, auth: MerchantAuth):
     """Scan or type a consumer's ZT-XXXXXX pickup code to verify & complete this merchant's pickup order."""
+    require_merchant_roles(auth, "owner", "verifier")
     code = payload.pickup_code.strip().upper()
     store_ids = set(db.scalars(select(Store.id).where(Store.merchant_id == auth.merchant.id)).all())
     if not store_ids:

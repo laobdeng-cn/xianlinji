@@ -157,3 +157,14 @@ def get_current_merchant(
     if binding is None:
         raise HTTPException(status_code=403, detail="商家账号绑定已解除或无访问权限")
     return MerchantIdentity(user=user, merchant=merchant, role=binding.role)
+
+
+def require_merchant_roles(auth: MerchantIdentity, *allowed: str) -> None:
+    """Enforce role-based access control across owner / host / verifier workspace roles."""
+    if auth.role not in allowed:
+        role_labels = {"owner": "店主", "host": "主播场控", "verifier": "自提核销员"}
+        needed = " / ".join(role_labels.get(r, r) for r in allowed)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"当前角色（{role_labels.get(auth.role, auth.role)}）无权执行此操作，仅限：{needed}",
+        )

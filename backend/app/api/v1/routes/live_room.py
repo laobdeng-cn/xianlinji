@@ -25,6 +25,7 @@ from app.core.security import (
     TOKEN_ISSUER,
     get_current_merchant,
     jwt_key,
+    require_merchant_roles,
 )
 from app.db.session import SessionLocal, get_db
 from app.models.coupon import CouponCampaign
@@ -380,6 +381,7 @@ def get_merchant_stream_config(session_id: UUID, db: Db, auth: MerchantAuth):
 
 @router.post("/merchant/live/sessions/{session_id}/stream-key/rotate")
 def rotate_merchant_stream_key(session_id: UUID, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner", "host")
     row, _ = _owned_session(db, auth.merchant.id, session_id, lock=True)
     if row.status == "ended":
         raise HTTPException(409, "场次已结束，无法重置推流密钥")
@@ -422,6 +424,7 @@ def get_merchant_room_state(session_id: UUID, db: Db, auth: MerchantAuth, respon
 
 @router.post("/merchant/live/sessions/{session_id}/featured-product")
 def set_featured_product(session_id: UUID, payload: FeaturedProductIn, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner", "host")
     row, _ = _owned_session(db, auth.merchant.id, session_id, lock=True)
     if row.status == "ended":
         raise HTTPException(409, "场次已结束")
@@ -450,6 +453,7 @@ def set_featured_product(session_id: UUID, payload: FeaturedProductIn, db: Db, a
 
 @router.post("/merchant/live/sessions/{session_id}/push-coupon")
 def push_live_coupon(session_id: UUID, payload: PushCouponIn, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner", "host")
     row, _ = _owned_session(db, auth.merchant.id, session_id, lock=True)
     if row.status == "ended":
         raise HTTPException(409, "场次已结束")
@@ -469,6 +473,7 @@ def push_live_coupon(session_id: UUID, payload: PushCouponIn, db: Db, auth: Merc
 
 @router.post("/merchant/live/sessions/{session_id}/comments", status_code=201)
 def post_host_comment(session_id: UUID, payload: HostCommentIn, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner", "host")
     row, store_name = _owned_session(db, auth.merchant.id, session_id)
     if row.status == "ended":
         raise HTTPException(409, "场次已结束")
@@ -498,6 +503,7 @@ def post_host_comment(session_id: UUID, payload: HostCommentIn, db: Db, auth: Me
 
 @router.delete("/merchant/live/sessions/{session_id}/comments/{comment_id}", status_code=204)
 def delete_host_comment(session_id: UUID, comment_id: UUID, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner", "host")
     row, _ = _owned_session(db, auth.merchant.id, session_id)
     comment = db.scalar(
         select(LiveComment).where(LiveComment.id == comment_id, LiveComment.session_id == row.id)
@@ -512,6 +518,7 @@ def delete_host_comment(session_id: UUID, comment_id: UUID, db: Db, auth: Mercha
 
 @router.post("/merchant/live/sessions/{session_id}/mutes/{user_id}", status_code=204)
 def mute_viewer(session_id: UUID, user_id: UUID, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner", "host")
     row, _ = _owned_session(db, auth.merchant.id, session_id)
     if db.get(LiveRoomMute, (row.id, user_id)) is None:
         db.add(LiveRoomMute(session_id=row.id, user_id=user_id, muted_at=utc_now()))
@@ -521,6 +528,7 @@ def mute_viewer(session_id: UUID, user_id: UUID, db: Db, auth: MerchantAuth):
 
 @router.delete("/merchant/live/sessions/{session_id}/mutes/{user_id}", status_code=204)
 def unmute_viewer(session_id: UUID, user_id: UUID, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner", "host")
     row, _ = _owned_session(db, auth.merchant.id, session_id)
     db.execute(delete(LiveRoomMute).where(LiveRoomMute.session_id == row.id, LiveRoomMute.user_id == user_id))
     db.commit()
