@@ -669,11 +669,11 @@
 }
 
 .merchant-portal-icon-box {
-  width: 56rpx;
-  height: 56rpx;
+  width: 68rpx;
+  height: 68rpx;
   border-radius: 16rpx;
-  background: #fff4f5;
-  border: 1px solid rgba(220, 36, 48, 0.14);
+  background: #ffffff;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -681,8 +681,8 @@
 }
 
 .merchant-portal-icon {
-  width: 34rpx;
-  height: 34rpx;
+  width: 68rpx;
+  height: 68rpx;
   display: block;
 }
 

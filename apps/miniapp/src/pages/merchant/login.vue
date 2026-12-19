@@ -4,9 +4,13 @@
 
     <view class="m-login-body">
       <view class="hero-card">
-        <view class="hero-badge">自戎贡耕 · 合作农场</view>
-        <text class="hero-title">商家移动工作台</text>
-        <text class="hero-sub">与消费者账号物理隔离 · 支持实时改价改库存、扫码核销自提与移动履约</text>
+        <image class="hero-bg" src="/static/storefront/merchant/workbench-hero.jpg" mode="aspectFill" aria-hidden="true" />
+        <view class="hero-scrim" aria-hidden="true" />
+        <view class="hero-inner">
+          <view class="hero-badge">自戎贡耕 · 合作农场</view>
+          <text class="hero-title">商家移动工作台</text>
+          <text class="hero-sub">与消费者账号物理隔离 · 支持实时改价改库存、扫码核销自提与移动履约</text>
+        </view>
       </view>
 
       <!-- 已绑定当前微信：一键免密进入 -->
@@ -177,15 +181,34 @@ onShow(() => {
   gap: 12px;
 }
 .hero-card {
+  position: relative;
+  overflow: hidden;
   padding: 20px 18px;
   border-radius: 16px;
   background: linear-gradient(135deg, #27221c 0%, #171411 100%);
   border: 1px solid rgba(243, 212, 140, 0.24);
   box-shadow: 0 8px 22px rgba(20, 16, 12, 0.14);
   color: #ffffff;
+}
+.hero-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.78;
+}
+.hero-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgba(23, 20, 17, 0.94) 0%, rgba(23, 20, 17, 0.76) 58%, rgba(23, 20, 17, 0.24) 100%);
+}
+.hero-inner {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: 7px;
+  max-width: 74%;
 }
 .hero-badge {
   align-self: flex-start;

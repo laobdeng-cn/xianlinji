@@ -164,7 +164,7 @@
       <view class="mine-card merchant-portal-card" @tap="openMerchantWorkbench">
         <view class="merchant-left">
           <view class="merchant-portal-icon-box" aria-hidden="true">
-            <image class="merchant-portal-icon" src="/static/storefront/icons/pay-store.svg" mode="aspectFit" />
+            <image class="merchant-portal-icon" src="/static/storefront/merchant/workbench-icon.jpg" mode="aspectFit" />
           </view>
           <view class="merchant-copy">
             <view class="merchant-portal-title-row">

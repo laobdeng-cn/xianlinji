@@ -42,7 +42,11 @@
     <!-- 订单列表 -->
     <view class="ord-list">
       <view v-if="loading && !orders.length" class="empty-box">正在加载门店订单…</view>
-      <view v-else-if="!orders.length" class="empty-box">当前状态下暂无订单</view>
+      <view v-else-if="!orders.length" class="empty-card-box">
+        <image class="empty-art" src="/static/storefront/merchant/empty-basket.jpg" mode="aspectFit" aria-hidden="true" />
+        <text class="empty-title">当前状态下暂无订单</text>
+        <text class="empty-sub">会员下单或预约自提后将实时同步到这里</text>
+      </view>
 
       <view v-for="ord in orders" :key="ord.id" class="ord-card">
         <view class="ord-head">
@@ -364,6 +368,31 @@ onPullDownRefresh(async () => {
   text-align: center;
   color: #71717a;
   font-size: 13.5px;
+}
+.empty-card-box {
+  padding: 32px 20px;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.025);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+.empty-art {
+  width: 112px;
+  height: 112px;
+  display: block;
+}
+.empty-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #1a1a1a;
+}
+.empty-sub {
+  font-size: 12px;
+  color: #8c8c8c;
 }
 .ord-card {
   background: #ffffff;

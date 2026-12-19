@@ -29,7 +29,11 @@
 
     <view class="prod-list">
       <view v-if="loading && !products.length" class="empty-box">正在加载商品列表…</view>
-      <view v-else-if="!visibleProducts.length" class="empty-box">当前筛选下暂无商品</view>
+      <view v-else-if="!visibleProducts.length" class="empty-card-box">
+        <image class="empty-art" src="/static/storefront/merchant/empty-basket.jpg" mode="aspectFit" aria-hidden="true" />
+        <text class="empty-title">当前筛选下暂无商品</text>
+        <text class="empty-sub">可切换筛选标签或清除关键词查看全部货品</text>
+      </view>
 
       <view v-for="item in visibleProducts" :key="item.id" class="prod-card">
         <view class="prod-main">
@@ -458,6 +462,31 @@ onPullDownRefresh(async () => {
   text-align: center;
   color: #71717a;
   font-size: 13.5px;
+}
+.empty-card-box {
+  padding: 32px 20px;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.025);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+.empty-art {
+  width: 112px;
+  height: 112px;
+  display: block;
+}
+.empty-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #1a1a1a;
+}
+.empty-sub {
+  font-size: 12px;
+  color: #8c8c8c;
 }
 .prod-card {
   background: #ffffff;

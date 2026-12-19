@@ -10,6 +10,7 @@ const productPhotos: Record<string, string[]> = {
   '2a6bc4ab-22ac-5b34-a09c-2c6d49096c49': ['sample-corn.jpg'],
   '83f6f922-8444-521e-8857-82afe22ee19a': ['sample-tomato.jpg'],
   '89b8944a-5d16-5994-8ced-95c3d0337959': ['sample-carrot.jpg'],
+  '8cb34a02-aa26-532c-8877-2bdf576abd3c': ['sample-dried-veggies.jpg'],
   '31e95ce4-6397-5688-b2e6-e7754fc8941d': ['sample-pear.jpg'],
   '2f5d0f1f-8c02-4c69-ba00-bbed73a70ca0': ['market-morning.jpg'],
   'cb700e4d-c80e-4ccc-9fc2-b903bbab5547': ['market-morning.jpg'],

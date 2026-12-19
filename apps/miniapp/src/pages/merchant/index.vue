@@ -21,34 +21,38 @@
     <view v-else-if="overview" class="m-body">
       <!-- 商家头部名片 -->
       <view class="store-hero">
-        <view class="store-hero-top">
-          <view class="store-hero-copy">
-            <view class="hero-pills">
-              <text class="hero-pill role">{{ roleLabel(overview.role) }}</text>
-              <text class="hero-pill qual">{{ overview.qualification_status === 'approved' ? '资质已认证' : '资质待完善' }}</text>
+        <image class="hero-bg" src="/static/storefront/merchant/workbench-hero.jpg" mode="aspectFill" aria-hidden="true" />
+        <view class="hero-scrim" aria-hidden="true" />
+        <view class="store-hero-content">
+          <view class="store-hero-top">
+            <view class="store-hero-copy">
+              <view class="hero-pills">
+                <text class="hero-pill role">{{ roleLabel(overview.role) }}</text>
+                <text class="hero-pill qual">{{ overview.qualification_status === 'approved' ? '资质已认证' : '资质待完善' }}</text>
+              </view>
+              <text class="store-name">{{ overview.business_name }}</text>
+              <text v-if="storeSubText" class="store-sub">
+                {{ storeSubText }}
+              </text>
             </view>
-            <text class="store-name">{{ overview.business_name }}</text>
-            <text v-if="storeSubText" class="store-sub">
-              {{ storeSubText }}
-            </text>
+            <button class="switch-buyer-btn" @tap="backToBuyer">切回买家端</button>
           </view>
-          <button class="switch-buyer-btn" @tap="backToBuyer">切回买家端</button>
-        </view>
 
-        <view class="today-strip">
-          <view class="today-cell">
-            <text class="today-val">¥{{ overview.kpis.today_gmv_yuan }}</text>
-            <text class="today-label">今日成交额</text>
-          </view>
-          <view class="today-divider" />
-          <view class="today-cell">
-            <text class="today-val">{{ overview.kpis.today_paid_orders }}</text>
-            <text class="today-label">今日实付单</text>
-          </view>
-          <view class="today-divider" />
-          <view class="today-cell">
-            <text class="today-val">{{ overview.kpis.on_sale_products }}/{{ overview.kpis.total_products }}</text>
-            <text class="today-label">在售商品</text>
+          <view class="today-strip">
+            <view class="today-cell">
+              <text class="today-val">¥{{ overview.kpis.today_gmv_yuan }}</text>
+              <text class="today-label">今日成交额</text>
+            </view>
+            <view class="today-divider" />
+            <view class="today-cell">
+              <text class="today-val">{{ overview.kpis.today_paid_orders }}</text>
+              <text class="today-label">今日实付单</text>
+            </view>
+            <view class="today-divider" />
+            <view class="today-cell">
+              <text class="today-val">{{ overview.kpis.on_sale_products }}/{{ overview.kpis.total_products }}</text>
+              <text class="today-label">在售商品</text>
+            </view>
           </view>
         </view>
       </view>
@@ -267,12 +271,30 @@ onPullDownRefresh(async () => {
   gap: 10px;
 }
 .store-hero {
+  position: relative;
+  overflow: hidden;
   border-radius: 16px;
   padding: 18px 16px 16px;
   background: linear-gradient(135deg, #27221c 0%, #171411 100%);
   border: 1px solid rgba(243, 212, 140, 0.24);
   box-shadow: 0 8px 22px rgba(20, 16, 12, 0.14);
   color: #fff8ed;
+}
+.hero-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.72;
+}
+.hero-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, rgba(23, 20, 17, 0.94) 0%, rgba(23, 20, 17, 0.78) 56%, rgba(23, 20, 17, 0.36) 100%);
+}
+.store-hero-content {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: 14px;
