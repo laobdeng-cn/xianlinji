@@ -1,11 +1,13 @@
 """End-to-end qualification review, including private evidence access and public gating."""
 
 import os
+from pathlib import Path
 import uuid
 from decimal import Decimal
 
-os.environ.setdefault("POSTGRES_PASSWORD", "local-test-only-not-a-real-password")
-os.environ.setdefault("JWT_SECRET", "local-test-only-jwt-secret-do-not-use-in-production")
+if not (Path(__file__).resolve().parents[1] / ".env").exists():
+    os.environ.setdefault("POSTGRES_PASSWORD", "local-test-only-not-a-real-password")
+    os.environ.setdefault("JWT_SECRET", "local-test-only-jwt-secret-do-not-use-in-production")
 
 import fakeredis
 import pytest

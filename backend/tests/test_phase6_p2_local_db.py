@@ -444,8 +444,15 @@ def test_p2_referral_summary_and_platform_overview(monkeypatch):
         assert "李邻居" not in recent_names and "王朋友" not in recent_names
         assert all("*" in name for name in recent_names)
 
+        assert all("user_id" not in row for row in summary["leaderboard"])
         masked_entry = next(
-            (row for row in summary["leaderboard"] if row["user_id"] == str(fx["member_id"])),
+            (
+                row
+                for row in summary["leaderboard"]
+                if row["display_name"] == "张**"
+                and row["invited_count"] == 2
+                and row["points_earned"] == 600
+            ),
             None,
         )
         assert masked_entry is not None

@@ -375,7 +375,7 @@ onMounted(()=>{
             <label>分析范围
               <select v-model="selectedStore" aria-label="选择店铺分析范围" :disabled="exportBusy!==null" @change="onStoreChanged">
                 <option value="">全平台</option>
-                <option v-for="choice in visibleStoreChoices" :key="choice.id" :value="choice.id">{{choice.name}} ({{choice.status}})</option>
+                <option v-for="choice in visibleStoreChoices" :key="choice.id" :value="choice.id">{{choice.name}} ({{choice.status==='active'?'营业中':choice.status==='draft'?'草稿':'已停用'}})</option>
               </select>
             </label>
             <label>查找店铺 <input v-model="storeQuery" type="search" placeholder="店铺名称" @keyup.enter="searchStores" /></label>

@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import secrets
+from functools import lru_cache
 from pathlib import Path
 
 from fastapi import HTTPException, UploadFile
@@ -47,6 +48,10 @@ def save_product_image(file: UploadFile, *, directory: Path | None = None) -> st
         payload_bytes = data.getvalue()
         if directory is None and object_storage.is_s3_enabled():
             object_storage.put_object(key, payload_bytes, content_type="image/webp")
+            # Pre-upload JPEG variant so CDN serves WeChat-compatible JPEG directly without backend CPU transcoding.
+            jpg_bytes = _encode_jpeg_bytes(payload_bytes)
+            object_storage.put_object(key.removesuffix(".webp") + ".jpg", jpg_bytes, content_type="image/jpeg")
+            return key
         target = directory if directory is not None else IMAGE_DIR
         target.mkdir(mode=0o700, parents=True, exist_ok=True)
         with (target / key).open("xb") as stream:
@@ -81,6 +86,29 @@ def image_response(key: str) -> Response:
 
 
 
+def _encode_jpeg_bytes(source: bytes | Path) -> bytes:
+    img_source = io.BytesIO(source) if isinstance(source, bytes) else source
+    with Image.open(img_source) as image:
+        image.load()
+        # Preserve transparency as white rather than making it black.
+        if "A" in image.getbands() or "transparency" in image.info:
+            transparent = image.convert("RGBA")
+            canvas = Image.new("RGBA", transparent.size, (255, 255, 255, 255))
+            canvas.alpha_composite(transparent)
+            rgb = canvas.convert("RGB")
+        else:
+            rgb = image.convert("RGB")
+        output = io.BytesIO()
+        rgb.save(output, format="JPEG", quality=86, optimize=True)
+    return output.getvalue()
+
+
+@lru_cache(maxsize=256)
+def _cached_local_jpeg(path_str: str, mtime_ns: int) -> bytes:
+    del mtime_ns
+    return _encode_jpeg_bytes(Path(path_str))
+
+
 def jpeg_preview_response(key: str, *, directory: Path | None = None) -> Response:
     """Render an existing WebP product photo as JPEG for the public catalog.
 
@@ -90,33 +118,31 @@ def jpeg_preview_response(key: str, *, directory: Path | None = None) -> Respons
     """
     if not KEY_PATTERN.fullmatch(key):
         raise HTTPException(status_code=500, detail="商品图片存储编号异常")
+    if directory is None:
+        cdn_jpg = object_storage.public_cdn_url(key.removesuffix(".webp") + ".jpg")
+        if cdn_jpg:
+            return RedirectResponse(url=cdn_jpg, status_code=307, headers={"Cache-Control": "public, max-age=86400"})
     path = (directory if directory is not None else IMAGE_DIR) / key
-    source_bytes: bytes | None = None
-    if not path.is_file():
-        if directory is None and object_storage.is_s3_enabled():
-            source_bytes = object_storage.get_object(key)
-        if source_bytes is None:
-            raise HTTPException(status_code=404, detail="商品图片不存在")
-
     try:
-        img_source = io.BytesIO(source_bytes) if source_bytes is not None else path
-        with Image.open(img_source) as image:
-            image.load()
-            # Preserve transparency as white rather than making it black.
-            if "A" in image.getbands() or "transparency" in image.info:
-                transparent = image.convert("RGBA")
-                canvas = Image.new("RGBA", transparent.size, (255, 255, 255, 255))
-                canvas.alpha_composite(transparent)
-                rgb = canvas.convert("RGB")
-            else:
-                rgb = image.convert("RGB")
-            output = io.BytesIO()
-            rgb.save(output, format="JPEG", quality=86, optimize=True)
+        if path.is_file():
+            jpeg_bytes = _cached_local_jpeg(str(path), path.stat().st_mtime_ns)
+        elif directory is None and object_storage.is_s3_enabled():
+            jpg_key = key.removesuffix(".webp") + ".jpg"
+            jpeg_bytes = object_storage.get_object(jpg_key)
+            if jpeg_bytes is None:
+                source_bytes = object_storage.get_object(key)
+                if source_bytes is None:
+                    raise HTTPException(status_code=404, detail="商品图片不存在")
+                jpeg_bytes = _encode_jpeg_bytes(source_bytes)
+        else:
+            raise HTTPException(status_code=404, detail="商品图片不存在")
+    except HTTPException:
+        raise
     except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError) as exc:
         raise HTTPException(status_code=500, detail="商品图片解码失败") from exc
 
     return Response(
-        content=output.getvalue(),
+        content=jpeg_bytes,
         media_type="image/jpeg",
         headers={
             "X-Content-Type-Options": "nosniff",
@@ -130,6 +156,7 @@ def discard_image(key: str) -> None:
         return
     if object_storage.is_s3_enabled():
         object_storage.delete_object(key)
+        object_storage.delete_object(key.removesuffix(".webp") + ".jpg")
     try:
         (IMAGE_DIR / key).unlink(missing_ok=True)
     except OSError:

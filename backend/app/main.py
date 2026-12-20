@@ -1,6 +1,7 @@
 """Fresh produce marketplace API."""
 
 import logging
+import os
 import re
 import time
 import uuid
@@ -20,10 +21,14 @@ _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 SLOW_REQUEST_MS = 500.0
 
 
+_hide_docs = os.environ.get("DISABLE_OPENAPI_DOCS", "").strip().lower() in ("1", "true", "yes")
 app = FastAPI(
     title="自戎贡耕 API",
     description="自戎贡耕 - 本地农产品多商家销售平台",
     version="0.1.0",
+    docs_url=None if _hide_docs else "/docs",
+    redoc_url=None if _hide_docs else "/redoc",
+    openapi_url=None if _hide_docs else "/openapi.json",
 )
 
 

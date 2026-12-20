@@ -40,7 +40,7 @@ def list_products(
     if category_id is not None:
         filters.append(Product.category_id == category_id)
     if q and q.strip():
-        filters.append(Product.name.ilike(f"%{q.strip()}%"))
+        filters.append(Product.name.icontains(q.strip(), autoescape=True))
     if origin and origin.strip():
         filters.append(Product.origin_place.contains(origin.strip(), autoescape=True))
     if in_stock:

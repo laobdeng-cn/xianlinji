@@ -57,6 +57,7 @@ def s3_configured_summary() -> dict:
         "ready": ready if s.media_storage_backend == "s3" else True,
         "s3_active": ready,
         "bucket": s.media_s3_bucket if ready else None,
+        "addressing_style": s.media_s3_addressing_style,
         "cdn_base_url": s.media_public_base_url or None,
         "missing": missing,
     }
@@ -76,11 +77,25 @@ def public_cdn_url(filename: str) -> str | None:
     return f"{base}/{quote(obj_key, safe='/')}"
 
 
+def _is_ip_or_local(host: str) -> bool:
+    bare = host.split(":")[0].strip("[]").lower()
+    if bare in ("localhost", "127.0.0.1", "::1"):
+        return True
+    parts = bare.split(".")
+    return len(parts) == 4 and all(p.isdigit() for p in parts)
+
+
 def _object_url(object_key: str) -> str:
     s = get_settings()
     endpoint = (s.media_s3_endpoint or "").strip().rstrip("/")
     bucket = (s.media_s3_bucket or "").strip("/")
     encoded_key = quote(object_key.lstrip("/"), safe="/")
+    if s.media_s3_addressing_style == "virtual" and bucket:
+        parsed = urlsplit(endpoint)
+        if parsed.scheme and parsed.netloc and not _is_ip_or_local(parsed.netloc):
+            host = parsed.netloc if parsed.netloc.lower().startswith(f"{bucket.lower()}.") else f"{bucket}.{parsed.netloc}"
+            base_path = parsed.path.rstrip("/")
+            return f"{parsed.scheme}://{host}{base_path}/{encoded_key}"
     return f"{endpoint}/{bucket}/{encoded_key}"
 
 

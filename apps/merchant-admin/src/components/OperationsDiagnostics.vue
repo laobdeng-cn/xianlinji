@@ -84,7 +84,7 @@ function isOrderSignal(code: DiagnosticCode) {
 <style scoped>
 .operations-diagnostics{margin:24px 0;padding:18px;border:1px solid #ececf1;border-radius:14px;background:#f8fbf8}
 h3,h4,p{margin:0}h3{font-size:17px}h4{font-size:14px}
-p,.unavailable{color:#dc2430;font-size:12px;line-height:1.6}
+p,.unavailable{color:var(--muted,#666666);font-size:12px;line-height:1.6}
 header p{margin:5px 0 14px}
 .signals{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:12px}
 .signal{display:grid;align-content:start;gap:8px;min-width:0;padding:15px;border:1px solid #ececf1;border-radius:11px;background:white}

@@ -79,7 +79,10 @@ class Settings(BaseSettings):
     media_s3_access_key: str | None = None
     media_s3_secret_key: SecretStr | None = None
     media_s3_prefix: str = "media"
+    media_s3_addressing_style: Literal["virtual", "path"] = "virtual"
     media_public_base_url: str | None = None
+    # Hide Swagger/OpenAPI endpoints in production when enabled.
+    disable_openapi_docs: bool = False
 
     model_config = SettingsConfigDict(
         env_file=BACKEND_DIR / ".env",

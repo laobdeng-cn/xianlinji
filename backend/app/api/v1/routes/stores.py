@@ -43,7 +43,7 @@ def list_stores(
     if district:
         filters.append(Store.district == district)
     if q and q.strip():
-        filters.append(Store.name.ilike(f"%{q.strip()}%"))
+        filters.append(Store.name.icontains(q.strip(), autoescape=True))
 
     stmt = select(Store).join(Merchant, Store.merchant_id == Merchant.id).where(*filters)
     count_stmt = (

@@ -42,7 +42,7 @@ async function call(path: string): Promise<Response> {
       headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
       cache: 'no-store',
     })
-  } catch { throw new ApiError(0, '无法连接 FastAPI，检查 127.0.0.1:8000 是否运行') }
+  } catch { throw new ApiError(0, '网络连接异常，请检查网络或稍后重试') }
   if (!response.ok) {
     const body = await response.json().catch(() => ({})) as {detail?: string}
     if (response.status === 401) {
@@ -65,7 +65,7 @@ export const analyticsApi = {
     try {
       const link = document.createElement('a')
       link.href = url
-      link.download = `xianlinji-operations-${query.start}-${query.end}.csv`
+      link.download = `zironggonggeng-operations-${query.start}-${query.end}.csv`
       link.click()
     } finally {
       window.setTimeout(() => URL.revokeObjectURL(url), 4000)

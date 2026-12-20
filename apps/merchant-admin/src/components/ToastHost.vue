@@ -22,7 +22,7 @@ import AppIcon from './AppIcon.vue'
   position: fixed;
   top: 72px;
   right: 22px;
-  z-index: 60;
+  z-index: 200;
   display: flex;
   flex-direction: column;
   gap: 8px;

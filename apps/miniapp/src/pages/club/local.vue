@@ -305,7 +305,7 @@
             <view v-if="!referral.leaderboard.length" class="empty-tip">
               暂无推荐上榜记录，快把邀请码分享给身边熟人吧
             </view>
-            <view v-for="row in referral.leaderboard" :key="row.user_id" class="rank-row">
+            <view v-for="row in referral.leaderboard" :key="row.rank" class="rank-row">
               <view class="rank-left">
                 <text class="rank-badge" :class="{ top3: row.rank <= 3 }">{{ row.rank }}</text>
                 <text class="rank-name">{{ row.display_name }}</text>

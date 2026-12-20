@@ -53,6 +53,8 @@ const platformNavigation = [
     { label: '站内公告', icon: 'megaphone', path: '/platform-announcements' },
     { label: '平台优惠券', icon: 'ticket', path: '/platform-coupons' },
     { label: '消费者反馈工单', icon: 'headset', path: '/platform-feedback' },
+    { label: '评价审核', icon: 'star', path: '/platform-consumer-reviews' },
+    { label: '微信发货同步', icon: 'truck', path: '/platform-wechat-shipping' },
     { label: '退款售后', icon: 'refresh', path: '/platform-refunds' },
   ] },
 ]
@@ -134,6 +136,9 @@ async function toggleMenu(open: boolean) {
 }
 
 watch(() => route.path, () => { showMobileMenu.value = false })
+watch(() => [isPlatform.value, platformSession.token] as const, ([plat, tok]) => {
+  if (plat && tok) void checkSystemHealth()
+})
 onMounted(() => {
   window.addEventListener('merchant-auth-expired', onSessionExpired)
   window.addEventListener('platform-auth-expired', onPlatformSessionExpired)

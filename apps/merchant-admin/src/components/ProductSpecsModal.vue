@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import ActionConfirmDialog from './ActionConfirmDialog.vue'
 import { merchantApi, type MerchantProduct } from '../api/merchant'
 import type { ProductSpec } from '../api/catalog'
 import { pushToast } from '../utils/toast'
@@ -7,9 +8,11 @@ import { pushToast } from '../utils/toast'
 const props = defineProps<{ product: MerchantProduct | null }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'updated'): void }>()
 
+const confirmDialog = ref<InstanceType<typeof ActionConfirmDialog> | null>(null)
 const specs = ref<ProductSpec[]>([])
 const loading = ref(false)
 const saving = ref(false)
+const actionBusyId = ref('')
 const form = ref({
   label: '',
   sku: '',
@@ -59,7 +62,8 @@ async function addSpec() {
 }
 
 async function setDefault(spec: ProductSpec) {
-  if (!props.product || spec.is_default) return
+  if (!props.product || spec.is_default || actionBusyId.value) return
+  actionBusyId.value = spec.id
   try {
     await merchantApi.updateProductSpec(props.product.id, spec.id, { is_default: true })
     pushToast(`已将「${spec.label}」设为默认规格`, 'success')
@@ -67,11 +71,14 @@ async function setDefault(spec: ProductSpec) {
     emit('updated')
   } catch (err) {
     pushToast(err instanceof Error ? err.message : '设置默认规格失败', 'error')
+  } finally {
+    actionBusyId.value = ''
   }
 }
 
 async function toggleActive(spec: ProductSpec) {
-  if (!props.product) return
+  if (!props.product || actionBusyId.value) return
+  actionBusyId.value = spec.id
   try {
     await merchantApi.updateProductSpec(props.product.id, spec.id, { is_active: !spec.is_active })
     pushToast(`已${spec.is_active ? '停用' : '启用'}规格「${spec.label}」`, 'success')
@@ -79,11 +86,21 @@ async function toggleActive(spec: ProductSpec) {
     emit('updated')
   } catch (err) {
     pushToast(err instanceof Error ? err.message : '更新失败', 'error')
+  } finally {
+    actionBusyId.value = ''
   }
 }
 
 async function removeSpec(spec: ProductSpec) {
-  if (!props.product) return
+  if (!props.product || actionBusyId.value) return
+  const accepted = await confirmDialog.value?.ask({
+    title: '删除商品规格',
+    description: `确定删除规格「${spec.label}（${spec.sku}）」吗？删除后主商品售价与总库存将重新同步。`,
+    action: '确认删除',
+    destructive: true,
+  })
+  if (!accepted) return
+  actionBusyId.value = spec.id
   try {
     await merchantApi.deleteProductSpec(props.product.id, spec.id)
     pushToast(`已删除规格「${spec.label}」`, 'success')
@@ -91,6 +108,8 @@ async function removeSpec(spec: ProductSpec) {
     emit('updated')
   } catch (err) {
     pushToast(err instanceof Error ? err.message : '删除失败', 'error')
+  } finally {
+    actionBusyId.value = ''
   }
 }
 
@@ -137,13 +156,14 @@ watch(() => props.product?.id, (id) => {
             <td>{{ s.stock_quantity }}</td>
             <td class="spec-status">{{ s.is_active ? '在售' : '已停用' }}</td>
             <td class="ops">
-              <button v-if="!s.is_default" type="button" class="text-link" @click="setDefault(s)">设为默认</button>
-              <button type="button" class="text-link" @click="toggleActive(s)">{{ s.is_active ? '停用' : '启用' }}</button>
-              <button type="button" class="text-link danger" @click="removeSpec(s)">删除</button>
+              <button v-if="!s.is_default" type="button" class="text-link" :disabled="actionBusyId === s.id" @click="setDefault(s)">设为默认</button>
+              <button type="button" class="text-link" :disabled="actionBusyId === s.id" @click="toggleActive(s)">{{ s.is_active ? '停用' : '启用' }}</button>
+              <button type="button" class="text-link danger" :disabled="actionBusyId === s.id" @click="removeSpec(s)">删除</button>
             </td>
           </tr>
         </tbody>
       </table>
+      <ActionConfirmDialog ref="confirmDialog" />
     </section>
   </div>
 </template>

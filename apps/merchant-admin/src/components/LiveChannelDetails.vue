@@ -2,17 +2,30 @@
 import type { LiveDetail } from '../api/live'
 
 defineProps<{ detail: LiveDetail }>()
+
+const modeLabels: Record<string, string> = {
+  self_hosted: '自有推流（RTMP / HLS）',
+  cloud_cdn: '云直播 CDN 推拉流',
+  wechat_channels: '微信视频号直播',
+}
 </script>
 
 <template>
   <section class="channels">
-    <h3>视频号入口</h3>
-    <dl v-if="detail.wechat_channels" class="identifiers">
-      <div><dt>视频号 ID</dt><dd><code>{{ detail.wechat_channels.finder_id }}</code></dd></div>
-      <div v-if="detail.wechat_channels.feed_id"><dt>Feed ID</dt><dd><code>{{ detail.wechat_channels.feed_id }}</code></dd></div>
-      <div v-if="detail.wechat_channels.nonce_id"><dt>Nonce ID</dt><dd><code>{{ detail.wechat_channels.nonce_id }}</code></dd></div>
+    <h3>直播通道与推流方式</h3>
+    <dl class="identifiers">
+      <div><dt>推流模式</dt><dd><strong>{{ modeLabels[detail.stream_mode || 'self_hosted'] || detail.stream_mode || '自有推流' }}</strong></dd></div>
+      <div v-if="detail.playback_hls_url"><dt>HLS 播放地址</dt><dd><code>{{ detail.playback_hls_url }}</code></dd></div>
     </dl>
-    <p v-else class="muted">尚未配置视频号入口。</p>
+    <template v-if="detail.wechat_channels">
+      <h3>视频号入口</h3>
+      <dl class="identifiers">
+        <div><dt>视频号 ID</dt><dd><code>{{ detail.wechat_channels.finder_id }}</code></dd></div>
+        <div v-if="detail.wechat_channels.feed_id"><dt>Feed ID</dt><dd><code>{{ detail.wechat_channels.feed_id }}</code></dd></div>
+        <div v-if="detail.wechat_channels.nonce_id"><dt>Nonce ID</dt><dd><code>{{ detail.wechat_channels.nonce_id }}</code></dd></div>
+      </dl>
+    </template>
+    <p v-else-if="detail.stream_mode === 'wechat_channels'" class="muted">尚未配置视频号入口。</p>
 
     <h3>场次商品</h3>
     <p v-if="!detail.products.length" class="muted">此场次暂无商品。</p>

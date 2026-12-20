@@ -18,6 +18,7 @@ from app.services.consumer_points import lock_wallet
 from app.services.coupons import check_first_payment
 from app.services.payment_flow import apply_verified_payment, amount_cents, is_unattempted_payment, log_unknown_notification
 from app.services.payment_status import check_pending_payment, retry_after
+from app.services.private_membership import require_private_member_access
 from app.services.shipping_reports import ensure_reportable_payment
 from app.services.wallet_checkout import cash_payable_cents
 from app.services.wechatpay import GatewayError, WechatPay, configured
@@ -36,6 +37,7 @@ def capabilities():
 
 @router.post("/consumer/orders/{order_id}/wechat-prepay")
 def initiate_wechat_payment(order_id: uuid.UUID, db: Db, user: Auth):
+    require_private_member_access(db, user, action_label="发起订单付款")
     gateway = WechatPay()
     if user.wechat_openid is None or user.wechat_openid.startswith("dev:"):
         raise HTTPException(403, "本地开发账号不能发起真实微信付款，请使用正式微信登录")

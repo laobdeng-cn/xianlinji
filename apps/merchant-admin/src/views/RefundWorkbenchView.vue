@@ -189,7 +189,7 @@ onMounted(() => load(0, typeof route.query.case === 'string' ? route.query.case 
             </button>
           </div>
           <h3>处理记录</h3>
-          <p v-if="!details?.events.length" class="audit-empty">暂无微信退款处理记录。</p>
+          <p v-if="!details?.events.length" class="audit-empty">{{ isWalletRefund(selected) ? '暂无储值退款处理记录。' : '暂无微信退款处理记录。' }}</p>
           <ol v-else class="event-list">
             <li v-for="event in details.events" :key="event.id">
               <strong>{{ labels[event.action] || event.action }}</strong><small>{{ time(event.created_at) }} · {{ sources[event.source] || event.source }}</small>

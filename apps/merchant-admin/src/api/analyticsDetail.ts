@@ -80,7 +80,7 @@ async function get(path:string):Promise<Response>{
       headers:{Authorization:'Bearer '+token,Accept:'application/json'},
       cache:'no-store',
     })
-  }catch{throw new ApiError(0,'无法连接后端，请确认 FastAPI 已启动')}
+  }catch{throw new ApiError(0,'网络连接异常，请检查网络或稍后重试')}
   if(!res.ok){
     const detail=await res.json().catch(()=>({})) as {detail?:unknown}
     if(res.status===401){clearPlatformToken();window.dispatchEvent(new Event('platform-auth-expired'))}
@@ -97,7 +97,7 @@ export const analyticsDetailApi={
     try{
       const link=document.createElement('a')
       link.href=url
-      link.download=`xianlinji-${kind}-${filter.store_id||'all'}-${filter.start}-${filter.end}.csv`
+      link.download=`zironggonggeng-${kind}-${filter.store_id||'all'}-${filter.start}-${filter.end}.csv`
       link.click()
     }finally{
       window.setTimeout(()=>URL.revokeObjectURL(url),4000)

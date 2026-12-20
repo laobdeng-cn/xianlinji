@@ -221,8 +221,13 @@ def create_pickup_reservation(payload: PickupReservationCreateIn, db: Db, user: 
         raise HTTPException(404, "自提点不存在或已暂停开放")
 
     product = db.scalar(select(Product).where(Product.id == payload.product_id).with_for_update())
-    if product is None or product.deleted_at is not None or product.status != "on_sale":
-        raise HTTPException(404, "所选商品不存在或已下架")
+    if product is None or product.deleted_at is not None or product.status != "on_sale" or product.review_status != "approved":
+        raise HTTPException(404, "所选商品不存在或暂不可预约")
+    if product.store_id != point.store_id:
+        raise HTTPException(409, "所选商品不属于该自提点对应门店，请核对自提点")
+    store = db.get(Store, product.store_id)
+    if store is None or store.status != "active":
+        raise HTTPException(409, "该商品所属门店暂未营业")
     active_specs = db.scalars(
         select(ProductSpec)
         .where(ProductSpec.product_id == product.id, ProductSpec.is_active.is_(True))
@@ -283,7 +288,17 @@ def cancel_pickup_reservation(res_id: UUID, db: Db, user: Consumer):
 
     product = db.scalar(select(Product).where(Product.id == res.product_id).with_for_update())
     if product is not None:
-        product.stock_quantity += res.quantity
+        active_specs = db.scalars(
+            select(ProductSpec)
+            .where(ProductSpec.product_id == product.id, ProductSpec.is_active.is_(True))
+            .order_by(ProductSpec.id)
+            .with_for_update()
+        ).all()
+        if len(active_specs) == 1:
+            active_specs[0].stock_quantity += res.quantity
+            product.stock_quantity = active_specs[0].stock_quantity
+        else:
+            product.stock_quantity += res.quantity
 
     res.status = "cancelled"
     db.commit()
@@ -589,13 +604,15 @@ def _build_leaderboard(db: Session, *, masked: bool = True, limit: int = 10) -> 
     for idx, r in enumerate(rows, start=1):
         u = users.get(r.inviter_user_id)
         raw_name = (u.nickname or u.email or "内部邻里") if u else "内部邻里"
-        out.append({
+        entry = {
             "rank": idx,
-            "user_id": str(r.inviter_user_id),
             "display_name": _mask_name(raw_name) if masked else raw_name,
             "invited_count": int(r.invited_count),
             "points_earned": int(r.points_earned),
-        })
+        }
+        if not masked:
+            entry["user_id"] = str(r.inviter_user_id)
+        out.append(entry)
     return out
 
 

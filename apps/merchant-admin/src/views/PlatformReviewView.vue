@@ -278,7 +278,10 @@ async function activateMerchantAccount(activateStore: boolean) {
   busy.value = true; error.value = ''; notice.value = ''
   try {
     const res = await platformApi.activateMerchant(detail.value.merchant_id, activateStore)
-    notice.value = `开通成功：商家状态 ${res.merchant_status}，店铺状态 ${res.store_status}。`
+    const mLabel = res.merchant_status === 'approved' ? '已开通' : res.merchant_status
+    const sLabel = res.store_status === 'active' ? '营业中' : res.store_status === 'draft' ? '草稿店铺' : res.store_status
+    notice.value = `开通成功：商家状态「${mLabel}」，店铺状态「${sLabel}」。`
+    await load()
   } catch (reason) { error.value = reason instanceof Error ? reason.message : '商家开通失败' }
   finally { busy.value = false }
 }
@@ -439,7 +442,7 @@ onUnmounted(() => {
                           {{ copiedCode === inv.code ? '已复制' : '复制' }}
                         </button>
                         <button
-                          v-if="inv.is_active"
+                          v-if="inviteStatusInfo(inv).cls === 'approved'"
                           type="button"
                           class="mini-danger-btn"
                           :disabled="busy"
@@ -556,7 +559,13 @@ onUnmounted(() => {
               </div>
               <div v-if="productDetail.product.review_note" class="qualification-callout"><strong>最近审核意见</strong><p>{{ productDetail.product.review_note }}</p></div>
               <div v-if="productEvents.length" class="product-review-events"><h3>审核及上下架记录</h3><p v-for="event in productEvents" :key="event.id">{{ new Date(event.created_at).toLocaleString('zh-CN') }} · {{ eventNames[event.action] || event.action }}<span v-if="event.note"> · {{ event.note }}</span></p></div>
-              <div v-if="productDetail.product.review_status === 'pending'" class="review-decision"><label class="form-field"><span>商品审核意见（驳回必填，至少 5 字）</span><textarea v-model="note" maxlength="1000" rows="4" placeholder="请核实商品图、名称、售价、产地及资质是否一致。" /></label><div class="modal-actions"><button type="button" class="outline-button" :disabled="busy" @click="decideProduct('rejected')">驳回商品</button><button type="button" class="primary-button" :disabled="busy || !productImages.length || productDetail.qualification_status !== 'approved'" @click="decideProduct('approved')">确认商品通过</button></div></div>
+              <div v-if="productDetail.product.review_status === 'pending'" class="review-decision">
+                <label class="form-field"><span>商品审核意见（驳回必填，至少 5 字）</span><textarea v-model="note" maxlength="1000" rows="4" placeholder="请核实商品图、名称、售价、产地及资质是否一致。" /></label>
+                <p v-if="!productImages.length || productDetail.qualification_status !== 'approved'" class="hint">
+                  {{ productDetail.qualification_status !== 'approved' ? '商家资质尚未审核通过，暂不可通过商品审核。' : '商品缺少已加载的实拍图，暂不可通过审核。' }}
+                </p>
+                <div class="modal-actions"><button type="button" class="outline-button" :disabled="busy" @click="decideProduct('rejected')">驳回商品</button><button type="button" class="primary-button" :disabled="busy || !productImages.length || productDetail.qualification_status !== 'approved'" @click="decideProduct('approved')">确认商品通过</button></div>
+              </div>
             </div>
           </section>
         </div>
@@ -649,7 +658,7 @@ onUnmounted(() => {
 .review-gallery figcaption { margin-top: 4px; font-size: 12px; color: var(--muted); }
 
 .invites-layout { display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); gap: 18px; align-items: start; }
-@media (max-width: 1024px) { .invites-layout { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1360px) { .invites-layout { grid-template-columns: minmax(0, 1fr); } }
 .invite-issue-panel .panel-header, .invite-list-panel .panel-header { min-height: 56px; padding: 14px 18px; background: #fafafa; }
 .invite-issue-panel .panel-header h2, .invite-list-panel .panel-header h2 { margin: 0; font-size: 16px; color: #1a1a1a; }
 .invite-form { padding: 18px; display: grid; gap: 14px; }

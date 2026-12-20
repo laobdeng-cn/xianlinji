@@ -131,7 +131,7 @@ def list_my_products(
     if status is not None:
         filters.append(Product.status == status)
     if q and q.strip():
-        filters.append(Product.name.ilike(f"%{q.strip()}%"))
+        filters.append(Product.name.icontains(q.strip(), autoescape=True))
     source = select(Product).join(Store, Store.id == Product.store_id).where(*filters)
     count = select(func.count(Product.id)).join(Store, Store.id == Product.store_id).where(*filters)
     products = db.scalars(source.order_by(Product.created_at.desc(), Product.id).offset(offset).limit(limit)).all()

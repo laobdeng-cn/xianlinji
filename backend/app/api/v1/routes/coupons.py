@@ -18,6 +18,7 @@ from app.models.coupon import CouponCampaign, CouponClaim
 from app.models.store import Store
 from app.models.user import User
 from app.services.coupons import has_prior_paid_order
+from app.services.private_membership import require_private_member_access
 
 router = APIRouter(tags=["平台优惠券"])
 Db = Annotated[Session, Depends(get_db)]
@@ -212,6 +213,7 @@ def wallet(db: Db, user: Consumer, response: Response, offset: int = Query(0, ge
 
 @router.post(CAMPAIGNS + "/{campaign_id}/claim", status_code=201)
 def claim_coupon(campaign_id: UUID, db: Db, user: Consumer):
+    require_private_member_access(db, user, action_label="领取优惠券")
     row = db.get(CouponCampaign, campaign_id, with_for_update=True)
     if not row:
         raise HTTPException(404, "优惠券活动不存在")

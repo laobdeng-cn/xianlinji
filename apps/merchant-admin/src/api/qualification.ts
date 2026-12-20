@@ -96,7 +96,7 @@ export async function request<T>(path: string, scope: 'merchant' | 'platform', o
   if (token) headers.set('Authorization', `Bearer ${token}`)
   let response: Response
   try { response = await fetch(`/api/v1/${scope}${path}`, { ...options, headers }) }
-  catch { throw new ApiError(0, '无法连接后端，请确认 FastAPI 正在 127.0.0.1:8000 运行。') }
+  catch { throw new ApiError(0, '网络连接异常，请检查网络或稍后重试。') }
   if (!response.ok) {
     const body = await response.json().catch(() => ({})) as { detail?: string | { msg?: string }[] }
     const message = typeof body.detail === 'string' ? body.detail : Array.isArray(body.detail)

@@ -409,10 +409,12 @@ onMounted(load)
           <dl v-if="sale.refund" class="refund-result">
             <div><dt>退款金额</dt><dd><strong>{{ money(sale.refund.amount) }}</strong></dd></div>
             <div><dt>退款单号</dt><dd>{{ sale.refund.out_refund_no }}</dd></div>
-            <div v-if="sale.refund.verified_at"><dt>微信确认时间</dt><dd>{{ time(sale.refund.verified_at) }}</dd></div>
+            <div v-if="sale.refund.verified_at"><dt>{{ order.payment_method === 'wallet' ? '退款到账时间' : '微信确认时间' }}</dt><dd>{{ time(sale.refund.verified_at) }}</dd></div>
             <div v-if="sale.refund.exception_code"><dt>核查代码</dt><dd>{{ sale.refund.exception_code }}</dd></div>
           </dl>
-          <p v-else-if="sale.status === 'approved_pending_refund'" class="shipment-sync">等待平台发起微信退款。</p>
+          <p v-else-if="sale.status === 'approved_pending_refund'" class="shipment-sync">
+            {{ order.payment_method === 'wallet' ? '等待平台将退款原路退回买家储值钱包。' : '等待平台发起微信退款。' }}
+          </p>
           <div v-if="sale.id === order.after_sale?.id && sale.status === 'requested'" class="action-form">
             <label class="form-field">审核意见 <textarea v-model="reviewNote" maxlength="500" rows="3" placeholder="填写至少 5 个字" :disabled="busy || loading" /></label>
             <template v-if="sale.kind === 'return_refund'">

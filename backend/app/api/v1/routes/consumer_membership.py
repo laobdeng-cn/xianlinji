@@ -4,14 +4,16 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
+from redis.exceptions import RedisError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.cache import redis_client
 from app.core.config import get_settings
 from app.core.consumer_auth import get_current_consumer
-from app.core.security import get_current_platform_admin
+from app.core.security import client_ip, get_current_platform_admin
 from app.db.session import get_db
 from app.models.consumer_membership import ConsumerMembership, MemberInviteCode, MemberInviteRedemption
 from app.models.consumer_points import PointEvent, PointGrant
@@ -153,12 +155,22 @@ class InvitePreviewOut(BaseModel):
 
 @router.get("/invites/preview", response_model=InvitePreviewOut)
 def invite_preview(
+    request: Request,
     db: Db,
     response: Response,
     code: Annotated[str, Query(min_length=1, max_length=32)],
 ):
     """Public invite preview so guests clicking ?invite=CODE can see inviter & welcome rewards before signing in."""
     response.headers["Cache-Control"] = "no-store"
+    rate_key = f"xianlinji:invite_preview:ip:{client_ip(request)}"
+    try:
+        count = redis_client.incr(rate_key)
+        if count == 1:
+            redis_client.expire(rate_key, 60)
+        if count > 30:
+            raise HTTPException(429, "邀请码核验请求过于频繁，请 1 分钟后再试")
+    except RedisError:
+        pass
     return preview_invite_code(db, code, utc_now())
 
 

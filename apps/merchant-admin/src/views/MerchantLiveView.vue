@@ -344,6 +344,7 @@ onMounted(async () => {
         <button v-if="current.status === 'scheduled'" type="button" class="outline-button" :disabled="busy || dirty" @click="transition('unpublish')">撤回预告</button>
         <button v-if="current.status === 'draft' || current.status === 'scheduled'" type="button" class="primary-button" :disabled="busy || dirty" @click="transition('start')">开始场次</button>
         <button v-if="current.status === 'live'" type="button" class="outline-button" :disabled="busy || dirty" @click="transition('end')">结束场次</button>
+        <small v-if="dirty" class="channel-hint">当前表单有未保存修改，请先点击「保存修改」后再变更场次状态。</small>
         <RouterLink class="text-link" :to="{ path: '/orders', query: { live: current.id } }">查看场次订单</RouterLink>
       </div>
     </section>
@@ -357,7 +358,7 @@ onMounted(async () => {
 .live-workspace--editing { grid-template-columns:minmax(0,1.2fr) minmax(360px,1fr); }
 .live-workspace .table-heading,.live-panel .editor-heading { padding:12px 15px; background:#f8f8fa; border-bottom:1px solid #ececf1; }
 .live-panel .editor-heading { margin:-20px -20px 16px; border-radius:10px 10px 0 0; }
-@media(max-width:1100px) {
+@media(max-width:1440px) {
   .live-workspace--editing { grid-template-columns:minmax(0,1fr); }
   .live-panel { grid-row:1; }
 }

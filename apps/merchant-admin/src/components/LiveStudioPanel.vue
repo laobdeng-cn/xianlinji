@@ -11,8 +11,10 @@ import {
   type LivePlaybackDescriptor,
   type MerchantRoomState,
 } from '../api/live'
-import { merchantApi } from '../api/merchant'
+import { merchantApi, merchantSession } from '../api/merchant'
 import { pushToast } from '../utils/toast'
+
+const isDev = import.meta.env.DEV
 
 const props = defineProps<{ detail: LiveDetail }>()
 const emit = defineEmits<{ featuredChanged: [productId: string | null] }>()
@@ -324,12 +326,7 @@ function connectWs(sessionId = props.detail.id, options: { resetBackoff?: boolea
   }
   const seq = wsSeq
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  let hostToken = ''
-  try {
-    hostToken = window.sessionStorage?.getItem('xianlinji.merchant.access') || ''
-  } catch {
-    hostToken = ''
-  }
+  const hostToken = merchantSession?.token || ''
   const qs = hostToken ? `?token=${encodeURIComponent(hostToken)}` : ''
   const url = `${proto}//${window.location.host}/api/v1/live/sessions/${encodeURIComponent(sessionId)}/ws${qs}`
   try {
@@ -816,7 +813,7 @@ onBeforeUnmount(() => {
                 {{ copiedKey === 'key' ? '已复制' : '复制' }}
               </button>
             </div>
-            <div class="copy-row">
+            <div v-if="isDev" class="copy-row">
               <span>本地测试推流</span>
               <code>./infra/scripts/push-demo-live-stream.sh '{{ state.stream_config.rtmp_url }}'</code>
               <button

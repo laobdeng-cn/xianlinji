@@ -459,4 +459,5 @@ onMounted(loadAll)
 .btn-link { border: none; background: transparent; color: #2563eb; cursor: pointer; font-size: 13px; padding: 0; font-weight: 500; }
 .btn-link.danger { color: #dc2626; }
 .empty-cell { text-align: center !important; color: #9ca3af; padding: 32px 16px !important; }
+.data-table td { white-space: normal; overflow-wrap: anywhere; }
 </style>

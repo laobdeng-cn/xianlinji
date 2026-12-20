@@ -982,6 +982,7 @@ onMounted(loadAll)
 .data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .data-table th,
 .data-table td { padding: 11px 8px; border-bottom: 1px solid #f1f3f5; vertical-align: middle; text-align: left; }
+.data-table td { white-space: normal; overflow-wrap: anywhere; }
 .data-table th { font-size: 12px; font-weight: 600; color: #6b7280; background: #fafbfc; white-space: nowrap; }
 .data-table th.num, .data-table td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .data-table th.center, .data-table td.center { text-align: center; }

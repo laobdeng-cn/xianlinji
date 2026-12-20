@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
 
 vi.mock('../../api/merchant', () => ({
   merchantApi: api,
+  merchantSession: { token: '' },
 }))
 
 class MockWebSocket {

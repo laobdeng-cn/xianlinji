@@ -5,7 +5,7 @@ from decimal import Decimal
 from uuid import UUID
 
 import jwt
-from sqlalchemy import and_, case, distinct, func, select
+from sqlalchemy import and_, case, distinct, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.security import TOKEN_ISSUER, jwt_key
@@ -88,8 +88,11 @@ def order_live_sources(db: Session, tokens: dict[UUID, str], stores_by_product: 
 def session_metrics(db: Session, session_ids: list[UUID]) -> dict[UUID, dict]:
     if not session_ids:
         return {}
-    paid = and_(ConsumerOrder.status == "paid", ConsumerOrder.paid_at.is_not(None),
-                ConsumerOrder.wx_transaction_id.is_not(None))
+    paid = and_(
+        ConsumerOrder.status == "paid",
+        ConsumerOrder.paid_at.is_not(None),
+        or_(ConsumerOrder.wx_transaction_id.is_not(None), ConsumerOrder.wallet_applied_cents > 0),
+    )
     item_refunded = (select(func.sum(AfterSaleItem.amount))
                      .join(RefundRecord, RefundRecord.after_sale_request_id == AfterSaleItem.request_id)
                      .where(AfterSaleItem.order_item_id == OrderItem.id, confirmed_refund())

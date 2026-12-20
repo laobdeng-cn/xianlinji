@@ -372,7 +372,7 @@ onUnmounted(() => { clearGallery(); for (const url of Object.values(imagePreview
               <td class="product-review" role="cell"><span class="workflow-status" :class="item.review_status">{{ reviewLabels[item.review_status] }}</span><small v-if="item.review_status === 'rejected' && item.review_note" class="review-note">{{ item.review_note }}</small></td>
               <td class="product-actions" role="cell"><div class="row-actions">
                 <button type="button" :disabled="!!busyId || item.review_status === 'pending'" @click="openEdit(item)">编辑</button>
-                <button type="button" :disabled="!!busyId" @click="specsProduct = item">多规格</button>
+                <button type="button" :disabled="!!busyId || item.review_status === 'pending'" @click="specsProduct = item">多规格</button>
                 <RouterLink class="text-link" :to="{ name: 'product-batches', params: { id: item.id } }">产地批次</RouterLink>
                 <button type="button" :disabled="!!busyId || item.review_status === 'pending'" @click="handleAction(item)">{{ actionLabel(item) }}</button>
                 <button type="button" class="action-danger" :disabled="!!busyId || item.status === 'on_sale' || item.review_status === 'pending'" @click="remove(item)">删除</button>
@@ -410,7 +410,7 @@ onUnmounted(() => { clearGallery(); for (const url of Object.values(imagePreview
           <fieldset class="drawer-section" :disabled="saving">
             <legend>售价与规格</legend>
             <div class="form-grid">
-              <label class="form-field"><span>销售价格（元）*</span><input v-model="form.price" type="number" min="0" step="0.01" required /></label>
+              <label class="form-field"><span>销售价格（元）*</span><input v-model="form.price" type="number" min="0.01" step="0.01" required /></label>
               <label class="form-field"><span>划线价格（元）</span><input v-model="form.list_price" type="number" min="0" step="0.01" placeholder="选填" /></label>
               <label class="form-field"><span>销售规格 *</span><input v-model="form.unit" maxlength="32" required placeholder="例如：500g" /></label>
               <label v-if="!editingId" class="form-field"><span>初始库存（件）</span><input v-model.number="form.stock_quantity" type="number" min="0" step="1" /></label>

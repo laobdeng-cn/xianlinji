@@ -445,6 +445,8 @@ def set_featured_product(session_id: UUID, payload: FeaturedProductIn, db: Db, a
         product = db.scalar(public_session_products(select(Product), row.id).where(Product.id == payload.product_id))
         if product is None:
             raise HTTPException(422, "只能讲解当前场次已挂载且可售的商品")
+        if product.stock_quantity <= 0:
+            raise HTTPException(409, "该商品已售罄，请先补库存后再设为讲解中")
     row.featured_product_id = payload.product_id
     db.commit()
     serialized = serialize_featured_product(product)
@@ -532,6 +534,10 @@ def delete_host_comment(session_id: UUID, comment_id: UUID, db: Db, auth: Mercha
 def mute_viewer(session_id: UUID, user_id: UUID, db: Db, auth: MerchantAuth):
     require_merchant_roles(auth, "owner", "host")
     row, _ = _owned_session(db, auth.merchant.id, session_id)
+    if row.status == "ended":
+        raise HTTPException(409, "场次已结束，无法操作禁言")
+    if db.get(User, user_id) is None:
+        raise HTTPException(404, "目标观众账号不存在")
     if db.get(LiveRoomMute, (row.id, user_id)) is None:
         db.add(LiveRoomMute(session_id=row.id, user_id=user_id, muted_at=utc_now()))
         db.commit()

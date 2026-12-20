@@ -208,7 +208,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   try {
     response = await fetch(`/api/v1/merchant${path}`, { ...options, headers })
   } catch {
-    throw new ApiError(0, '无法连接后端，请检查 FastAPI 是否运行在 127.0.0.1:8000。')
+    throw new ApiError(0, '网络连接异常，请检查网络或稍后重试。')
   }
   if (!response.ok) {
     const body = await response.json().catch(() => ({})) as { detail?: string | { msg?: string }[] }
