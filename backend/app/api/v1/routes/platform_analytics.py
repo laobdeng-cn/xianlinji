@@ -25,6 +25,11 @@ from app.models.product import Product
 from app.models.refund import RefundRecord
 from app.models.store import Store
 from app.models.user import User
+from app.services.after_sales import (
+    record_total_refund_cents_expr,
+    record_wallet_refund_cents_expr,
+    record_wechat_refund_cents_expr,
+)
 from app.services.catalog import product_catalog, public_product_conditions
 
 router = APIRouter(prefix="/platform/analytics", tags=["平台运营与数据分析"])
@@ -72,8 +77,14 @@ def aggregate(db: Session, start: date | None, end: date | None, threshold: int)
     paid_count, gross = db.execute(select(
         func.count(ConsumerOrder.id), func.sum(ConsumerOrder.total_amount),
     ).where(*paid)).one()
-    refund_count, refund_cents = db.execute(select(
-        func.count(RefundRecord.id), func.sum(RefundRecord.refund_cents),
+    total_refund_expr = record_total_refund_cents_expr()
+    wechat_refund_expr = record_wechat_refund_cents_expr()
+    wallet_refund_expr = record_wallet_refund_cents_expr()
+    refund_count, refund_cents, wechat_refund_cents, wallet_refund_cents = db.execute(select(
+        func.count(RefundRecord.id),
+        func.sum(total_refund_expr),
+        func.sum(wechat_refund_expr),
+        func.sum(wallet_refund_expr),
     ).where(*verified_refund)).one()
 
     flow = {day: {"date": day.isoformat(), "paid_orders": 0, "gmv": "0.00",
@@ -88,7 +99,7 @@ def aggregate(db: Session, start: date | None, end: date | None, threshold: int)
         flow[day]["gmv"] = money(amount)
     local_refund_day = func.date(func.timezone("Asia/Shanghai", RefundRecord.verified_at))
     for day, count, cents in db.execute(select(
-        local_refund_day, func.count(RefundRecord.id), func.sum(RefundRecord.refund_cents),
+        local_refund_day, func.count(RefundRecord.id), func.sum(total_refund_expr),
     ).where(*verified_refund).group_by(local_refund_day)):
         flow[day]["refund_count"] = count
         flow[day]["refunds"] = money(Decimal(cents) / 100)
@@ -151,15 +162,19 @@ def aggregate(db: Session, start: date | None, end: date | None, threshold: int)
 
     gross_amount = Decimal(gross or 0)
     refund_amount = Decimal(refund_cents or 0) / 100
+    wechat_refund_amount = Decimal(wechat_refund_cents or 0) / 100
+    wallet_refund_amount = Decimal(wallet_refund_cents or 0) / 100
     return {
         "window": {
             "start": first.isoformat(), "end": last.isoformat(),
             "timezone": "Asia/Shanghai", "generated_at": datetime.now(timezone.utc).isoformat(),
-            "note": "成交额按可信支付时间，退款额按可信退款确认时间；二者可能属于不同原交易周期。总成交额和店铺成交额含配送费，商品销售额按商品行金额统计。资金结算以微信账单为准。",
+            "note": "成交额按可信支付时间，退款额按可信退款确认时间（含微信与储值分渠道退回）；二者可能属于不同原交易周期。总成交额和店铺成交额含配送费，商品销售额按商品行金额统计。微信渠道对账以微信账单为准。",
         },
         "summary": {
             "created_orders": sum(lifecycle.values()), "paid_orders": paid_count,
             "verified_gmv": money(gross_amount), "verified_refunds": money(refund_amount),
+            "verified_wechat_refunds": money(wechat_refund_amount),
+            "verified_wallet_refunds": money(wallet_refund_amount),
             "net_verified_flow": money(gross_amount - refund_amount),
             "refund_success_count": refund_count,
         },

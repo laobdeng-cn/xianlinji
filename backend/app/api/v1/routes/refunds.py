@@ -18,7 +18,7 @@ from app.models.after_sales import AfterSaleRequest
 from app.models.order import ConsumerOrder, MerchantOrder
 from app.models.refund import RefundEvent, RefundRecord
 from app.models.user import User
-from app.services.after_sales import MAX_REFUNDS_PER_PAYMENT
+from app.services.after_sales import MAX_REFUNDS_PER_PAYMENT, record_total_refund_cents_expr
 from app.services.affiliate import reverse_refunded_commission
 from app.services.affiliate_settlement import lock_child_promoters
 from app.services.consumer_inbox import sale_message
@@ -26,7 +26,11 @@ from app.services.consumer_points import reconcile_refund_points
 from app.services.order_followup import after_sale_items, after_sale_snapshot
 from app.services.payment_flow import amount_cents
 from app.services.refund_flow import add_refund_event, apply_refund_evidence, refund_snapshot
-from app.services.wallet_checkout import cash_payable_cents, restore_wallet_for_order, wallet_transaction_ref
+from app.services.wallet_checkout import (
+    cash_payable_cents,
+    restore_wallet_for_order_detailed,
+    wallet_transaction_ref,
+)
 from app.services.wechatpay import GatewayError, WechatPay
 from app.services.wechat_time import provider_time
 
@@ -172,10 +176,11 @@ def submit_refund(request_id: uuid.UUID, db: Db, admin: Admin):
         except ValueError as exc:
             raise HTTPException(409, "退款金额无效") from exc
         now = datetime.now(timezone.utc)
+        total_refund_expr = record_total_refund_cents_expr()
         count, reserved, child_reserved = db.execute(select(
             func.count(RefundRecord.id),
-            func.sum(RefundRecord.refund_cents).filter(RefundRecord.state != "closed"),
-            func.sum(RefundRecord.refund_cents).filter(
+            func.sum(total_refund_expr).filter(RefundRecord.state != "closed"),
+            func.sum(total_refund_expr).filter(
                 RefundRecord.state != "closed", AfterSaleRequest.merchant_order_id == ticket.merchant_order_id,
             ),
         ).join(AfterSaleRequest, AfterSaleRequest.id == RefundRecord.after_sale_request_id)
@@ -188,7 +193,7 @@ def submit_refund(request_id: uuid.UUID, db: Db, admin: Admin):
         if cents + (child_reserved or 0) > child.charge_amount * 100:
             raise HTTPException(409, "累计已退和待确认的金额将超过本店订单金额")
 
-        restored = restore_wallet_for_order(
+        restored, principal_restored, bonus_restored = restore_wallet_for_order_detailed(
             db,
             parent,
             cents,
@@ -205,6 +210,10 @@ def submit_refund(request_id: uuid.UUID, db: Db, admin: Admin):
             wx_refund_id=f"WRF-{ticket.id.hex[:20]}",
             refund_cents=cents,
             total_cents=total,
+            wechat_refund_cents=0,
+            wallet_refund_cents=cents,
+            wallet_principal_refund_cents=principal_restored,
+            wallet_bonus_refund_cents=bonus_restored,
             state="succeeded",
             requested_at=now,
             wx_accepted_at=now,
@@ -246,10 +255,11 @@ def submit_refund(request_id: uuid.UUID, db: Db, admin: Admin):
         raise HTTPException(409, "退款金额无效") from exc
     now = datetime.now(timezone.utc)
     # The parent lock serializes submissions across all stores sharing the payment.
+    total_refund_expr = record_total_refund_cents_expr()
     count, reserved, child_reserved, latest = db.execute(select(
         func.count(RefundRecord.id),
-        func.sum(RefundRecord.refund_cents).filter(RefundRecord.state != "closed"),
-        func.sum(RefundRecord.refund_cents).filter(
+        func.sum(total_refund_expr).filter(RefundRecord.state != "closed"),
+        func.sum(total_refund_expr).filter(
             RefundRecord.state != "closed", AfterSaleRequest.merchant_order_id == ticket.merchant_order_id,
         ),
         func.max(RefundRecord.requested_at),
@@ -261,6 +271,8 @@ def submit_refund(request_id: uuid.UUID, db: Db, admin: Admin):
     wallet_part = cents - wx_part
     if wx_part < 1 or wx_part + int(wx_reserved or 0) > total or wallet_part > wallet_rem:
         raise HTTPException(409, "累计已退和待确认的金额将超过原交易金额")
+    if cents + int(reserved or 0) > amount_cents(parent.total_amount):
+        raise HTTPException(409, "累计已退和待确认的金额将超过原订单总额")
     child = db.get(MerchantOrder, ticket.merchant_order_id)
     if cents + (child_reserved or 0) > child.charge_amount * 100:
         raise HTTPException(409, "累计已退和待确认的金额将超过本店订单金额")
@@ -271,6 +283,8 @@ def submit_refund(request_id: uuid.UUID, db: Db, admin: Admin):
         out_refund_no="XLJ" + ticket.id.hex,
         original_transaction_id=parent.wx_transaction_id,
         refund_cents=wx_part, total_cents=total,
+        wechat_refund_cents=wx_part,
+        wallet_refund_cents=wallet_part,
         state="submitting", requested_at=now,
     )
     db.add(record)

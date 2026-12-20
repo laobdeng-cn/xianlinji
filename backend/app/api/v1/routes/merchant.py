@@ -370,23 +370,53 @@ def review_events(product_id: uuid.UUID, db: DbSession, auth: MerchantAuth):
 def adjust_inventory(product_id: uuid.UUID, payload: StockAdjustIn, db: DbSession, auth: MerchantAuth):
     require_merchant_roles(auth, "owner")
     product = _my_product(db, auth.merchant.id, product_id, lock=True)
+    active_specs = db.scalars(
+        select(ProductSpec)
+        .where(ProductSpec.product_id == product.id, ProductSpec.is_active.is_(True))
+        .order_by(ProductSpec.id)
+        .with_for_update()
+    ).all()
+    target_spec: ProductSpec | None = None
+    if active_specs:
+        if payload.spec_id is None:
+            raise HTTPException(status_code=409, detail="该商品已启用多规格，请选择具体规格后再调整库存")
+        target_spec = next((s for s in active_specs if s.id == payload.spec_id), None)
+        if target_spec is None:
+            raise HTTPException(status_code=404, detail="所选商品规格不存在或已停用")
+        effective_reason = f"[规格:{target_spec.label}] {payload.reason.strip()}"[:160]
+    else:
+        if payload.spec_id is not None:
+            raise HTTPException(status_code=404, detail="该商品未启用多规格")
+        effective_reason = payload.reason.strip()
+
     previous = db.scalar(select(InventoryMovement).where(
         InventoryMovement.product_id == product.id,
         InventoryMovement.request_id == payload.request_id,
     ))
     if previous:
-        if previous.delta != payload.delta or previous.reason != payload.reason.strip():
+        if previous.delta != payload.delta or previous.reason != effective_reason:
             raise HTTPException(status_code=409, detail="该请求编号已用于不同的库存调整")
         return previous
-    after = product.stock_quantity + payload.delta
-    if after < 0 or after > 1_000_000_000:
-        raise HTTPException(status_code=409, detail="库存调整超出允许范围")
+
+    before_total = product.stock_quantity
+    if target_spec is not None:
+        spec_after = target_spec.stock_quantity + payload.delta
+        if spec_after < 0 or spec_after > 1_000_000_000:
+            raise HTTPException(status_code=409, detail=f"规格【{target_spec.label}】库存调整超出允许范围")
+        target_spec.stock_quantity = spec_after
+        _sync_product_from_specs(db, product)
+        after_total = product.stock_quantity
+    else:
+        after_total = product.stock_quantity + payload.delta
+        if after_total < 0 or after_total > 1_000_000_000:
+            raise HTTPException(status_code=409, detail="库存调整超出允许范围")
+        product.stock_quantity = after_total
+
     movement = InventoryMovement(
         product_id=product.id, actor_user_id=auth.user.id, request_id=payload.request_id,
-        delta=payload.delta, quantity_before=product.stock_quantity,
-        quantity_after=after, reason=payload.reason.strip(),
+        delta=payload.delta, quantity_before=before_total,
+        quantity_after=after_total, reason=effective_reason,
     )
-    product.stock_quantity = after
     db.add(movement)
     db.commit()
     db.refresh(movement)

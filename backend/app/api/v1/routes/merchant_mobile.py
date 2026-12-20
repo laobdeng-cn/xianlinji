@@ -14,7 +14,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from redis.exceptions import RedisError
 from sqlalchemy import and_, exists, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -402,7 +402,15 @@ class QuickSpecPatchIn(BaseModel):
     spec_id: uuid.UUID
     price: Decimal | None = Field(default=None, gt=0, max_digits=10, decimal_places=2)
     stock_quantity: int | None = Field(default=None, ge=0, le=1_000_000)
+    stock_delta: int | None = Field(default=None, ge=-1_000_000, le=1_000_000)
+    expected_stock_quantity: int | None = Field(default=None, ge=0, le=1_000_000)
     is_active: bool | None = None
+
+    @model_validator(mode="after")
+    def validate_stock_mode(self):
+        if self.stock_quantity is not None and self.stock_delta is not None:
+            raise ValueError("不能同时提交绝对库存 stock_quantity 与增量 stock_delta")
+        return self
 
 
 class ProductQuickUpdateIn(BaseModel):
@@ -410,9 +418,17 @@ class ProductQuickUpdateIn(BaseModel):
     price: Decimal | None = Field(default=None, gt=0, max_digits=10, decimal_places=2)
     list_price: Decimal | None = Field(default=None, gt=0, max_digits=10, decimal_places=2)
     stock_quantity: int | None = Field(default=None, ge=0, le=1_000_000)
+    stock_delta: int | None = Field(default=None, ge=-1_000_000, le=1_000_000)
+    expected_stock_quantity: int | None = Field(default=None, ge=0, le=1_000_000)
     status: Literal["on_sale", "off_sale"] | None = None
     specs: list[QuickSpecPatchIn] | None = Field(default=None, max_length=30)
     reason: str = Field(default="小程序商家端实时调整", min_length=1, max_length=120)
+
+    @model_validator(mode="after")
+    def validate_stock_mode(self):
+        if self.stock_quantity is not None and self.stock_delta is not None:
+            raise ValueError("不能同时提交绝对库存 stock_quantity 与增量 stock_delta")
+        return self
 
 
 @router.patch("/merchant/products/{product_id}/quick-update", response_model=MerchantProductOut)
@@ -448,9 +464,27 @@ def quick_update_product(product_id: uuid.UUID, payload: ProductQuickUpdateIn, d
                 spec.price = patch.price
                 if spec.list_price is not None and spec.list_price < spec.price:
                     spec.list_price = spec.price
-            if patch.stock_quantity is not None and patch.stock_quantity != spec.stock_quantity:
-                audit_notes.append(f"规格{spec.label}库存 {spec.stock_quantity}→{patch.stock_quantity}")
-                spec.stock_quantity = patch.stock_quantity
+            if patch.stock_delta is not None:
+                if patch.expected_stock_quantity is not None and spec.stock_quantity != patch.expected_stock_quantity:
+                    raise HTTPException(
+                        409,
+                        f"规格【{spec.label}】库存已变动（当前 {spec.stock_quantity}，编辑前 {patch.expected_stock_quantity}），请刷新最新库存后再确认",
+                    )
+                next_stock = spec.stock_quantity + patch.stock_delta
+                if next_stock < 0 or next_stock > 1_000_000:
+                    raise HTTPException(409, f"规格【{spec.label}】库存调整后超出有效范围（当前 {spec.stock_quantity}）")
+                if next_stock != spec.stock_quantity:
+                    audit_notes.append(f"规格{spec.label}库存 {spec.stock_quantity}→{next_stock}")
+                    spec.stock_quantity = next_stock
+            elif patch.stock_quantity is not None:
+                if patch.expected_stock_quantity is not None and spec.stock_quantity != patch.expected_stock_quantity:
+                    raise HTTPException(
+                        409,
+                        f"规格【{spec.label}】库存已变动（当前 {spec.stock_quantity}，编辑前 {patch.expected_stock_quantity}），为防止覆盖新订单扣减，请刷新最新库存后重新确认",
+                    )
+                if patch.stock_quantity != spec.stock_quantity:
+                    audit_notes.append(f"规格{spec.label}库存 {spec.stock_quantity}→{patch.stock_quantity}")
+                    spec.stock_quantity = patch.stock_quantity
             if patch.is_active is not None:
                 spec.is_active = patch.is_active
         before_stock = product.stock_quantity
@@ -472,7 +506,9 @@ def quick_update_product(product_id: uuid.UUID, payload: ProductQuickUpdateIn, d
         has_active_specs = db.scalar(
             select(ProductSpec.id).where(ProductSpec.product_id == product.id, ProductSpec.is_active.is_(True)).limit(1)
         )
-        if has_active_specs is not None and (payload.price is not None or payload.stock_quantity is not None):
+        if has_active_specs is not None and (
+            payload.price is not None or payload.stock_quantity is not None or payload.stock_delta is not None
+        ):
             raise HTTPException(409, "该商品已启用多规格，请按具体规格调整售价与库存")
         if payload.price is not None and payload.price != product.price:
             if product.review_status == "approved":
@@ -485,18 +521,36 @@ def quick_update_product(product_id: uuid.UUID, payload: ProductQuickUpdateIn, d
             if payload.list_price < product.price:
                 raise HTTPException(422, "划线价不能低于销售价")
             product.list_price = payload.list_price
-        if payload.stock_quantity is not None and payload.stock_quantity != product.stock_quantity:
+        target_stock: int | None = None
+        if payload.stock_delta is not None:
+            if payload.expected_stock_quantity is not None and product.stock_quantity != payload.expected_stock_quantity:
+                raise HTTPException(
+                    409,
+                    f"商品库存已变动（当前 {product.stock_quantity}，编辑前 {payload.expected_stock_quantity}），请刷新最新库存后再确认",
+                )
+            next_stock = product.stock_quantity + payload.stock_delta
+            if next_stock < 0 or next_stock > 1_000_000:
+                raise HTTPException(409, f"库存调整后超出有效范围（当前 {product.stock_quantity}）")
+            target_stock = next_stock
+        elif payload.stock_quantity is not None:
+            if payload.expected_stock_quantity is not None and product.stock_quantity != payload.expected_stock_quantity:
+                raise HTTPException(
+                    409,
+                    f"商品库存已变动（当前 {product.stock_quantity}，编辑前 {payload.expected_stock_quantity}），为防止覆盖新订单扣减，请刷新最新库存后重新确认",
+                )
+            target_stock = payload.stock_quantity
+        if target_stock is not None and target_stock != product.stock_quantity:
             before_stock = product.stock_quantity
-            product.stock_quantity = payload.stock_quantity
-            audit_notes.append(f"库存 {before_stock}→{payload.stock_quantity}")
+            product.stock_quantity = target_stock
+            audit_notes.append(f"库存 {before_stock}→{target_stock}")
             db.add(
                 InventoryMovement(
                     product_id=product.id,
                     actor_user_id=auth.user.id,
                     request_id=uuid.uuid4(),
-                    delta=payload.stock_quantity - before_stock,
+                    delta=target_stock - before_stock,
                     quantity_before=before_stock,
-                    quantity_after=payload.stock_quantity,
+                    quantity_after=target_stock,
                     reason=payload.reason,
                 )
             )

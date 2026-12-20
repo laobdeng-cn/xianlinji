@@ -3,7 +3,7 @@
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import and_, case as sa_case, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.after_sales import AfterSaleItem, AfterSaleRequest
@@ -12,6 +12,54 @@ from app.models.refund import RefundRecord
 
 MAX_REFUNDS_PER_PAYMENT = 50
 ZERO = Decimal("0.00")
+
+
+def record_total_refund_cents_expr():
+    """Single source of truth for a RefundRecord's total refund cents across WeChat + wallet channels."""
+    breakdown_sum = RefundRecord.wechat_refund_cents + RefundRecord.wallet_refund_cents
+    return sa_case((breakdown_sum > 0, breakdown_sum), else_=RefundRecord.refund_cents)
+
+
+def record_wechat_refund_cents_expr():
+    """WeChat Pay channel refund cents for a RefundRecord."""
+    breakdown_sum = RefundRecord.wechat_refund_cents + RefundRecord.wallet_refund_cents
+    return sa_case(
+        (breakdown_sum > 0, RefundRecord.wechat_refund_cents),
+        (RefundRecord.original_transaction_id.like("WALLET-%"), 0),
+        else_=RefundRecord.refund_cents,
+    )
+
+
+def record_wallet_refund_cents_expr():
+    """Stored-value wallet channel refund cents for a RefundRecord."""
+    breakdown_sum = RefundRecord.wechat_refund_cents + RefundRecord.wallet_refund_cents
+    return sa_case(
+        (breakdown_sum > 0, RefundRecord.wallet_refund_cents),
+        (RefundRecord.original_transaction_id.like("WALLET-%"), RefundRecord.refund_cents),
+        else_=0,
+    )
+
+
+def record_total_refund_cents(record: RefundRecord) -> int:
+    wx = int(record.wechat_refund_cents or 0)
+    wal = int(record.wallet_refund_cents or 0)
+    return (wx + wal) if (wx + wal) > 0 else int(record.refund_cents)
+
+
+def record_wechat_refund_cents(record: RefundRecord) -> int:
+    wx = int(record.wechat_refund_cents or 0)
+    wal = int(record.wallet_refund_cents or 0)
+    if (wx + wal) > 0:
+        return wx
+    return 0 if (record.original_transaction_id or "").startswith("WALLET-") else int(record.refund_cents)
+
+
+def record_wallet_refund_cents(record: RefundRecord) -> int:
+    wx = int(record.wechat_refund_cents or 0)
+    wal = int(record.wallet_refund_cents or 0)
+    if (wx + wal) > 0:
+        return wal
+    return int(record.refund_cents) if (record.original_transaction_id or "").startswith("WALLET-") else 0
 
 
 def item_case(request_id):
@@ -40,7 +88,7 @@ def full_refund(child_id):
             ~item_case(AfterSaleRequest.id),
             confirmed_refund(),
             or_(
-                RefundRecord.refund_cents == AfterSaleRequest.requested_amount * 100,
+                record_total_refund_cents_expr() >= AfterSaleRequest.requested_amount * 100,
                 and_(
                     ConsumerOrder.wallet_applied_cents > 0,
                     RefundRecord.refund_cents + ConsumerOrder.wallet_refunded_cents >= AfterSaleRequest.requested_amount * 100,

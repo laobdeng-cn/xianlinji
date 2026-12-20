@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { merchantApi, type MerchantProduct, type Movement } from '../api/merchant'
+import type { ProductSpec } from '../api/catalog'
 import AppIcon from '../components/AppIcon.vue'
 import ProductVisual from '../components/ProductVisual.vue'
 
@@ -18,20 +19,49 @@ const saving = ref(false)
 const movements = ref<Movement[]>([])
 const loadingMovements = ref(false)
 const movementsError = ref('')
+const specs = ref<ProductSpec[]>([])
+const loadingSpecs = ref(false)
+const selectedSpecId = ref('')
 const pendingRequestId = ref('')
 let movementRequest = 0
+let specRequest = 0
 
 const filtered = computed(() => {
   const query = keyword.value.trim().toLowerCase()
   return products.value.filter(product => product.name.toLowerCase().includes(query) || product.sku.toLowerCase().includes(query))
 })
 const selected = computed(() => products.value.find((product) => product.id === selectedId.value) ?? null)
+const activeSpecs = computed(() => specs.value.filter(s => s.is_active))
+const selectedSpec = computed(() => activeSpecs.value.find(s => s.id === selectedSpecId.value) ?? null)
 
-watch([selectedId, direction, quantity, reason], () => { pendingRequestId.value = ''; adjustmentError.value = '' })
+watch([selectedId, selectedSpecId, direction, quantity, reason], () => { pendingRequestId.value = ''; adjustmentError.value = '' })
 watch(selectedId, (id) => {
   movements.value = []
+  specs.value = []
+  selectedSpecId.value = ''
   void loadMovements(id)
+  void loadSpecs(id)
 })
+
+async function loadSpecs(id = selectedId.value) {
+  const request = ++specRequest
+  loadingSpecs.value = Boolean(id)
+  if (!id) return
+  try {
+    const list = await merchantApi.productSpecs(id)
+    if (request === specRequest) {
+      specs.value = list
+      const active = list.filter(s => s.is_active)
+      if (active.length && !active.some(s => s.id === selectedSpecId.value)) {
+        selectedSpecId.value = (active.find(s => s.is_default) ?? active[0])!.id
+      }
+    }
+  } catch {
+    if (request === specRequest) specs.value = []
+  } finally {
+    if (request === specRequest) loadingSpecs.value = false
+  }
+}
 
 async function loadMovements(id = selectedId.value) {
   const request = ++movementRequest
@@ -53,31 +83,54 @@ async function load() {
   error.value = ''
   try {
     products.value = (await merchantApi.products()).items
-    if (products.value.some(item => item.id === selectedId.value)) void loadMovements()
-    else selectedId.value = products.value[0]?.id || ''
+    if (products.value.some(item => item.id === selectedId.value)) {
+      void loadMovements()
+      void loadSpecs()
+    } else {
+      selectedId.value = products.value[0]?.id || ''
+    }
   } catch (reason) { error.value = reason instanceof Error ? reason.message : '无法加载库存数据。' }
   finally { loading.value = false }
 }
 
 async function saveMovement() {
-  if (!selected.value || saving.value || loading.value) return
+  if (!selected.value || saving.value || loading.value || loadingSpecs.value) return
   if (!Number.isInteger(quantity.value) || quantity.value <= 0) { adjustmentError.value = '请输入大于 0 的整数数量。'; return }
   if (reason.value.trim().length < 3) { adjustmentError.value = '请填写至少 3 个字符的调整原因。'; return }
-  if (direction.value === 'out' && quantity.value > selected.value.stock_quantity) { adjustmentError.value = '出库数量不能超过当前库存。'; return }
+  if (activeSpecs.value.length > 0 && !selectedSpec.value) {
+    adjustmentError.value = '该商品已启用多规格，请先选择要调整的具体规格。'
+    return
+  }
+  const availableStock = selectedSpec.value ? selectedSpec.value.stock_quantity : selected.value.stock_quantity
+  if (direction.value === 'out' && quantity.value > availableStock) {
+    adjustmentError.value = selectedSpec.value
+      ? `规格【${selectedSpec.value.label}】出库数量不能超过当前库存（${availableStock} 件）。`
+      : '出库数量不能超过当前库存。'
+    return
+  }
   saving.value = true
   adjustmentError.value = ''
   notice.value = ''
   const itemId = selected.value.id
+  const specId = selectedSpec.value?.id
   if (!pendingRequestId.value) pendingRequestId.value = crypto.randomUUID()
   try {
-    const movement = await merchantApi.adjustStock(itemId, { request_id: pendingRequestId.value, delta: direction.value === 'in' ? quantity.value : -quantity.value, reason: reason.value.trim() })
+    const movement = await merchantApi.adjustStock(itemId, {
+      request_id: pendingRequestId.value,
+      ...(specId ? { spec_id: specId } : {}),
+      delta: direction.value === 'in' ? quantity.value : -quantity.value,
+      reason: reason.value.trim(),
+    })
     const item = products.value.find((product) => product.id === itemId)
     if (item) item.stock_quantity = movement.quantity_after
-    notice.value = `库存已更新为 ${movement.quantity_after} 件。`
+    notice.value = selectedSpec.value
+      ? `规格【${selectedSpec.value.label}】已调整，商品总库存更新为 ${movement.quantity_after} 件。`
+      : `库存已更新为 ${movement.quantity_after} 件。`
     pendingRequestId.value = ''
     reason.value = ''
     quantity.value = 1
     void loadMovements(itemId)
+    if (specId) void loadSpecs(itemId)
   } catch (cause) { adjustmentError.value = cause instanceof Error ? cause.message : '库存调整失败，可重试。' }
   finally { saving.value = false }
 }
@@ -126,6 +179,14 @@ onMounted(load)
               <button type="button" :class="{ selected: direction === 'out' }" :aria-pressed="direction === 'out'" :disabled="saving" @click="direction = 'out'">－ 出库</button>
             </div>
             <form @submit.prevent="saveMovement">
+              <div v-if="activeSpecs.length" class="form-field" style="margin-bottom: 12px;">
+                <span>调整规格 *（多规格商品按 SKU 核算并自动汇总总库存）</span>
+                <select v-model="selectedSpecId" required :disabled="saving || loadingSpecs">
+                  <option v-for="sp in activeSpecs" :key="sp.id" :value="sp.id">
+                    {{ sp.label }}（当前库存 {{ sp.stock_quantity }} {{ sp.unit }}）
+                  </option>
+                </select>
+              </div>
               <div class="form-grid">
                 <label class="form-field"><span>变动数量 *</span><input v-model.number="quantity" type="number" min="1" step="1" required :disabled="saving" /></label>
                 <label class="form-field"><span>调整原因 *</span><input v-model="reason" maxlength="160" required placeholder="例如：今日采收入库" :disabled="saving" /></label>

@@ -262,8 +262,12 @@ onMounted(load)
             <div class="reconciliation-charged"><dt>本店应付</dt><dd>{{ centsMoney(reconciliation.charged_cents) }}</dd></div>
             <div class="reconciliation-split"><dt>已收</dt><dd>{{ centsMoney(reconciliation.paid_cents) }}</dd></div>
             <div><dt>已核实退款</dt><dd>{{ centsMoney(reconciliation.refunded_cents, true) }}</dd></div>
+            <div v-if="(reconciliation.wechat_refunded_cents || 0) > 0 && (reconciliation.wallet_refunded_cents || 0) > 0">
+              <dt>其中微信退回 / 储值退回</dt>
+              <dd>{{ centsMoney(reconciliation.wechat_refunded_cents || 0, true) }} / {{ centsMoney(reconciliation.wallet_refunded_cents || 0, true) }}</dd>
+            </div>
             <div v-if="reconciliation.pending_refunds > 0" class="reconciliation-pending">
-              <dt>待核实退款</dt><dd>{{ reconciliation.pending_refunds }} 笔</dd>
+              <dt>待核实退款</dt><dd>{{ reconciliation.pending_refunds }} 笔{{ (reconciliation.pending_refund_cents || 0) > 0 ? `（${centsMoney(reconciliation.pending_refund_cents || 0)}）` : '' }}</dd>
             </div>
             <div class="total" :class="{ negative: reconciliation.net_cents < 0 }">
               <dt>收款净额</dt><dd>{{ centsMoney(reconciliation.net_cents) }}</dd>

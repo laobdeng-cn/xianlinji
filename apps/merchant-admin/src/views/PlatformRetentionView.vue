@@ -740,9 +740,9 @@ onMounted(loadAll)
             </select>
           </label>
           <label class="field">
-            <span>商品规格（选填）</span>
-            <select v-model="cardForm.product_spec_id" :disabled="!selectedCardSpecs.length">
-              <option value="">{{ selectedCardSpecs.length ? '默认商品单位' : '该商品暂无多规格' }}</option>
+            <span>{{ selectedCardSpecs.length ? '商品规格 *（多规格必选）' : '商品规格（无多规格）' }}</span>
+            <select v-model="cardForm.product_spec_id" :required="selectedCardSpecs.length > 0" :disabled="!selectedCardSpecs.length">
+              <option value="" :disabled="selectedCardSpecs.length > 0">{{ selectedCardSpecs.length ? '请选择具体规格' : '该商品暂无多规格' }}</option>
               <option v-for="spec in selectedCardSpecs" :key="spec.id" :value="spec.id">
                 {{ spec.label }}（库存 {{ spec.stock_quantity }}）
               </option>

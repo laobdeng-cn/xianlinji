@@ -181,6 +181,15 @@ class RefundOut(BaseModel):
     id: uuid.UUID
     out_refund_no: str
     amount: str
+    total_refund_cents: int = 0
+    wechat_refund_cents: int = 0
+    wallet_refund_cents: int = 0
+    wallet_principal_refund_cents: int = 0
+    wallet_bonus_refund_cents: int = 0
+    wechat_refund_amount: str = "0.00"
+    wallet_refund_amount: str = "0.00"
+    wallet_principal_refund_amount: str = "0.00"
+    wallet_bonus_refund_amount: str = "0.00"
     status: str
     exception_code: str | None
     requested_at: datetime | None

@@ -12,12 +12,17 @@ from sqlalchemy.orm import Session
 from app.models.after_sales import AfterSaleRequest
 from app.models.order import ConsumerOrder, MerchantOrder
 from app.models.refund import RefundEvent, RefundRecord
+from app.services.after_sales import (
+    record_total_refund_cents,
+    record_wallet_refund_cents,
+    record_wechat_refund_cents,
+)
 from app.services.affiliate import reverse_refunded_commission
 from app.services.affiliate_settlement import lock_child_promoters
 from app.services.consumer_points import reconcile_refund_points
 from app.services.consumer_inbox import sale_message
 from app.services.shipping_reports import enqueue_shipping_report
-from app.services.wallet_checkout import cash_payable_cents, restore_wallet_for_order
+from app.services.wallet_checkout import cash_payable_cents, restore_wallet_for_order_detailed
 from app.services.wechat_time import provider_time
 
 PROVIDER_STATES = {"PROCESSING": "processing", "SUCCESS": "succeeded",
@@ -31,9 +36,23 @@ def refund_snapshot(db: Session, row: RefundRecord | None) -> dict | None:
     events = db.scalars(select(RefundEvent).where(
         RefundEvent.refund_id == row.id,
     ).order_by(RefundEvent.created_at, RefundEvent.id)).all()
+    total_cents = record_total_refund_cents(row)
+    wx_cents = record_wechat_refund_cents(row)
+    wal_cents = record_wallet_refund_cents(row)
+    wal_principal = int(row.wallet_principal_refund_cents or 0)
+    wal_bonus = int(row.wallet_bonus_refund_cents or 0)
     return {
         "id": row.id, "out_refund_no": row.out_refund_no,
-        "amount": f"{row.refund_cents / 100:.2f}",
+        "amount": f"{total_cents / 100:.2f}",
+        "total_refund_cents": total_cents,
+        "wechat_refund_cents": wx_cents,
+        "wallet_refund_cents": wal_cents,
+        "wallet_principal_refund_cents": wal_principal,
+        "wallet_bonus_refund_cents": wal_bonus,
+        "wechat_refund_amount": f"{wx_cents / 100:.2f}",
+        "wallet_refund_amount": f"{wal_cents / 100:.2f}",
+        "wallet_principal_refund_amount": f"{wal_principal / 100:.2f}",
+        "wallet_bonus_refund_amount": f"{wal_bonus / 100:.2f}",
         "status": row.state, "exception_code": row.exception_code,
         "requested_at": row.requested_at,
         "wechat_accepted_at": row.wx_accepted_at,
@@ -117,17 +136,24 @@ def apply_refund_evidence(db: Session, record: RefundRecord, order: ConsumerOrde
         # Provider callback event IDs are still logged individually.
         return True
     record.wx_refund_id = wx_refund_id
+    record.wechat_refund_cents = record.refund_cents
+    record.wallet_refund_cents = wallet_part
     record.state = target
     if target == "succeeded" and record.verified_at is None:
         record.verified_at = datetime.now(timezone.utc)
         if wallet_part > 0:
-            restore_wallet_for_order(
+            _, principal_restored, bonus_restored = restore_wallet_for_order_detailed(
                 db,
                 order,
                 wallet_part,
                 note=f"混合支付售后退回储值余额 #{claim.id.hex[:8].upper()}",
                 reference_id=str(claim.id),
             )
+            record.wallet_principal_refund_cents = principal_restored
+            record.wallet_bonus_refund_cents = bonus_restored
+        else:
+            record.wallet_principal_refund_cents = 0
+            record.wallet_bonus_refund_cents = 0
         lock_child_promoters(db, claim.merchant_order_id)
         reverse_refunded_commission(db, order.id, record.after_sale_request_id, claim_cents)
         db.flush()

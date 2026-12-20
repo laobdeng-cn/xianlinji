@@ -91,20 +91,20 @@ def deduct_wallet_for_order(db: Session, user_id: uuid.UUID, order: ConsumerOrde
     return applied
 
 
-def restore_wallet_for_order(
+def restore_wallet_for_order_detailed(
     db: Session,
     order: ConsumerOrder,
     refund_cents: int,
     *,
     note: str,
     reference_id: str | None = None,
-) -> int:
-    """Idempotently restore stored-value balance for a cancelled, expired, or refunded order."""
+) -> tuple[int, int, int]:
+    """Idempotently restore stored-value balance and return (total, principal, bonus) restored in cents."""
     applied_total = int(order.wallet_applied_cents or 0)
     already_refunded = int(order.wallet_refunded_cents or 0)
     remaining = applied_total - already_refunded
     if refund_cents <= 0 or remaining <= 0 or applied_total <= 0:
-        return 0
+        return 0, 0, 0
     actual = min(int(refund_cents), remaining)
     # Lock User row before ConsumerWalletAccount to match checkout's lock order and prevent ABBA deadlocks.
     lock_wallet(db, order.user_id)
@@ -131,6 +131,21 @@ def restore_wallet_for_order(
             reference_id=reference_id or str(order.id),
             note=note,
         )
+    )
+    return actual, principal_restore, bonus_restore
+
+
+def restore_wallet_for_order(
+    db: Session,
+    order: ConsumerOrder,
+    refund_cents: int,
+    *,
+    note: str,
+    reference_id: str | None = None,
+) -> int:
+    """Idempotently restore stored-value balance for a cancelled, expired, or refunded order."""
+    actual, _, _ = restore_wallet_for_order_detailed(
+        db, order, refund_cents, note=note, reference_id=reference_id
     )
     return actual
 

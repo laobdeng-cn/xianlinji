@@ -26,6 +26,7 @@ from app.models.product import Product
 from app.models.refund import RefundRecord
 from app.models.store import Store
 from app.models.user import User
+from app.services.after_sales import record_total_refund_cents_expr
 from app.services.catalog import product_catalog, public_product_conditions
 from app.services.operations_analytics import (
     build_diagnostics, paid_in_window, product_sales, verified_paid,
@@ -95,7 +96,7 @@ def store_performance(db: Session, lo, hi, store_id: uuid.UUID | None, limit: in
     refunds_sub = (select(
         MerchantOrder.store_id.label("sid"),
         func.count(RefundRecord.id).label("refund_count"),
-        func.sum(RefundRecord.refund_cents).label("refund_cents"),
+        func.sum(record_total_refund_cents_expr()).label("refund_cents"),
     ).join(AfterSaleRequest, AfterSaleRequest.id == RefundRecord.after_sale_request_id)
       .join(MerchantOrder, MerchantOrder.id == AfterSaleRequest.merchant_order_id)
       .where(*_refund_condition(lo, hi))
@@ -205,7 +206,7 @@ def build_insights(db: Session, start: date | None, end: date | None,
           .where(MerchantOrder.store_id == store_id, *paid_in_window(lo, hi)))
 
     refunds_stmt = (select(func.count(RefundRecord.id),
-                           func.sum(RefundRecord.refund_cents))
+                           func.sum(record_total_refund_cents_expr()))
         .join(AfterSaleRequest, AfterSaleRequest.id == RefundRecord.after_sale_request_id)
         .join(MerchantOrder, MerchantOrder.id == AfterSaleRequest.merchant_order_id)
         .where(*_refund_condition(lo, hi)))
@@ -227,7 +228,7 @@ def build_insights(db: Session, start: date | None, end: date | None,
                       .group_by(paid_time))
     refund_time = func.date(func.timezone("Asia/Shanghai", RefundRecord.verified_at))
     refund_trend = (select(refund_time, func.count(RefundRecord.id),
-                           func.sum(RefundRecord.refund_cents))
+                           func.sum(record_total_refund_cents_expr()))
                     .join(AfterSaleRequest, AfterSaleRequest.id == RefundRecord.after_sale_request_id)
                     .join(MerchantOrder, MerchantOrder.id == AfterSaleRequest.merchant_order_id)
                     .where(*_refund_condition(lo, hi)))

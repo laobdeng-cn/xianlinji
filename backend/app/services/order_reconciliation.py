@@ -5,6 +5,11 @@ from sqlalchemy.orm import Session
 from app.models.after_sales import AfterSaleRequest
 from app.models.order import ConsumerOrder, MerchantOrder, OrderItem
 from app.models.refund import RefundRecord
+from app.services.after_sales import (
+    record_total_refund_cents,
+    record_wallet_refund_cents,
+    record_wechat_refund_cents,
+)
 from app.services.wallet_checkout import cash_payable_cents, wallet_transaction_ref
 
 
@@ -36,19 +41,27 @@ def reconcile_shop_order(db: Session, parent: ConsumerOrder, child: MerchantOrde
         RefundRecord, RefundRecord.after_sale_request_id == AfterSaleRequest.id,
     ).where(AfterSaleRequest.merchant_order_id == child.id))
     refunded = pending = reserved = 0
+    pending_refund_cents = 0
+    wechat_refunded_cents = wallet_refunded_cents = 0
+    wallet_principal_refunded_cents = wallet_bonus_refunded_cents = 0
     for case, record in refunds:
+        claim_cents = int(case.requested_amount * 100)
         if record is None:
             if case.status == "approved_pending_refund":
                 pending += 1
+                pending_refund_cents += claim_cents
             continue
         expected_tx = parent.wx_transaction_id or (wallet_transaction_ref(parent.id) if parent.wallet_applied_cents else None)
         if record.consumer_order_id != parent.id or record.original_transaction_id not in {parent.wx_transaction_id, expected_tx}:
             review = True
             continue
         allowed_totals = {parent.total_amount * 100, cash_payable_cents(parent)}
-        claim_cents = int(case.requested_amount * 100)
+        rec_total = record_total_refund_cents(record)
+        rec_wx = record_wechat_refund_cents(record)
+        rec_wal = record_wallet_refund_cents(record)
         refund_amount_ok = (
-            record.refund_cents == claim_cents
+            rec_total == claim_cents
+            or record.refund_cents == claim_cents
             or (0 < record.refund_cents < claim_cents and parent.wallet_applied_cents >= (claim_cents - record.refund_cents))
         )
         if (record.exception_code or record.total_cents not in allowed_totals
@@ -58,14 +71,31 @@ def reconcile_shop_order(db: Session, parent: ConsumerOrder, child: MerchantOrde
             review = True
         if record.state == "closed":
             continue
-        reserved += record.refund_cents
+        # Legacy mixed rows created before channel breakdown columns still reflect full claim when wallet refunded
+        effective_total = rec_total
+        effective_wal = rec_wal
+        if effective_total < claim_cents and parent.wallet_applied_cents > 0 and rec_wx == record.refund_cents:
+            effective_wal = min(int(parent.wallet_applied_cents), claim_cents - rec_wx)
+            effective_total = rec_wx + effective_wal
+        reserved += effective_total
         if record.state == "succeeded" and record.verified_at is not None:
-            refunded += record.refund_cents
+            refunded += effective_total
+            wechat_refunded_cents += rec_wx
+            wallet_refunded_cents += effective_wal
+            wallet_principal_refunded_cents += int(record.wallet_principal_refund_cents or 0)
+            wallet_bonus_refunded_cents += int(record.wallet_bonus_refund_cents or 0)
         else:
             pending += 1
+            pending_refund_cents += effective_total
     return {
         "goods_cents": goods, "coupon_cents": child.coupon_discount, "points_cents": child.points_discount,
         "delivery_cents": delivery, "charged_cents": charged, "paid_cents": collected,
-        "refunded_cents": refunded, "net_cents": collected - refunded,
+        "refunded_cents": refunded,
+        "wechat_refunded_cents": wechat_refunded_cents,
+        "wallet_refunded_cents": wallet_refunded_cents,
+        "wallet_principal_refunded_cents": wallet_principal_refunded_cents,
+        "wallet_bonus_refunded_cents": wallet_bonus_refunded_cents,
+        "pending_refund_cents": pending_refund_cents,
+        "net_cents": collected - refunded,
         "pending_refunds": pending, "needs_review": review or reserved > collected,
     }

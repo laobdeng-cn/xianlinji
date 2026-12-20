@@ -24,7 +24,13 @@ from app.models.store import Store
 from app.models.user import User
 from app.schemas.consumer import CheckoutQuoteIn, CreateOrderIn
 from app.schemas.delivery import CheckoutQuoteOut, PickupPointBriefOut, QuoteLineOut, StoreQuoteOut
-from app.services.after_sales import confirmed_refund
+from app.services.after_sales import (
+    confirmed_refund,
+    record_total_refund_cents,
+    record_total_refund_cents_expr,
+    record_wallet_refund_cents,
+    record_wechat_refund_cents,
+)
 from app.services.affiliate import accrue_order_commission, eligible_attributions, save_attribution
 from app.services.catalog import product_catalog, public_product_conditions
 from app.services.checkout_errors import CheckoutError
@@ -79,9 +85,23 @@ def fingerprint(payload: CreateOrderIn) -> str:
 def _format_refund(row: RefundRecord | None, events: list[RefundEvent]) -> dict | None:
     if row is None:
         return None
+    total_cents = record_total_refund_cents(row)
+    wx_cents = record_wechat_refund_cents(row)
+    wal_cents = record_wallet_refund_cents(row)
+    wal_principal = int(row.wallet_principal_refund_cents or 0)
+    wal_bonus = int(row.wallet_bonus_refund_cents or 0)
     return {
         "id": row.id, "out_refund_no": row.out_refund_no,
-        "amount": f"{row.refund_cents / 100:.2f}",
+        "amount": f"{total_cents / 100:.2f}",
+        "total_refund_cents": total_cents,
+        "wechat_refund_cents": wx_cents,
+        "wallet_refund_cents": wal_cents,
+        "wallet_principal_refund_cents": wal_principal,
+        "wallet_bonus_refund_cents": wal_bonus,
+        "wechat_refund_amount": f"{wx_cents / 100:.2f}",
+        "wallet_refund_amount": f"{wal_cents / 100:.2f}",
+        "wallet_principal_refund_amount": f"{wal_principal / 100:.2f}",
+        "wallet_bonus_refund_amount": f"{wal_bonus / 100:.2f}",
         "status": row.state, "exception_code": row.exception_code,
         "requested_at": row.requested_at,
         "wechat_accepted_at": row.wx_accepted_at,
@@ -245,15 +265,8 @@ def snapshots(db: Session, orders: list[ConsumerOrder], *, history_limit: int = 
             for oid, total_cents in db.execute(
                 select(
                     RefundRecord.consumer_order_id,
-                    func.sum(
-                        sa_case(
-                            (ConsumerOrder.wallet_applied_cents > 0, AfterSaleRequest.requested_amount * 100),
-                            else_=RefundRecord.refund_cents,
-                        )
-                    ),
+                    func.sum(record_total_refund_cents_expr()),
                 )
-                .join(AfterSaleRequest, AfterSaleRequest.id == RefundRecord.after_sale_request_id)
-                .join(ConsumerOrder, ConsumerOrder.id == RefundRecord.consumer_order_id)
                 .where(RefundRecord.consumer_order_id.in_(paid_ids), confirmed_refund())
                 .group_by(RefundRecord.consumer_order_id)
             ).all():
@@ -625,7 +638,7 @@ def create_order(db: Session, user_id: uuid.UUID, payload: CreateOrderIn) -> Con
                 wallet_applied_cents=expected_wallet,
             ),
         )
-    elif payload.delivery_slots or points or payload.coupon_id:
+    elif payload.delivery_slots or points or payload.coupon_id or payload.use_wallet:
         raise CheckoutError(409, "quote_required", "请先获取最新结算报价")
 
     promotions = eligible_attributions(db, user_id, payload.promotion_tokens,

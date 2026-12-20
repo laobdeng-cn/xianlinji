@@ -436,8 +436,17 @@ export function quickUpdateMerchantProduct(
     price?: string
     list_price?: string
     stock_quantity?: number
+    stock_delta?: number
+    expected_stock_quantity?: number
     status?: 'on_sale' | 'off_sale'
-    specs?: { spec_id: string; price?: string; stock_quantity?: number; is_active?: boolean }[]
+    specs?: {
+      spec_id: string
+      price?: string
+      stock_quantity?: number
+      stock_delta?: number
+      expected_stock_quantity?: number
+      is_active?: boolean
+    }[]
     reason?: string
   },
 ) {

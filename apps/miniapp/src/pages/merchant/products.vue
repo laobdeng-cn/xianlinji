@@ -89,7 +89,7 @@
           <text class="sheet-title">实时快改 · {{ editing.name }}</text>
           <button class="sheet-close" @tap="closeEditor">关闭</button>
         </view>
-        <text class="sheet-tip">降价、调库存与 ±20% 内调价即时生效；大幅涨价超过 20% 需在电脑端完整提交审核。</text>
+        <text class="sheet-tip">降价、调库存与 ±20% 内调价即时生效；仅提交实际修改的字段，库存修改自动开启并发版本校验防超卖。</text>
 
         <view v-if="loadingSpecs" class="spec-loading">正在读取多规格信息…</view>
 
@@ -176,7 +176,11 @@ const editing = ref<MerchantProductItem | null>(null)
 const loadingSpecs = ref(false)
 const editPrice = ref('')
 const editStock = ref('')
-const editSpecs = ref<{ spec_id: string; label: string; unit: string; price: string; stock: string }[]>([])
+const origPrice = ref('')
+const origStock = ref(0)
+const editSpecs = ref<
+  { spec_id: string; label: string; unit: string; price: string; stock: string; origPrice: string; origStock: number }[]
+>([])
 const saving = ref(false)
 const editError = ref('')
 
@@ -279,20 +283,28 @@ async function markSoldOut(item: MerchantProductItem) {
 
 async function openEditor(item: MerchantProductItem) {
   editing.value = item
-  editPrice.value = String(item.price)
+  const normalizedPrice = Number(item.price).toFixed(2)
+  editPrice.value = normalizedPrice
+  origPrice.value = normalizedPrice
   editStock.value = String(item.stock_quantity)
+  origStock.value = item.stock_quantity
   editSpecs.value = []
   editError.value = ''
   loadingSpecs.value = true
   try {
     const specs = await fetchMerchantProductSpecs(item.id)
-    editSpecs.value = specs.map(s => ({
-      spec_id: s.id,
-      label: s.label,
-      unit: s.unit,
-      price: String(s.price),
-      stock: String(s.stock_quantity),
-    }))
+    editSpecs.value = specs.map(s => {
+      const spPrice = Number(s.price).toFixed(2)
+      return {
+        spec_id: s.id,
+        label: s.label,
+        unit: s.unit,
+        price: spPrice,
+        stock: String(s.stock_quantity),
+        origPrice: spPrice,
+        origStock: s.stock_quantity,
+      }
+    })
   } catch {
     editSpecs.value = []
   } finally {
@@ -305,21 +317,78 @@ function closeEditor() {
   editing.value = null
 }
 
+async function refreshEditingSnapshot(productId: string) {
+  try {
+    await load()
+    const fresh = products.value.find(p => p.id === productId)
+    if (fresh) {
+      editing.value = fresh
+      const freshPrice = Number(fresh.price).toFixed(2)
+      origPrice.value = freshPrice
+      origStock.value = fresh.stock_quantity
+      editStock.value = String(fresh.stock_quantity)
+      if (editSpecs.value.length) {
+        const specs = await fetchMerchantProductSpecs(fresh.id)
+        const byId = new Map(specs.map(s => [s.id, s]))
+        editSpecs.value = editSpecs.value.map(row => {
+          const latest = byId.get(row.spec_id)
+          if (!latest) return row
+          return {
+            ...row,
+            origPrice: Number(latest.price).toFixed(2),
+            origStock: latest.stock_quantity,
+            stock: String(latest.stock_quantity),
+          }
+        })
+      }
+    }
+  } catch {
+    // keep current error message visible
+  }
+}
+
 async function saveEdit() {
   if (!editing.value || saving.value) return
   editError.value = ''
   saving.value = true
+  const targetId = editing.value.id
   try {
-    let updated: MerchantProductItem
+    let updated: MerchantProductItem | null = null
     if (editSpecs.value.length) {
-      const specsPayload = editSpecs.value.map(sp => {
+      const specsPayload: {
+        spec_id: string
+        price?: string
+        stock_quantity?: number
+        expected_stock_quantity?: number
+      }[] = []
+      for (const sp of editSpecs.value) {
         const pNum = Number(sp.price)
         const sNum = Number(sp.stock)
         if (!Number.isFinite(pNum) || pNum <= 0) throw new Error(`规格【${sp.label}】价格无效`)
         if (!Number.isInteger(sNum) || sNum < 0) throw new Error(`规格【${sp.label}】库存须为非负整数`)
-        return { spec_id: sp.spec_id, price: pNum.toFixed(2), stock_quantity: sNum }
-      })
-      updated = await quickUpdateMerchantProduct(editing.value.id, {
+        const priceStr = pNum.toFixed(2)
+        const priceChanged = priceStr !== sp.origPrice
+        const stockChanged = sNum !== sp.origStock
+        if (!priceChanged && !stockChanged) continue
+        const patch: {
+          spec_id: string
+          price?: string
+          stock_quantity?: number
+          expected_stock_quantity?: number
+        } = { spec_id: sp.spec_id }
+        if (priceChanged) patch.price = priceStr
+        if (stockChanged) {
+          patch.stock_quantity = sNum
+          patch.expected_stock_quantity = sp.origStock
+        }
+        specsPayload.push(patch)
+      }
+      if (!specsPayload.length) {
+        uni.showToast({ title: '未检测到价格或库存变动', icon: 'none' })
+        editing.value = null
+        return
+      }
+      updated = await quickUpdateMerchantProduct(targetId, {
         specs: specsPayload,
         reason: '小程序商家端实时修改多规格价格与库存',
       })
@@ -328,18 +397,46 @@ async function saveEdit() {
       const sNum = Number(editStock.value)
       if (!Number.isFinite(pNum) || pNum <= 0) throw new Error('请输入有效售价')
       if (!Number.isInteger(sNum) || sNum < 0) throw new Error('库存须为非负整数')
-      updated = await quickUpdateMerchantProduct(editing.value.id, {
-        price: pNum.toFixed(2),
-        stock_quantity: sNum,
-        reason: '小程序商家端实时改价改库存',
-      })
+      const priceStr = pNum.toFixed(2)
+      const priceChanged = priceStr !== origPrice.value
+      const stockChanged = sNum !== origStock.value
+      if (!priceChanged && !stockChanged) {
+        uni.showToast({ title: '未检测到价格或库存变动', icon: 'none' })
+        editing.value = null
+        return
+      }
+      const payload: {
+        price?: string
+        stock_quantity?: number
+        expected_stock_quantity?: number
+        reason: string
+      } = {
+        reason: priceChanged && stockChanged
+          ? '小程序商家端实时改价改库存'
+          : priceChanged
+            ? '小程序商家端实时改价'
+            : '小程序商家端实时调库存',
+      }
+      if (priceChanged) payload.price = priceStr
+      if (stockChanged) {
+        payload.stock_quantity = sNum
+        payload.expected_stock_quantity = origStock.value
+      }
+      updated = await quickUpdateMerchantProduct(targetId, payload)
     }
-    const idx = products.value.findIndex(p => p.id === updated.id)
-    if (idx >= 0) products.value[idx] = updated
+    if (updated) {
+      const idx = products.value.findIndex(p => p.id === updated!.id)
+      if (idx >= 0) products.value[idx] = updated
+    }
     editing.value = null
     uni.showToast({ title: '修改已实时生效', icon: 'success' })
   } catch (err) {
-    editError.value = err instanceof Error ? err.message : '保存失败'
+    const msg = err instanceof Error ? err.message : '保存失败'
+    editError.value = msg
+    if (err instanceof MerchantApiError && err.status === 409 && msg.includes('库存已变动')) {
+      await refreshEditingSnapshot(targetId)
+      editError.value = `${msg}（已为您刷新最新库存，请核对后再次保存）`
+    }
   } finally {
     saving.value = false
   }

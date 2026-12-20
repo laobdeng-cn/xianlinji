@@ -570,13 +570,16 @@ def platform_batch_generate_cards(payload: BatchCardsIn, db: Db, admin: Admin):
     product = db.scalar(select(Product).where(Product.id == payload.product_id, Product.deleted_at.is_(None)))
     if product is None:
         raise HTTPException(404, "商品不存在")
+    active_specs = db.scalars(
+        select(ProductSpec).where(ProductSpec.product_id == product.id, ProductSpec.is_active.is_(True))
+    ).all()
     spec: ProductSpec | None = None
     if payload.product_spec_id is not None:
-        spec = db.scalar(
-            select(ProductSpec).where(ProductSpec.id == payload.product_spec_id, ProductSpec.product_id == product.id)
-        )
+        spec = next((s for s in active_specs if s.id == payload.product_spec_id), None)
         if spec is None:
-            raise HTTPException(404, "所选商品规格不存在")
+            raise HTTPException(404, "所选商品规格不存在或已停用")
+    elif active_specs:
+        raise HTTPException(409, "该商品已启用多规格，生成提货卡时必须选择具体规格")
 
     expires_at = _utc_now() + timedelta(days=payload.expires_days)
     created: list[RedemptionCard] = []
@@ -647,20 +650,34 @@ def redeem_corporate_card(card_code: str, payload: RedeemCardIn, db: Db, user: C
 
     product = db.scalar(select(Product).where(Product.id == card.product_id).with_for_update())
     if product is None or product.deleted_at is not None:
-        raise HTTPException(409, "提货卡绑定商品已下架或不存在，请联系专属管家处理")
+        raise HTTPException(409, "提货卡绑定商品已下架或不存在，请联系平台客服处理")
     qty_before = product.stock_quantity
+    active_specs = db.scalars(
+        select(ProductSpec)
+        .where(ProductSpec.product_id == product.id, ProductSpec.is_active.is_(True))
+        .order_by(ProductSpec.id)
+        .with_for_update()
+    ).all()
     if card.product_spec_id:
-        spec = db.scalar(select(ProductSpec).where(ProductSpec.id == card.product_spec_id).with_for_update())
-        if spec is None or not spec.is_active:
-            raise HTTPException(409, "提货卡绑定商品规格已停用，请联系专属管家处理")
+        spec = next((s for s in active_specs if s.id == card.product_spec_id), None)
+        if spec is None:
+            raise HTTPException(409, "提货卡绑定商品规格已停用，请联系平台客服处理")
         if spec.stock_quantity < card.quantity:
-            raise HTTPException(409, "当前礼盒库存暂时不足，请联系专属管家优先调货")
+            raise HTTPException(409, "当前礼盒库存暂时不足，请联系平台客服优先调货")
         spec.stock_quantity -= card.quantity
-        all_specs = db.scalars(select(ProductSpec).where(ProductSpec.product_id == product.id)).all()
-        product.stock_quantity = sum(max(0, s.stock_quantity) for s in all_specs if s.is_active)
+        product.stock_quantity = sum(max(0, s.stock_quantity) for s in active_specs)
+    elif active_specs:
+        if len(active_specs) == 1:
+            sole_spec = active_specs[0]
+            if sole_spec.stock_quantity < card.quantity:
+                raise HTTPException(409, "当前礼盒库存暂时不足，请联系平台客服优先调货")
+            sole_spec.stock_quantity -= card.quantity
+            product.stock_quantity = max(0, sole_spec.stock_quantity)
+        else:
+            raise HTTPException(409, "该提货卡未绑定具体多规格 SKU，请联系平台客服核对后兑换")
     else:
         if product.stock_quantity < card.quantity:
-            raise HTTPException(409, "当前礼盒库存暂时不足，请联系专属管家优先调货")
+            raise HTTPException(409, "当前礼盒库存暂时不足，请联系平台客服优先调货")
         product.stock_quantity -= card.quantity
     db.add(
         InventoryMovement(

@@ -184,6 +184,7 @@ class StockAdjustIn(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     request_id: uuid.UUID
+    spec_id: uuid.UUID | None = None
     delta: int = Field(ge=-1_000_000_000, le=1_000_000_000)
     reason: str = Field(min_length=3, max_length=160)
 

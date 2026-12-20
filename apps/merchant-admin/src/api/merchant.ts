@@ -136,6 +136,11 @@ export interface MerchantOrderReconciliation {
   charged_cents: number
   paid_cents: number
   refunded_cents: number
+  wechat_refunded_cents?: number
+  wallet_refunded_cents?: number
+  wallet_principal_refunded_cents?: number
+  wallet_bonus_refunded_cents?: number
+  pending_refund_cents?: number
   net_cents: number
   pending_refunds: number
   needs_review: boolean
@@ -270,7 +275,7 @@ export const merchantApi = {
     if (!response.ok) throw new ApiError(response.status, `图片读取失败（HTTP ${response.status}）`)
     return await response.blob()
   },
-  adjustStock: (id: string, data: { request_id: string; delta: number; reason: string }) => request<Movement>(`/products/${id}/inventory`, { method: 'POST', body: JSON.stringify(data) }),
+  adjustStock: (id: string, data: { request_id: string; delta: number; reason: string; spec_id?: string }) => request<Movement>(`/products/${id}/inventory`, { method: 'POST', body: JSON.stringify(data) }),
   movements: (id: string) => request<Page<Movement>>(`/products/${id}/inventory?limit=30`),
   productSpecs: (productId: string) => request<ProductSpec[]>(`/products/${productId}/specs`),
   createProductSpec: (productId: string, data: ProductSpecInput) =>
