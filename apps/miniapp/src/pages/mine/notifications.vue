@@ -277,6 +277,14 @@ async function readAll() {
   }
 }
 
+function normalizeInboxUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim()
+  if (trimmed === '/pages/support/onboarding' || trimmed.startsWith('/pages/support/onboarding?')) {
+    return trimmed.replace('/pages/support/onboarding', '/pages/merchant/onboarding')
+  }
+  return trimmed
+}
+
 function openMessage(message: InboxMessage) {
   if (opening.value) return
   if (message.url) {
@@ -284,8 +292,9 @@ function openMessage(message: InboxMessage) {
     opening.value = message.id
     failedLinkId.value = ''
     const reader = token()
+    const targetUrl = normalizeInboxUrl(message.url)
     uni.navigateTo({
-      url: message.url + (message.url.includes('?') ? '&' : '?') + 'from=inbox',
+      url: targetUrl + (targetUrl.includes('?') ? '&' : '?') + 'from=inbox',
       success: () => { if (reader === token()) void readMessage(message) },
       fail: () => { failedLinkId.value = message.id },
       complete: () => { opening.value = '' },

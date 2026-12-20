@@ -9,6 +9,7 @@ from uuid import uuid4
 import storefront_test_support as affiliate_fixtures
 from app.core.consumer_auth import create_consumer_token
 from app.db.session import SessionLocal
+from app.models.product import Product
 from app.models.user import User
 from app.services.live import utc_now
 
@@ -97,6 +98,15 @@ class Phase2SpecsShippingConciergeTests(unittest.TestCase):
         )
         self.assertEqual(spec_gift.status_code, 201, spec_gift.text)
         spec_gift_id = spec_gift.json()["id"]
+
+        # Adding specs to an approved product triggers re-review; re-approve and put back on_sale
+        with SessionLocal() as db:
+            p = db.get(Product, self.products[0])
+            self.assertEqual(p.review_status, "unsubmitted")
+            self.assertEqual(p.status, "off_sale")
+            p.review_status = "approved"
+            p.status = "on_sale"
+            db.commit()
 
         # Parent product automatically reflects min price (38.00) and total stock (14) and exposes specs publicly
         prod_pub = self.client.get(f"/api/v1/products/{product_id}").json()

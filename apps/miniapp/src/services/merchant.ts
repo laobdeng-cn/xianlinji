@@ -48,11 +48,24 @@ export interface MerchantActiveLiveBrief {
   scheduled_at: string | null
 }
 
+export interface MerchantRoleCapabilities {
+  manage_products: boolean
+  manage_live: boolean
+  verify_pickup: boolean
+  ship_orders: boolean
+  view_orders: boolean
+  review_after_sales: boolean
+  view_buyer_pii: boolean
+  view_analytics: boolean
+  manage_staff: boolean
+}
+
 export interface MerchantMobileOverview {
   merchant_id: string
   business_name: string
   qualification_status: string
   role: string
+  capabilities?: MerchantRoleCapabilities
   stores: MerchantStoreBrief[]
   kpis: {
     today_paid_orders: number
@@ -495,18 +508,45 @@ export function fetchMerchantOrders(params: { status?: string; q?: string; limit
   return merchantRequest<MerchantPage<MerchantOrderRow>>('GET', '/api/v1/merchant/orders?' + parts.join('&'))
 }
 
-export function verifyMerchantPickupCode(pickupCode: string) {
+export interface MerchantPickupPreview {
+  kind: 'order' | 'reservation'
+  order_id?: string
+  reservation_id?: string
+  pickup_code: string
+  status: string
+  is_paid_online: boolean
+  requires_offline_payment_confirm: boolean
+  pickup_point_name: string
+  recipient_name: string
+  recipient_phone: string
+  total_amount: string
+  items_summary: string
+  payment_notice: string
+}
+
+export function previewMerchantPickupCode(pickupCode: string) {
+  return merchantRequest<MerchantPickupPreview>('POST', '/api/v1/merchant/pickup/preview-code', {
+    pickup_code: pickupCode.trim().toUpperCase(),
+  })
+}
+
+export function verifyMerchantPickupCode(pickupCode: string, confirmOfflinePayment = false) {
   return merchantRequest<{
     kind: string
-    order_id: string
+    order_id?: string
+    reservation_id?: string
     pickup_code: string
     pickup_point_name: string
     recipient_name: string
+    recipient_phone?: string
     total_amount: string
     verified_at: string
     completed_store_count: number
+    offline_payment_confirmed?: boolean
+    payment_notice?: string
   }>('POST', '/api/v1/merchant/pickup/verify-code', {
     pickup_code: pickupCode.trim().toUpperCase(),
+    confirm_offline_payment: confirmOfflinePayment,
   })
 }
 

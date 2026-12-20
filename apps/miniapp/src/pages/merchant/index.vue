@@ -153,6 +153,7 @@ import {
   fetchMerchantOverview,
   hasMerchantSession,
   MerchantApiError,
+  previewMerchantPickupCode,
   verifyMerchantPickupCode,
   type MerchantMobileOverview,
 } from '@/services/merchant'
@@ -215,24 +216,57 @@ function openStaffAndAlerts(tab: 'staff' | 'alerts') {
   uni.navigateTo({ url: '/pages/merchant/staff?tab=' + tab })
 }
 
+async function confirmAndVerifyPickupCode(code: string) {
+  try {
+    const preview = await previewMerchantPickupCode(code)
+    const isOffline = preview.requires_offline_payment_confirm || !preview.is_paid_online
+    const title = isOffline ? '尚未付款 · 请先现场收款' : '确认核销 · 已线上付款'
+    const lines = [
+      `核销码：${preview.pickup_code}`,
+      `提货点：${preview.pickup_point_name}`,
+      `取货人：${preview.recipient_name}（${preview.recipient_phone}）`,
+      `商品：${preview.items_summary}`,
+      isOffline ? `应收金额：¥${preview.total_amount}（未线上付款）` : `已付金额：¥${preview.total_amount}`,
+      preview.payment_notice,
+    ].filter(Boolean)
+    uni.showModal({
+      title,
+      content: lines.join('\n'),
+      confirmText: isOffline ? '已现场收款并交付' : '确认核销交付',
+      confirmColor: isOffline ? '#dc2626' : '#16a34a',
+      cancelText: '取消',
+      success: async modalRes => {
+        if (!modalRes.confirm) return
+        try {
+          const verified = await verifyMerchantPickupCode(preview.pickup_code, isOffline)
+          uni.showToast({
+            title: isOffline ? `已收款核销：${verified.pickup_code}` : `核销成功：${verified.pickup_code}`,
+            icon: 'success',
+            duration: 2400,
+          })
+          void load()
+        } catch (err) {
+          uni.showToast({ title: err instanceof Error ? err.message : '核销失败', icon: 'none', duration: 2800 })
+        }
+      },
+    })
+  } catch (err) {
+    uni.showToast({ title: err instanceof Error ? err.message : '核销码预检失败', icon: 'none', duration: 2600 })
+  }
+}
+
 function scanPickup() {
   // #ifdef MP-WEIXIN
   uni.scanCode({
     onlyFromCamera: false,
     scanType: ['qrCode'],
-    success: async res => {
+    success: res => {
       const code = String(res.result || '').trim().toUpperCase()
       if (!code.startsWith('ZT-')) {
         uni.showToast({ title: '请扫描自提核销二维码（ZT-开头）', icon: 'none' })
         return
       }
-      try {
-        const verified = await verifyMerchantPickupCode(code)
-        uni.showToast({ title: `核销成功：${verified.pickup_code}`, icon: 'success', duration: 2200 })
-        void load()
-      } catch (err) {
-        uni.showToast({ title: err instanceof Error ? err.message : '核销失败', icon: 'none', duration: 2600 })
-      }
+      void confirmAndVerifyPickupCode(code)
     },
   })
   // #endif

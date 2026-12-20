@@ -20,7 +20,7 @@ from app.models.phase6_p2 import (
     PickupReservation,
 )
 from app.models.product_batch import PackedBatch, ProductBatch, ProductBatchEvent
-from app.models.product_review_event import ProductReviewEvent
+from app.models.product_review_event import ProductQuickPriceLog, ProductReviewEvent
 from app.models.store import Store
 from app.models.storefront_cms import StorefrontBanner, StorefrontConfig
 from app.models.user import User

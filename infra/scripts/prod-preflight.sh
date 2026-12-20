@@ -109,7 +109,7 @@ else
 fi
 
 # 4. Production safety flags
-for flag in CONSUMER_DEV_AUTH_ENABLED WALLET_DEMO_TOPUP_ENABLED AFFILIATE_MANUAL_PAYOUT_ENABLED AFFILIATE_SANDBOX_PAYOUT_ENABLED; do
+for flag in CONSUMER_DEV_AUTH_ENABLED WALLET_DEMO_TOPUP_ENABLED SOCIAL_GIFT_ENABLED AFFILIATE_MANUAL_PAYOUT_ENABLED AFFILIATE_SANDBOX_PAYOUT_ENABLED; do
   val=$(get_env "$flag" | tr '[:upper:]' '[:lower:]')
   if [[ "$val" == "true" || "$val" == "1" ]]; then
     fail "生产安全红线违规：${flag} 必须为 false（当前：${val}）"
@@ -118,12 +118,12 @@ for flag in CONSUMER_DEV_AUTH_ENABLED WALLET_DEMO_TOPUP_ENABLED AFFILIATE_MANUAL
   fi
 done
 
-# 5. Private membership gate
+# 5. Private membership gate (must be explicitly enabled in production)
 GATE=$(get_env PRIVATE_MEMBERSHIP_GATE_ENABLED | tr '[:upper:]' '[:lower:]')
-if [[ "$GATE" == "false" || "$GATE" == "0" ]]; then
-  warn "PRIVATE_MEMBERSHIP_GATE_ENABLED=false（私域会员邀请门禁已关闭，确认是否符合业务预期）"
+if [[ "$GATE" == "true" || "$GATE" == "1" ]]; then
+  pass "私域会员推荐邀请门禁已显式开启（PRIVATE_MEMBERSHIP_GATE_ENABLED=${GATE}）"
 else
-  pass "私域会员推荐邀请门禁已开启"
+  fail "生产安全红线违规：PRIVATE_MEMBERSHIP_GATE_ENABLED 必须显式设为 true（当前：${GATE:-未配置}），禁止以关闭或默认状态上线"
 fi
 
 # 6. Object storage

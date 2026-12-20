@@ -422,7 +422,7 @@ def decide_application(application_id: uuid.UUID, payload: ReviewDecisionIn, db:
         add_consumer_message(db, user_id=merchant.owner_user_id, event_key=f"onboarding:{application.id}:{payload.decision}",
                              category="system", title="商家资质审核结果",
                              body="资质审核已通过，已为您初始化草稿店铺，等待平台完成正式开通。" if approved else "资质审核未通过，请查看审核意见并按提示补充材料。",
-                             target="/pages/support/onboarding")
+                             target="/pages/merchant/onboarding")
     db.commit()
     db.refresh(application)
     return _dto(db, application)
@@ -463,7 +463,7 @@ def activate_onboarded_merchant(
             category="system",
             title="商家账号已开通",
             body="您的入驻商家账号已完成开通，可登录商家端完善店铺资料并上架商品。",
-            target="/pages/support/onboarding",
+            target="/pages/merchant/onboarding",
         )
     db.commit()
     return {

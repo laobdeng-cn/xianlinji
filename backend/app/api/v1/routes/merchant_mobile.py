@@ -29,6 +29,7 @@ from app.core.security import (
     create_access_token,
     get_current_merchant,
     hash_password,
+    merchant_role_capabilities,
     require_merchant_roles,
     verify_password,
 )
@@ -37,10 +38,10 @@ from app.models.after_sales import AfterSaleRequest
 from app.models.inventory_movement import InventoryMovement
 from app.models.live import LiveSession
 from app.models.merchant import Merchant, MerchantStaffBinding
-from app.models.order import ConsumerOrder, MerchantOrder
+from app.models.order import ConsumerOrder, MerchantOrder, OrderItem
 from app.models.phase6_p2 import PickupPoint, PickupReservation
 from app.models.product import Product, ProductSpec
-from app.models.product_review_event import ProductReviewEvent
+from app.models.product_review_event import ProductQuickPriceLog, ProductReviewEvent
 from app.models.store import Store
 from app.models.user import User
 from app.schemas.merchant import MerchantProductOut
@@ -58,29 +59,29 @@ _MAX_QUICK_PRICE_INCREASE_RATIO = Decimal("1.20")
 _QUICK_PRICE_WINDOW_SECONDS = 86_400
 
 
-def _check_quick_price_cap(entity_key: str, current_price: Decimal, next_price: Decimal, label: str) -> None:
-    """Block single or compounded >20% price hikes within a 24-hour rolling window."""
+def _check_quick_price_cap(
+    db: Session,
+    entity_key: str,
+    current_price: Decimal,
+    next_price: Decimal,
+    label: str,
+) -> None:
+    """Block single or compounded >20% price hikes within any persistent rolling 24-hour window."""
     if next_price <= current_price:
         return
-    base_price = current_price
-    redis_key = f"xianlinji:quick_price_base:{entity_key}"
-    try:
-        stored = redis_client.get(redis_key)
-        if stored is not None:
-            parsed = Decimal(stored.decode("utf-8") if isinstance(stored, bytes) else str(stored))
-            if parsed > 0:
-                base_price = min(base_price, parsed)
-    except (RedisError, Exception):
-        pass
+    window_start = datetime.now(timezone.utc) - timedelta(seconds=_QUICK_PRICE_WINDOW_SECONDS)
+    min_prior = db.scalar(
+        select(func.min(ProductQuickPriceLog.price_before)).where(
+            ProductQuickPriceLog.target_key == entity_key,
+            ProductQuickPriceLog.created_at >= window_start,
+        )
+    )
+    base_price = min(current_price, min_prior) if (min_prior is not None and min_prior > 0) else current_price
     if next_price > (base_price * _MAX_QUICK_PRICE_INCREASE_RATIO):
         raise HTTPException(
             409,
-            f"{label}24 小时内累计涨价超过 20%（基线 ¥{base_price} -> 新 ¥{next_price}），请在 PC 完整编辑并重新提交审核",
+            f"{label}近 24 小时内累计涨价超过 20%（基线 ¥{base_price} -> 新 ¥{next_price}），请在 PC 完整编辑并重新提交审核",
         )
-    try:
-        redis_client.set(redis_key, str(base_price), ex=_QUICK_PRICE_WINDOW_SECONDS, nx=True)
-    except RedisError:
-        pass
 
 
 def _bind_attempt_key(email: str, remote_ip: str) -> str:
@@ -377,23 +378,25 @@ def merchant_mobile_overview(db: Db, auth: MerchantAuth, response: Response):
         ).where(Product.store_id.in_(store_ids), Product.deleted_at.is_(None))
     ).one()
 
+    caps = merchant_role_capabilities(auth.role)
     return {
         "merchant_id": str(auth.merchant.id),
         "business_name": auth.merchant.business_name,
         "qualification_status": auth.merchant.qualification_status,
         "role": auth.role,
+        "capabilities": caps,
         "stores": [{"id": str(s.id), "name": s.name, "status": s.status} for s in stores],
         "kpis": {
-            "today_paid_orders": int(today_count or 0),
-            "today_gmv_yuan": f"{Decimal(today_gmv or 0):.2f}",
-            "ready_to_ship": int(ready_to_ship),
-            "pending_pickup": int(pending_pickup),
-            "after_sale_requested": int(after_sale_requested),
-            "low_stock_products": int(low_stock_products or 0),
-            "on_sale_products": int(on_sale_products or 0),
-            "total_products": int(total_products or 0),
+            "today_paid_orders": int(today_count or 0) if caps["view_analytics"] else 0,
+            "today_gmv_yuan": f"{Decimal(today_gmv or 0):.2f}" if caps["view_analytics"] else "0.00",
+            "ready_to_ship": int(ready_to_ship) if caps["view_orders"] else 0,
+            "pending_pickup": int(pending_pickup) if caps["verify_pickup"] else 0,
+            "after_sale_requested": int(after_sale_requested) if caps["review_after_sales"] else 0,
+            "low_stock_products": int(low_stock_products or 0) if caps["manage_products"] else 0,
+            "on_sale_products": int(on_sale_products or 0) if caps["manage_products"] else 0,
+            "total_products": int(total_products or 0) if caps["manage_products"] else 0,
         },
-        "active_live_session": active_live_session,
+        "active_live_session": active_live_session if caps["manage_live"] else None,
     }
 
 
@@ -459,11 +462,22 @@ def quick_update_product(product_id: uuid.UUID, payload: ProductQuickUpdateIn, d
                 raise HTTPException(404, "商品规格不存在")
             if patch.price is not None and patch.price != spec.price:
                 if product.review_status == "approved":
-                    _check_quick_price_cap(f"spec:{spec.id}", spec.price, patch.price, f"规格【{spec.label}】")
-                audit_notes.append(f"规格{spec.label}改价 ¥{spec.price}→¥{patch.price}")
+                    _check_quick_price_cap(db, f"spec:{spec.id}", spec.price, patch.price, f"规格【{spec.label}】")
+                old_spec_price = spec.price
+                audit_notes.append(f"规格{spec.label}改价 ¥{old_spec_price}→¥{patch.price}")
                 spec.price = patch.price
                 if spec.list_price is not None and spec.list_price < spec.price:
                     spec.list_price = spec.price
+                db.add(
+                    ProductQuickPriceLog(
+                        target_key=f"spec:{spec.id}",
+                        product_id=product.id,
+                        spec_id=spec.id,
+                        actor_user_id=auth.user.id,
+                        price_before=old_spec_price,
+                        price_after=patch.price,
+                    )
+                )
             if patch.stock_delta is not None:
                 if patch.expected_stock_quantity is not None and spec.stock_quantity != patch.expected_stock_quantity:
                     raise HTTPException(
@@ -512,11 +526,22 @@ def quick_update_product(product_id: uuid.UUID, payload: ProductQuickUpdateIn, d
             raise HTTPException(409, "该商品已启用多规格，请按具体规格调整售价与库存")
         if payload.price is not None and payload.price != product.price:
             if product.review_status == "approved":
-                _check_quick_price_cap(f"prod:{product.id}", product.price, payload.price, "商品")
-            audit_notes.append(f"改价 ¥{product.price}→¥{payload.price}")
+                _check_quick_price_cap(db, f"prod:{product.id}", product.price, payload.price, "商品")
+            old_prod_price = product.price
+            audit_notes.append(f"改价 ¥{old_prod_price}→¥{payload.price}")
             product.price = payload.price
             if product.list_price is not None and product.list_price < product.price:
                 product.list_price = product.price
+            db.add(
+                ProductQuickPriceLog(
+                    target_key=f"prod:{product.id}",
+                    product_id=product.id,
+                    spec_id=None,
+                    actor_user_id=auth.user.id,
+                    price_before=old_prod_price,
+                    price_after=payload.price,
+                )
+            )
         if payload.list_price is not None:
             if payload.list_price < product.price:
                 raise HTTPException(422, "划线价不能低于销售价")
@@ -603,14 +628,91 @@ def quick_update_product(product_id: uuid.UUID, payload: ProductQuickUpdateIn, d
     return product
 
 
-class MerchantScanPickupIn(BaseModel):
+class MerchantPreviewPickupIn(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     pickup_code: str = Field(min_length=4, max_length=24)
 
 
+class MerchantScanPickupIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    pickup_code: str = Field(min_length=4, max_length=24)
+    confirm_offline_payment: bool = False
+
+
+@router.post("/merchant/pickup/preview-code")
+def merchant_preview_pickup_by_code(payload: MerchantPreviewPickupIn, db: Db, auth: MerchantAuth):
+    """Read-only step 1 of pickup verification: inspect payment state & items before completing handoff."""
+    require_merchant_roles(auth, "owner", "verifier")
+    code = payload.pickup_code.strip().upper()
+    store_ids = set(db.scalars(select(Store.id).where(Store.merchant_id == auth.merchant.id)).all())
+    if not store_ids:
+        raise HTTPException(404, "当前商家暂无门店")
+
+    order = db.scalar(select(ConsumerOrder).where(ConsumerOrder.pickup_code == code))
+    if order is not None:
+        children = db.scalars(
+            select(MerchantOrder).where(
+                MerchantOrder.consumer_order_id == order.id,
+                MerchantOrder.store_id.in_(store_ids),
+            )
+        ).all()
+        if not children:
+            raise HTTPException(404, f"未找到自提核销码 {code} 对应的订单或预约记录")
+        if order.status != "paid":
+            raise HTTPException(409, "该自提订单尚未完成付款，无法核销提货")
+        if order.pickup_verified_at is not None or all(c.status == "completed" for c in children):
+            raise HTTPException(409, f"核销码 {code} 已完成提货核销，请勿重复核销")
+        child_ids = [c.id for c in children]
+        lines = db.scalars(select(OrderItem).where(OrderItem.merchant_order_id.in_(child_ids))).all()
+        items_summary = "、".join(f"{ln.product_name_snapshot}×{ln.quantity}" for ln in lines[:5])
+        if len(lines) > 5:
+            items_summary += f" 等 {len(lines)} 项"
+        return {
+            "kind": "order",
+            "order_id": str(order.id),
+            "pickup_code": order.pickup_code,
+            "status": order.status,
+            "is_paid_online": True,
+            "requires_offline_payment_confirm": False,
+            "pickup_point_name": order.pickup_point_name_snapshot or "本地自提点",
+            "recipient_name": order.recipient_name,
+            "recipient_phone": order.recipient_phone,
+            "total_amount": f"{order.total_amount:.2f}",
+            "items_summary": items_summary or "自提订单商品",
+            "payment_notice": "该单已完成线上实付，核对商品数量后可直接交付。",
+        }
+
+    res = db.scalar(
+        select(PickupReservation)
+        .join(PickupPoint, PickupPoint.id == PickupReservation.pickup_point_id)
+        .where(PickupReservation.pickup_code == code, PickupPoint.store_id.in_(store_ids))
+    )
+    if res is None:
+        raise HTTPException(404, f"未找到自提核销码 {code} 对应的订单或预约记录")
+    if res.status != "reserved":
+        raise HTTPException(409, f"预约核销码 {code} 当前状态不可核销（{res.status}）")
+    point = db.get(PickupPoint, res.pickup_point_id)
+    prod = db.get(Product, res.product_id)
+    amount_str = f"{res.total_cents / 100:.2f}"
+    return {
+        "kind": "reservation",
+        "reservation_id": str(res.id),
+        "pickup_code": res.pickup_code,
+        "status": res.status,
+        "is_paid_online": False,
+        "requires_offline_payment_confirm": True,
+        "pickup_point_name": point.name if point else "本地自提点",
+        "recipient_name": res.contact_name,
+        "recipient_phone": res.contact_phone,
+        "total_amount": amount_str,
+        "items_summary": f"{prod.name if prod else '预约商品'}×{res.quantity}",
+        "payment_notice": f"该单为线下预约自提（未线上付款），请先现场收取 ¥{amount_str} 后再确认交付！",
+    }
+
+
 @router.post("/merchant/pickup/verify-code")
 def merchant_verify_pickup_by_code(payload: MerchantScanPickupIn, db: Db, auth: MerchantAuth):
-    """Scan or type a consumer's ZT-XXXXXX pickup code (paid order OR offline reservation) for this merchant's stores."""
+    """Step 2 of pickup verification: complete handoff; offline reservations REQUIRE confirm_offline_payment=True."""
     require_merchant_roles(auth, "owner", "verifier")
     code = payload.pickup_code.strip().upper()
     store_ids = set(db.scalars(select(Store.id).where(Store.merchant_id == auth.merchant.id)).all())
@@ -631,6 +733,11 @@ def merchant_verify_pickup_by_code(payload: MerchantScanPickupIn, db: Db, auth: 
         raise HTTPException(404, f"未找到自提核销码 {code} 对应的订单或预约记录")
     if res.status != "reserved":
         raise HTTPException(409, f"预约核销码 {code} 当前状态不可核销（{res.status}）")
+    if not payload.confirm_offline_payment:
+        raise HTTPException(
+            409,
+            f"该单为线下预约自提单（未线上付款），应收 ¥{res.total_cents / 100:.2f}，请先核对现场收款并二次确认后再完成核销",
+        )
     point = db.get(PickupPoint, res.pickup_point_id)
     now = datetime.now(timezone.utc)
     res.status = "picked_up"
@@ -646,5 +753,6 @@ def merchant_verify_pickup_by_code(payload: MerchantScanPickupIn, db: Db, auth: 
         "total_amount": f"{res.total_cents / 100:.2f}",
         "verified_at": now.isoformat(),
         "completed_store_count": 1,
-        "payment_notice": "该单为线下预约自提单（未线上付款），请现场核对收款后再交付商品",
+        "offline_payment_confirmed": True,
+        "payment_notice": "该单为线下预约自提单（未线上付款），已确认现场收款并完成交付",
     }

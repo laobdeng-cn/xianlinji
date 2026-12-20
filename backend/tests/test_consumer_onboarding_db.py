@@ -78,7 +78,7 @@ def test_consumer_qualification_uses_shared_review_and_private_evidence(monkeypa
     record = client.get(base, headers=buyer).json()["applications"][0]
     assert record["status"] == "rejected" and record["review_note"] == "请补充有效的证明"
     inbox = client.get("/api/v1/consumer/inbox", headers=buyer).json()["items"]
-    assert len(inbox) == 1 and inbox[0]["target"] == "/pages/support/onboarding"
+    assert len(inbox) == 1 and inbox[0]["target"] == "/pages/merchant/onboarding"
     assert client.get("/api/v1/consumer/inbox", headers=other).json()["items"] == []
 
     repeat = client.post(base, json=payload, headers=buyer)

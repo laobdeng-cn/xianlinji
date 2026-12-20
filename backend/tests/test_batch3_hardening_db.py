@@ -134,7 +134,7 @@ def test_batch3_coupon_gate_reservation_restore_merchant_scan_quick_cap_and_mute
             assert db.get(ProductSpec, spec_id).stock_quantity == 8
             assert db.get(Product, prod_spec_id).stock_quantity == 8
 
-        # 3. Merchant mobile scan verifies PickupReservation code and returns payment_notice
+        # 3. Merchant mobile scan requires two-step confirmation for PickupReservation (409 without confirm, 200 with confirm)
         r_res2 = client.post(
             "/api/v1/consumer/pickup-reservations",
             headers=member_h,
@@ -142,7 +142,13 @@ def test_batch3_coupon_gate_reservation_restore_merchant_scan_quick_cap_and_mute
         )
         assert r_res2.status_code == 201
         code = r_res2.json()["pickup_code"]
-        r_scan = client.post("/api/v1/merchant/pickup/verify-code", headers=owner_h, json={"pickup_code": code})
+        r_scan_unconfirmed = client.post("/api/v1/merchant/pickup/verify-code", headers=owner_h, json={"pickup_code": code})
+        assert r_scan_unconfirmed.status_code == 409, r_scan_unconfirmed.text
+        r_scan = client.post(
+            "/api/v1/merchant/pickup/verify-code",
+            headers=owner_h,
+            json={"pickup_code": code, "confirm_offline_payment": True},
+        )
         assert r_scan.status_code == 200, r_scan.text
         assert r_scan.json()["kind"] == "reservation"
         assert "未线上付款" in r_scan.json()["payment_notice"]

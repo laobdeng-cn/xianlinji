@@ -293,6 +293,7 @@ def extend_receipt(child_id: uuid.UUID, db: Db, buyer: Buyer):
 
 @merchant_router.get("/orders/{child_id}/logistics")
 def merchant_logistics(child_id: uuid.UUID, db: Db, auth: MerchantAuth):
+    require_merchant_roles(auth, "owner", "verifier")
     owned_by_merchant(db, auth.merchant.id, child_id)
     return tracking_view(db, child_id)
 
@@ -334,6 +335,7 @@ def record_progress(child_id: uuid.UUID, payload: DeliveryProgressIn, db: Db, au
 
 @merchant_router.get("/after-sales")
 def merchant_after_sales(db: Db, auth: MerchantAuth, limit: int = Query(default=30, ge=1, le=100), offset: int = Query(default=0, ge=0)):
+    require_merchant_roles(auth, "owner", "verifier")
     stmt = select(AfterSaleRequest).join(MerchantOrder, MerchantOrder.id == AfterSaleRequest.merchant_order_id).join(
         Store, Store.id == MerchantOrder.store_id,
     ).where(Store.merchant_id == auth.merchant.id)

@@ -82,7 +82,7 @@
 
         <view class="ord-foot">
           <text class="ord-total">申请金额 ¥{{ yuan(as.requested_amount) }}</text>
-          <view class="ord-actions">
+          <view v-if="canReviewAfterSales" class="ord-actions">
             <template v-if="as.status === 'requested'">
               <button class="act-btn outline" :disabled="busyId === as.id" @tap="openReviewSheet(as, 'rejected')">
                 驳回
@@ -108,6 +108,7 @@
               </button>
             </template>
           </view>
+          <text v-else class="role-readonly-tip">仅店主可审核售后 · 当前角色仅查看履约提醒</text>
         </view>
       </view>
     </view>
@@ -294,9 +295,11 @@ import {
   clearMerchantSession,
   fetchMerchantAfterSales,
   fetchMerchantOrders,
+  fetchMerchantOverview,
   hasMerchantSession,
   merchantAfterSaleReturnAction,
   MerchantApiError,
+  previewMerchantPickupCode,
   reviewMerchantAfterSale,
   shipMerchantOrder,
   verifyMerchantPickupCode,
@@ -317,6 +320,7 @@ const carrierPresets = ['顺丰冷链', '京东快递', '中通快递', '圆通�
 const activeStatus = ref('all')
 const loading = ref(false)
 const busyId = ref('')
+const canReviewAfterSales = ref(false)
 const orders = ref<MerchantOrderRow[]>([])
 const afterSales = ref<MerchantAfterSaleTicket[]>([])
 
@@ -385,6 +389,10 @@ async function load() {
   }
   loading.value = true
   try {
+    const ov = await fetchMerchantOverview().catch(() => null)
+    if (ov) {
+      canReviewAfterSales.value = Boolean(ov.capabilities?.review_after_sales ?? ov.role === 'owner')
+    }
     if (activeStatus.value === 'after_sale_requested') {
       const res = await fetchMerchantAfterSales(40, 0)
       afterSales.value = res.items
@@ -419,9 +427,35 @@ async function doVerify(code: string) {
   verifyMsg.value = ''
   verifyErr.value = ''
   try {
-    const res = await verifyMerchantPickupCode(cleaned)
+    const preview = await previewMerchantPickupCode(cleaned)
+    const isOffline = preview.requires_offline_payment_confirm || !preview.is_paid_online
+    const confirmed = await new Promise<boolean>(resolve => {
+      const lines = [
+        `核销码：${preview.pickup_code}`,
+        `提货点：${preview.pickup_point_name}`,
+        `取货人：${preview.recipient_name}（${preview.recipient_phone}）`,
+        `商品：${preview.items_summary}`,
+        isOffline ? `应收金额：¥${preview.total_amount}（未线上付款）` : `已付金额：¥${preview.total_amount}`,
+        preview.payment_notice,
+      ].filter(Boolean)
+      uni.showModal({
+        title: isOffline ? '尚未付款 · 请先现场收款' : '确认核销 · 已线上付款',
+        content: lines.join('\n'),
+        confirmText: isOffline ? '已现场收款并交付' : '确认核销交付',
+        confirmColor: isOffline ? '#dc2626' : '#16a34a',
+        cancelText: '取消',
+        success: res => resolve(Boolean(res.confirm)),
+        fail: () => resolve(false),
+      })
+    })
+    if (!confirmed) {
+      return
+    }
+    const res = await verifyMerchantPickupCode(preview.pickup_code, isOffline)
     pickupCodeInput.value = ''
-    verifyMsg.value = `核销成功：${res.pickup_code}（${res.recipient_name} · ¥${res.total_amount}）`
+    verifyMsg.value = isOffline
+      ? `已确认现场收款并核销：${res.pickup_code}（${res.recipient_name} · 应收 ¥${res.total_amount}）`
+      : `核销成功：${res.pickup_code}（${res.recipient_name} · 已付 ¥${res.total_amount}）`
     uni.showToast({ title: '核销完成', icon: 'success' })
     await load()
   } catch (err) {
@@ -1044,5 +1078,9 @@ onPullDownRefresh(async () => {
   color: #ffffff;
   font-size: 15px;
   font-weight: 700;
+}
+.role-readonly-tip {
+  font-size: 11.5px;
+  color: #71717a;
 }
 </style>

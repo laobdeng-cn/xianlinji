@@ -486,6 +486,8 @@ def create_product_spec(product_id: uuid.UUID, payload: ProductSpecCreateIn, db:
         db.rollback()
         raise HTTPException(status_code=409, detail="该商品下已存在相同规格 SKU 编码") from exc
     _sync_product_from_specs(db, product)
+    if product.review_status == "approved":
+        _invalidate_approval(db, product, auth.user.id, f"商家新增了已审核商品规格（{spec.label}）")
     db.commit()
     db.refresh(spec)
     return spec
@@ -515,20 +517,23 @@ def update_product_spec(
     next_list_price = updates.get("list_price", spec.list_price)
     if next_list_price is not None and next_list_price < next_price:
         raise HTTPException(status_code=422, detail="划线价不能低于销售价")
-    price_changed = "price" in updates and updates["price"] != spec.price
+    major_fields = ("label", "sku", "unit", "price", "is_active")
+    major_changed = any(key in updates and updates[key] != getattr(spec, key) for key in major_fields)
     if updates.get("is_default"):
         for existing in db.scalars(select(ProductSpec).where(ProductSpec.product_id == product.id, ProductSpec.id != spec.id)):
             existing.is_default = False
     for key, value in updates.items():
         setattr(spec, key, value)
-    if price_changed and product.review_status == "approved":
-        _invalidate_approval(db, product, auth.user.id, "商家修改了已审核商品规格售价")
+    if major_changed and product.review_status == "approved":
+        _invalidate_approval(db, product, auth.user.id, f"商家变更了已审核商品规格关键信息（{spec.label}）")
     try:
         db.flush()
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="该商品下已存在相同规格 SKU 编码") from exc
     _sync_product_from_specs(db, product)
+    if product.review_status == "approved":
+        _invalidate_approval(db, product, auth.user.id, f"商家新增了已审核商品规格（{spec.label}）")
     db.commit()
     db.refresh(spec)
     return spec
@@ -547,7 +552,10 @@ def delete_product_spec(product_id: uuid.UUID, spec_id: uuid.UUID, db: DbSession
     )
     if spec is None:
         raise HTTPException(status_code=404, detail="商品规格不存在")
+    deleted_label = spec.label
     db.delete(spec)
     db.flush()
     _sync_product_from_specs(db, product)
+    if product.review_status == "approved":
+        _invalidate_approval(db, product, auth.user.id, f"商家删除了已审核商品规格（{deleted_label}）")
     db.commit()

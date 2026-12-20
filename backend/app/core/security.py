@@ -175,6 +175,24 @@ def client_ip(request: Request) -> str:
     return peer
 
 
+def merchant_role_capabilities(role: str) -> dict[str, bool]:
+    """Return canonical least-privilege capabilities for owner / host / verifier workspace roles."""
+    is_owner = role == "owner"
+    is_host = role == "host"
+    is_verifier = role == "verifier"
+    return {
+        "manage_products": is_owner or is_host,
+        "manage_live": is_owner or is_host,
+        "verify_pickup": is_owner or is_verifier,
+        "ship_orders": is_owner or is_verifier,
+        "view_orders": is_owner or is_verifier,
+        "review_after_sales": is_owner,
+        "view_buyer_pii": is_owner or is_verifier,
+        "view_analytics": is_owner,
+        "manage_staff": is_owner,
+    }
+
+
 def require_merchant_roles(auth: MerchantIdentity, *allowed: str) -> None:
     """Enforce role-based access control across owner / host / verifier workspace roles."""
     if auth.role not in allowed:

@@ -58,6 +58,7 @@ def detail(
     *,
     history_limit: int = 10,
     product_image_map: dict[uuid.UUID, str | None] | None = None,
+    role: str = "owner",
 ):
     lines = db.scalars(select(OrderItem).where(OrderItem.merchant_order_id == row.id)).all()
     if product_image_map is None:
@@ -80,7 +81,7 @@ def detail(
         "id": row.id, "consumer_order_id": row.consumer_order_id,
         "store_id": row.store_id, "store_name": row.store_name_snapshot,
         "status": row.status, "subtotal_amount": row.subtotal_amount,
-        **({"reconciliation": reconcile_shop_order(db, parent, row, lines)} if history_limit != 1 else {}),
+        **({"reconciliation": reconcile_shop_order(db, parent, row, lines)} if (history_limit != 1 and role == "owner") else {}),
         "delivery_fee": row.delivery_fee, "charge_amount": row.charge_amount,
         "delivery_slot": DeliveryWindowOut.model_validate(row.delivery_slot) if row.delivery_slot else None,
         "created_at": row.created_at,
@@ -113,7 +114,7 @@ def detail(
             "name": parent.recipient_name, "phone": parent.recipient_phone,
             "address": " ".join([parent.province,parent.city,parent.district,parent.address_detail]),
             "buyer_note": parent.buyer_note,
-        } if paid else None),
+        } if (paid and role in ("owner", "verifier")) else None),
         "items": [{"id": item.id, "product_id": item.product_id, "name": item.product_name_snapshot,
                    "image_url": product_image_map.get(item.product_id),
                    "quantity": item.quantity, "unit": item.unit_snapshot,
@@ -129,6 +130,7 @@ def detail(
 def list_orders(db: Db, auth: Auth, limit: int = Query(default=20, ge=1, le=100),
                 offset: int = Query(default=0, ge=0), status: OrderFilter | None = None,
                 q: str | None = Query(default=None, max_length=80), live_session_id: uuid.UUID | None = None):
+    require_merchant_roles(auth, "owner", "verifier")
     filters = [Store.merchant_id == auth.merchant.id]
     live_filter = None
     if live_session_id is not None:
@@ -175,18 +177,20 @@ def list_orders(db: Db, auth: Auth, limit: int = Query(default=20, ge=1, le=100)
                 .distinct()
             ).all()
         )
-    return {"items": [detail(db, row, history_limit=1, product_image_map=product_image_map) for row in rows], "total": summary[status or "all"],
+    return {"items": [detail(db, row, history_limit=1, product_image_map=product_image_map, role=auth.role) for row in rows], "total": summary[status or "all"],
             "status_counts": dict(summary), "limit": limit, "offset": offset, "live_filter": live_filter}
 
 
 @router.get("/{merchant_order_id}")
 def get_order(merchant_order_id: uuid.UUID, db: Db, auth: Auth):
-    return detail(db, authorized_order(db, auth, merchant_order_id))
+    require_merchant_roles(auth, "owner", "verifier")
+    return detail(db, authorized_order(db, auth, merchant_order_id), role=auth.role)
 
 
 @router.get("/{merchant_order_id}/after-sales")
 def order_after_sales(merchant_order_id: uuid.UUID, db: Db, auth: Auth,
                       limit: int = Query(20, ge=1, le=50), offset: int = Query(0, ge=0)):
+    require_merchant_roles(auth, "owner", "verifier")
     row = authorized_order(db, auth, merchant_order_id)
     return {"items": after_sale_history(db, row.id, limit=limit, offset=offset),
             "total": after_sale_count(db, row.id)}
