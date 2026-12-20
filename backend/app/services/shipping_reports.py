@@ -2,6 +2,7 @@
 
 from collections import Counter
 from datetime import datetime, timezone
+from decimal import Decimal
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -42,9 +43,19 @@ def ensure_reportable_payment(db: Session, order_id: UUID) -> None:
     ensure_reportable_checkout(total, local)
 
 
+def has_wechat_cash_payment(order: ConsumerOrder | None) -> bool:
+    """True only when an order actually settled a positive cash portion through WeChat Pay."""
+    if order is None or order.status != "paid" or not order.wx_transaction_id:
+        return False
+    total_cents = int((order.total_amount * Decimal("100")).quantize(Decimal("1")))
+    return total_cents > int(order.wallet_applied_cents or 0)
+
+
 def enqueue_shipping_report(db: Session, parent: ConsumerOrder) -> None:
-    """Called in the shipment transaction with the parent row already locked."""
+    """Called in the shipment/refund transaction with the parent row already locked."""
     if not get_settings().wechat_shipping_enabled:
+        return
+    if not has_wechat_cash_payment(parent):
         return
     db.flush()
     if db.get(WechatShippingReport, parent.id) is None and dispatched_children(db, parent.id):
@@ -70,7 +81,9 @@ def sync_view(db: Session, parent: ConsumerOrder | None) -> dict:
     if report is not None:
         return {"status": report.status, "synced_at": report.synced_at}
     enabled = get_settings().wechat_shipping_enabled
-    return {"status": "waiting" if enabled and parent and parent.status == "paid" else "disabled",
+    if enabled and parent and parent.status == "paid" and not has_wechat_cash_payment(parent):
+        return {"status": "not_applicable", "synced_at": None}
+    return {"status": "waiting" if enabled and has_wechat_cash_payment(parent) else "disabled",
             "synced_at": None}
 
 
@@ -83,7 +96,7 @@ def report_payload(db: Session, order_id: UUID) -> dict:
     order = db.get(ConsumerOrder, order_id)
     user = db.get(User, order.user_id) if order else None
     openid = user.wechat_openid if user else None
-    if (not order or order.status != "paid" or not order.wx_transaction_id or not order.paid_at
+    if (not order or not has_wechat_cash_payment(order) or not order.paid_at
             or not order.payment_initiated_at or not openid or openid.startswith("dev:")):
         raise WechatShippingError("payment_identity_missing")
     children = dispatched_children(db, order_id)

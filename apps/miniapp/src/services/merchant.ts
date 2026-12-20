@@ -690,10 +690,10 @@ export function unmuteMerchantLiveViewer(sessionId: string, userId: string) {
 
 // --- Phase M2: Mobile After-Sale Review APIs ---
 
-export function fetchMerchantAfterSales(limit = 30, offset = 0) {
+export function fetchMerchantAfterSales(limit = 30, offset = 0, status: 'all' | 'open' = 'all') {
   return merchantRequest<MerchantPage<MerchantAfterSaleTicket>>(
     'GET',
-    `/api/v1/merchant/after-sales?limit=${limit}&offset=${offset}`,
+    `/api/v1/merchant/after-sales?status=${status}&limit=${limit}&offset=${offset}`,
   )
 }
 

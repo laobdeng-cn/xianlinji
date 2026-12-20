@@ -73,7 +73,7 @@
           <text class="section-refresh" @tap="load">刷新 ›</text>
         </view>
         <view class="kpi-grid">
-          <button v-if="overview.role !== 'host'" class="kpi-tile" @tap="openOrders('awaiting_fulfillment')">
+          <button v-if="overview.role !== 'host'" class="kpi-tile" @tap="openOrders('pending_pickup')">
             <text class="kpi-num" :class="{ hot: overview.kpis.pending_pickup > 0 }">{{ overview.kpis.pending_pickup }}</text>
             <text class="kpi-label">待核销自提</text>
           </button>
@@ -271,7 +271,7 @@ function scanPickup() {
   })
   // #endif
   // #ifndef MP-WEIXIN
-  uni.navigateTo({ url: '/pages/merchant/orders?status=awaiting_fulfillment&focus=verify' })
+  uni.navigateTo({ url: '/pages/merchant/orders?status=pending_pickup&focus=verify' })
   // #endif
 }
 

@@ -26,6 +26,7 @@ from app.services.consumer_points import reconcile_refund_points
 from app.services.order_followup import after_sale_items, after_sale_snapshot
 from app.services.payment_flow import amount_cents
 from app.services.refund_flow import add_refund_event, apply_refund_evidence, refund_snapshot
+from app.services.shipping_reports import enqueue_shipping_report
 from app.services.wallet_checkout import (
     cash_payable_cents,
     restore_wallet_for_order_detailed,
@@ -227,6 +228,7 @@ def submit_refund(request_id: uuid.UUID, db: Db, admin: Admin):
         db.flush()
         reconcile_refund_points(db, parent, ticket)
         sale_message(db, parent, ticket, "settled", "储值退款已到账", f"已原路退回 ¥{ticket.requested_amount} 至您的储值钱包余额。")
+        enqueue_shipping_report(db, parent)
         db.commit()
         return {"refund": refund_snapshot(db, record), "note": "储值支付订单已原路退回至会员储值钱包余额"}
 

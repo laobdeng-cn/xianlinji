@@ -80,6 +80,14 @@
           </button>
         </view>
       </view>
+      <button
+        v-if="products.length < productTotal"
+        class="load-more-btn"
+        :disabled="loadingMore"
+        @tap="loadMore"
+      >
+        {{ loadingMore ? '加载中…' : `加载更多（已展示 ${products.length} / ${productTotal}）` }}
+      </button>
     </view>
 
     <!-- 快捷编辑弹窗 -->
@@ -169,8 +177,11 @@ const filterTabs: { key: FilterKey; label: string }[] = [
 const activeFilter = ref<FilterKey>('all')
 const keyword = ref('')
 const loading = ref(false)
+const loadingMore = ref(false)
 const busyId = ref('')
 const products = ref<MerchantProductItem[]>([])
+const productTotal = ref(0)
+const PRODUCT_PAGE_SIZE = 50
 
 const editing = ref<MerchantProductItem | null>(null)
 const loadingSpecs = ref(false)
@@ -219,8 +230,9 @@ async function load() {
     const statusParam = activeFilter.value === 'on_sale' || activeFilter.value === 'off_sale'
       ? activeFilter.value
       : undefined
-    const res = await fetchMerchantProducts({ status: statusParam, q: keyword.value, limit: 80 })
+    const res = await fetchMerchantProducts({ status: statusParam, q: keyword.value, limit: PRODUCT_PAGE_SIZE, offset: 0 })
     products.value = res.items
+    productTotal.value = res.total
   } catch (err) {
     if (err instanceof MerchantApiError && err.status === 401) {
       clearMerchantSession()
@@ -235,6 +247,28 @@ async function load() {
     uni.showToast({ title: err instanceof Error ? err.message : '加载商品失败', icon: 'none' })
   } finally {
     loading.value = false
+  }
+}
+
+async function loadMore() {
+  if (loading.value || loadingMore.value) return
+  loadingMore.value = true
+  try {
+    const statusParam = activeFilter.value === 'on_sale' || activeFilter.value === 'off_sale'
+      ? activeFilter.value
+      : undefined
+    const res = await fetchMerchantProducts({
+      status: statusParam,
+      q: keyword.value,
+      limit: PRODUCT_PAGE_SIZE,
+      offset: products.value.length,
+    })
+    products.value = [...products.value, ...res.items]
+    productTotal.value = res.total
+  } catch (err) {
+    uni.showToast({ title: err instanceof Error ? err.message : '加载更多失败', icon: 'none' })
+  } finally {
+    loadingMore.value = false
   }
 }
 
@@ -873,5 +907,17 @@ onPullDownRefresh(async () => {
 }
 .save-btn::after {
   border: 0;
+}
+.load-more-btn {
+  margin: 4px 0 12px;
+  width: 100%;
+  height: 40px;
+  line-height: 40px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid #e4e4e7;
+  color: #3f3f46;
+  font-size: 13px;
+  font-weight: 600;
 }
 </style>

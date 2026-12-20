@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     wallet_demo_topup_enabled: bool = False
     # Explicit opt-in for social gifting until real payment settlement is wired; MUST be false in production.
     social_gift_enabled: bool = False
+    # Explicit opt-in for new periodic subscription boxes until automated cycle fulfillment is wired.
+    subscription_box_enabled: bool = False
     consumer_sms_gateway_url: str | None = None
     consumer_sms_gateway_token: SecretStr | None = None
     consumer_onboarding_enabled: bool = False

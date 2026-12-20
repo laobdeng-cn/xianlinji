@@ -637,6 +637,12 @@ function applyWsMessage(raw: string) {
       isMuted.value = Boolean(s.muted)
       scrollChatBottom()
       void attachH5Video()
+    } else if (msg.type === 'access_revoked') {
+      closeRoomWs()
+      destroyHls()
+      memberLocked.value = true
+      streamOnline.value = false
+      uni.showToast({ title: String(msg.reason || '观看权限已变更，请重新验证会员资格'), icon: 'none', duration: 2800 })
     } else if (msg.type === 'viewer_count') {
       viewerCount.value = Number(msg.viewer_count || 0)
     } else if (msg.type === 'like') {

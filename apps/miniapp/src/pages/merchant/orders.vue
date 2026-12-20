@@ -111,6 +111,14 @@
           <text v-else class="role-readonly-tip">仅店主可审核售后 · 当前角色仅查看履约提醒</text>
         </view>
       </view>
+      <button
+        v-if="afterSales.length < afterSaleTotal"
+        class="load-more-btn"
+        :disabled="loadingMore"
+        @tap="loadMore"
+      >
+        {{ loadingMore ? '加载中…' : `加载更多（已展示 ${afterSales.length} / ${afterSaleTotal}）` }}
+      </button>
     </view>
 
     <!-- 常规订单列表 -->
@@ -189,6 +197,14 @@
           </view>
         </view>
       </view>
+      <button
+        v-if="orders.length < orderTotal"
+        class="load-more-btn"
+        :disabled="loadingMore"
+        @tap="loadMore"
+      >
+        {{ loadingMore ? '加载中…' : `加载更多（已展示 ${orders.length} / ${orderTotal}）` }}
+      </button>
     </view>
 
     <!-- 快递扫码 / 录单发货抽屉 -->
@@ -309,9 +325,9 @@ import {
 
 const statusTabs = [
   { key: 'all', label: '全部' },
-  { key: 'awaiting_fulfillment', label: '待履约' },
+  { key: 'pending_pickup', label: '待核销' },
   { key: 'ready_to_ship', label: '待发货' },
-  { key: 'after_sale_requested', label: '售后审核' },
+  { key: 'after_sale_requested', label: '待处理售后' },
   { key: 'completed', label: '已完成' },
 ]
 
@@ -319,10 +335,14 @@ const carrierPresets = ['顺丰冷链', '京东快递', '中通快递', '圆通�
 
 const activeStatus = ref('all')
 const loading = ref(false)
+const loadingMore = ref(false)
 const busyId = ref('')
 const canReviewAfterSales = ref(false)
 const orders = ref<MerchantOrderRow[]>([])
+const orderTotal = ref(0)
 const afterSales = ref<MerchantAfterSaleTicket[]>([])
+const afterSaleTotal = ref(0)
+const PAGE_SIZE = 30
 
 const pickupCodeInput = ref('')
 const verifying = ref(false)
@@ -394,11 +414,13 @@ async function load() {
       canReviewAfterSales.value = Boolean(ov.capabilities?.review_after_sales ?? ov.role === 'owner')
     }
     if (activeStatus.value === 'after_sale_requested') {
-      const res = await fetchMerchantAfterSales(40, 0)
+      const res = await fetchMerchantAfterSales(PAGE_SIZE, 0, 'open')
       afterSales.value = res.items
+      afterSaleTotal.value = res.total
     } else {
-      const res = await fetchMerchantOrders({ status: activeStatus.value, limit: 40 })
+      const res = await fetchMerchantOrders({ status: activeStatus.value, limit: PAGE_SIZE, offset: 0 })
       orders.value = res.items
+      orderTotal.value = res.total
     }
   } catch (err) {
     if (err instanceof MerchantApiError && err.status === 401) {
@@ -414,6 +436,26 @@ async function load() {
     uni.showToast({ title: err instanceof Error ? err.message : '加载订单失败', icon: 'none' })
   } finally {
     loading.value = false
+  }
+}
+
+async function loadMore() {
+  if (loading.value || loadingMore.value) return
+  loadingMore.value = true
+  try {
+    if (activeStatus.value === 'after_sale_requested') {
+      const res = await fetchMerchantAfterSales(PAGE_SIZE, afterSales.value.length, 'open')
+      afterSales.value = [...afterSales.value, ...res.items]
+      afterSaleTotal.value = res.total
+    } else {
+      const res = await fetchMerchantOrders({ status: activeStatus.value, limit: PAGE_SIZE, offset: orders.value.length })
+      orders.value = [...orders.value, ...res.items]
+      orderTotal.value = res.total
+    }
+  } catch (err) {
+    uni.showToast({ title: err instanceof Error ? err.message : '加载更多失败', icon: 'none' })
+  } finally {
+    loadingMore.value = false
   }
 }
 
@@ -1082,5 +1124,17 @@ onPullDownRefresh(async () => {
 .role-readonly-tip {
   font-size: 11.5px;
   color: #71717a;
+}
+.load-more-btn {
+  margin: 4px 0 12px;
+  width: 100%;
+  height: 40px;
+  line-height: 40px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid #e4e4e7;
+  color: #3f3f46;
+  font-size: 13px;
+  font-weight: 600;
 }
 </style>

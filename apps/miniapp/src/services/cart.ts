@@ -40,6 +40,10 @@ export const availabilityLabel: Record<Exclude<CartAvailability, 'available'>, s
   unchecked: '待核对库存',
 }
 
+export function cartLineKey(productId: string, specId?: string | null): string {
+  return specId ? `${productId}:${specId}` : productId
+}
+
 export function productStock(stock: number, quantity: number): ProductStock {
   if (stock <= 0) return 'sold-out'
   return quantity > Math.min(stock, MAX_PURCHASE_QUANTITY) ? 'insufficient' : 'available'
@@ -112,18 +116,19 @@ async function mergeGuest(access: string) {
   if (!stored?.lines?.length && !guestCart().length) return
   const owner = (await fetchMe()).id
   while (token() === access) {
-    const ids = new Set<string>()
+    const seenKeys = new Set<string>()
     const guests = guestCart().filter(line => {
-      if (!uuid.test(line.productId) || ids.has(line.productId)) return false
-      ids.add(line.productId)
+      const key = cartLineKey(line.productId, line.specId)
+      if (!uuid.test(line.productId) || seenKeys.has(key)) return false
+      seenKeys.add(key)
       return true
     })
     if (stored?.lines?.length && stored.id) {
       if (stored.owner !== owner) break
       await sendChange('merge', stored.lines, stored.id)
-      const merged = new Map(stored.lines.map(line => [line.product_id, line]))
+      const merged = new Map(stored.lines.map(line => [cartLineKey(line.product_id, line.spec_id), line]))
       saveGuest(guestCart().filter(line => {
-        const sent = merged.get(line.productId)
+        const sent = merged.get(cartLineKey(line.productId, line.specId))
         return !sent || sent.quantity !== Math.min(MAX_PURCHASE_QUANTITY, line.quantity) || sent.selected !== (line.selected !== false)
       }))
       uni.removeStorageSync(MERGE_KEY)
@@ -173,7 +178,8 @@ export async function addToCart(product: Product, count = 1, specId?: string | n
     ...(chosenSpec ? { spec_id: chosenSpec.id } : {}),
     quantity: Math.max(1, Math.min(MAX_PURCHASE_QUANTITY, Math.floor(count))) }])).added > 0
   const cart = getCart()
-  const entry = cart.find(item => item.productId === product.id)
+  const targetKey = cartLineKey(product.id, chosenSpec?.id ?? null)
+  const entry = cart.find(item => cartLineKey(item.productId, item.specId) === targetKey)
   const add = Math.max(1, Math.floor(count))
   const max = Math.min(MAX_PURCHASE_QUANTITY, availStock)
   if (entry) {
@@ -190,18 +196,27 @@ export async function addToCart(product: Product, count = 1, specId?: string | n
   return true
 }
 
-export async function addReorderedProducts(lines: { product: Product; quantity: number }[]) {
+export async function addReorderedProducts(lines: { product: Product; quantity: number; specId?: string | null }[]) {
   const access = token()
-  if (access) return (await accountCart(access, 'add', lines.map(line => ({ product_id: line.product.id, quantity: line.quantity })))).added
+  if (access) {
+    return (await accountCart(access, 'add', lines.map(line => ({
+      product_id: line.product.id,
+      ...(line.specId ? { spec_id: line.specId } : {}),
+      quantity: line.quantity,
+    })))).added
+  }
   const cart = getCart()
   let added = 0
-  for (const { product, quantity } of lines) {
-    const index = cart.findIndex(item => item.productId === product.id)
+  for (const { product, quantity, specId } of lines) {
+    const chosenSpec = specId ? product.specs?.find(s => s.id === specId && s.is_active) : undefined
+    const targetKey = cartLineKey(product.id, chosenSpec?.id ?? null)
+    const index = cart.findIndex(item => cartLineKey(item.productId, item.specId) === targetKey)
     const previous = cart[index]
     const current = previous?.quantity || 0
-    const next = Math.min(current + quantity, MAX_PURCHASE_QUANTITY, product.stock_quantity)
+    const availStock = chosenSpec ? chosenSpec.stock_quantity : product.stock_quantity
+    const next = Math.min(current + quantity, MAX_PURCHASE_QUANTITY, availStock)
     if (next <= current) continue
-    const line = { ...purchaseLine(product, next), selected: previous?.selected }
+    const line = { ...purchaseLine(product, next, chosenSpec?.id), selected: previous?.selected }
     if (previous) cart[index] = line
     else cart.push(line)
     added += next - current
@@ -209,31 +224,51 @@ export async function addReorderedProducts(lines: { product: Product; quantity: 
   if (added) saveGuest(cart)
   return added
 }
-export async function setCartQuantity(id: string, quantity: number) {
+export async function setCartQuantity(id: string, quantity: number, specId?: string | null) {
   if (!Number.isFinite(quantity)) return getCart()
-  if (quantity <= 0) return removeFromCart(id)
+  if (quantity <= 0) return removeFromCart(id, specId)
   const access = token()
   if (access) return (await accountCart(access, 'quantity', [{ product_id: id,
+    ...(specId ? { spec_id: specId } : {}),
     quantity: Math.max(1, Math.min(MAX_PURCHASE_QUANTITY, Math.floor(quantity))) }])).items
   const cart = getCart()
-  const item = cart.find(row => row.productId === id)
+  const targetKey = cartLineKey(id, specId)
+  const item = cart.find(row => cartLineKey(row.productId, row.specId) === targetKey)
   if (!item) return cart
   if (item.availability !== 'available' && item.availability !== 'insufficient') return cart
   item.quantity = Math.max(1, Math.min(MAX_PURCHASE_QUANTITY, item.stock, Math.floor(quantity)))
   item.availability = productStock(item.stock, item.quantity)
   return saveGuest(cart)
 }
-export async function removeFromCart(id: string) {
+export async function removeFromCart(id: string, specId?: string | null) {
   const access = token()
-  return access ? (await accountCart(access, 'remove', [{ product_id: id }])).items
-    : saveGuest(getCart().filter(row => row.productId !== id))
+  if (access) {
+    return (await accountCart(access, 'remove', [{ product_id: id, ...(specId ? { spec_id: specId } : {}) }])).items
+  }
+  const targetKey = cartLineKey(id, specId)
+  return saveGuest(getCart().filter(row => cartLineKey(row.productId, row.specId) !== targetKey))
 }
 
-export async function setCartSelection(productIds: string[], selected: boolean) {
-  const ids = new Set(productIds)
+export async function setCartSelection(
+  targets: (string | { productId: string; specId?: string | null })[],
+  selected: boolean,
+) {
+  const normalized = targets.map(t => (typeof t === 'string' ? { productId: t, specId: null } : t))
+  const keys = new Set(normalized.map(t => cartLineKey(t.productId, t.specId)))
   const access = token()
-  return access ? (await accountCart(access, 'select', [...ids].map(product_id => ({ product_id, selected })))).items
-    : saveGuest(getCart().map(item => item.availability === 'available' && ids.has(item.productId) ? { ...item, selected } : item))
+  return access
+    ? (await accountCart(
+        access,
+        'select',
+        normalized.map(t => ({ product_id: t.productId, ...(t.specId ? { spec_id: t.specId } : {}), selected })),
+      )).items
+    : saveGuest(
+        getCart().map(item =>
+          item.availability === 'available' && (keys.has(cartLineKey(item.productId, item.specId)) || keys.has(item.productId))
+            ? { ...item, selected }
+            : item,
+        ),
+      )
 }
 export function cartCount() {
   return getCart().reduce((sum, item) => sum + item.quantity, 0)
@@ -265,15 +300,18 @@ export function cartTotal(cart: CartItem[]) {
     sum + Math.round(Number(item.price) * 100) * item.quantity, 0)
   return (cents / 100).toFixed(2)
 }
-export async function refreshCart(productIds?: string[]) {
+export async function refreshCart(lineKeys?: string[]) {
   if (token()) return syncCart()
-  const requested = productIds ? new Set(productIds) : undefined
-  const lines = getCart().filter(item => !requested || requested.has(item.productId))
-  const checked = await Promise.all(lines.map(async (item) => {
+  const requested = lineKeys ? new Set(lineKeys) : undefined
+  const lines = getCart().filter(
+    item => !requested || requested.has(cartLineKey(item.productId, item.specId)) || requested.has(item.productId),
+  )
+  const uniqueProductIds = [...new Set(lines.map(item => item.productId))]
+  const checked = await Promise.all(uniqueProductIds.map(async (pid) => {
     try {
-      return [item.productId, await fetchProduct(item.productId)] as const
+      return [pid, await fetchProduct(pid)] as const
     } catch (reason) {
-      if (reason instanceof CatalogApiError && reason.status === 404) return [item.productId, null] as const
+      if (reason instanceof CatalogApiError && reason.status === 404) return [pid, null] as const
       throw reason
     }
   }))
@@ -282,7 +320,10 @@ export async function refreshCart(productIds?: string[]) {
   return saveGuest(getCart().map(item => {
     const latest = refreshed.get(item.productId)
     if (latest === undefined) return item
-    if (latest === null) return { ...item, stock:0, availability:'unlisted' }
-    return { ...purchaseLine(latest, item.quantity), selected: item.selected }
+    if (latest === null) return { ...item, stock: 0, availability: 'unlisted' }
+    if (item.specId && !latest.specs?.some(s => s.id === item.specId && s.is_active)) {
+      return { ...item, stock: 0, availability: 'unlisted' }
+    }
+    return { ...purchaseLine(latest, item.quantity, item.specId), selected: item.selected }
   }))
 }

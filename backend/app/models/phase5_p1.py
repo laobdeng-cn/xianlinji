@@ -111,6 +111,7 @@ class ConsumerSubscription(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     recipient_name: Mapped[str] = mapped_column(String(64), nullable=False)
     recipient_phone: Mapped[str] = mapped_column(String(32), nullable=False)
     recipient_address: Mapped[str] = mapped_column(String(255), nullable=False)
+    client_request_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
 
 class RedemptionCard(UUIDPrimaryKeyMixin, TimestampMixin, Base):

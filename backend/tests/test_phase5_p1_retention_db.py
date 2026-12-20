@@ -263,7 +263,9 @@ def test_p1_subscription_wallet_deduct_skip_and_toggle_pause(monkeypatch):
         assert plan["cadence_days"] == 7
         assert plan["total_cycles"] == 4
 
-        # 3. Member subscribes using stored-value wallet balance
+        # 3. Member subscribes using stored-value wallet balance (when subscription box feature enabled)
+        monkeypatch.setenv("SUBSCRIPTION_BOX_ENABLED", "true")
+        get_settings.cache_clear()
         r_sub = client.post(
             "/api/v1/consumer/subscriptions",
             headers=fx["member_headers"],

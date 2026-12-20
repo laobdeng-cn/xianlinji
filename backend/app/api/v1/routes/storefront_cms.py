@@ -103,6 +103,22 @@ def _read_settings(db: Session) -> dict:
     }
 
 
+def _public_feature_flags() -> dict:
+    s = get_settings()
+    return {
+        "private_membership_gate_enabled": bool(s.private_membership_gate_enabled),
+        "wallet_topup_enabled": bool(s.wallet_demo_topup_enabled),
+        "social_gift_enabled": bool(s.social_gift_enabled),
+        "subscription_box_enabled": bool(s.subscription_box_enabled),
+    }
+
+
+@router.get("/storefront/features")
+def public_feature_flags(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return _public_feature_flags()
+
+
 @router.get("/storefront/home-config")
 def public_home_config(db: Db, response: Response):
     response.headers["Cache-Control"] = "no-store"
@@ -113,11 +129,13 @@ def public_home_config(db: Db, response: Response):
         .limit(10)
     ).all()
     cfg = _read_settings(db)
+    flags = _public_feature_flags()
     return {
         "banners": [_serialize_banner(r) for r in rows],
         "hot_searches": cfg["hot_searches"],
         "club_banner_copy": cfg["club_banner_copy"],
-        "private_gate_enabled": get_settings().private_membership_gate_enabled,
+        "private_gate_enabled": flags["private_membership_gate_enabled"],
+        "features": flags,
     }
 
 

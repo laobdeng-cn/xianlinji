@@ -241,9 +241,15 @@ def main() -> None:
         print(f"待释放超时订单: {counts['not_initiated']}；已发起支付需核查: {counts['payment_initiated']}；未修改数据库。")
         return
     while True:
+        from app.api.v1.routes.p2_local import expire_overdue_pickup_reservations
         from app.services.fulfillment_followup import followup_scan
 
         stats = run_once(args.batch_size)
+        with SessionLocal() as res_db:
+            expired_reservations = expire_overdue_pickup_reservations(res_db, limit=args.batch_size)
+            if expired_reservations:
+                res_db.commit()
+                log.info("自提预约超时释放：%s 条", expired_reservations)
         tracking_updated, auto_received = followup_scan(args.batch_size)
         if tracking_updated or auto_received:
             log.info("履约跟进：刷新承运商轨迹 %s 个，自动确认收货 %s 个", tracking_updated, auto_received)

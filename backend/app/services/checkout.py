@@ -38,7 +38,7 @@ from app.services.consumer_inbox import order_message
 from app.services.consumer_points import cash_for_points, checkout_points, coupon_points_stackable, lock_wallet, record_redemption, reserve_points, restore_points
 from app.services.coupons import checkout_coupon, finish_coupon, hold_coupon
 from app.services.delivery import (
-    ORDER_HOLD, QUOTE_TTL, ZERO, CartStore, evaluate_delivery, lock_delivery_stores, quote_amounts, quote_digest, sign_quote, utc_now, verify_quote,
+    ORDER_HOLD, QUOTE_TTL, ZERO, CartStore, cart_line_key, evaluate_delivery, lock_delivery_stores, quote_amounts, quote_digest, sign_quote, utc_now, verify_quote,
 )
 from app.services.live import order_live_sources
 from app.services.order_followup import after_sale_count, after_sale_history, after_sale_options, logistics_history
@@ -428,12 +428,12 @@ def _evaluate_pickup_quotes(cart: dict[uuid.UUID, CartStore], *, include_deliver
         lines = [
             QuoteLineOut(
                 product_id=product.id,
-                spec_id=group.specs[product.id].id if product.id in group.specs else None,
-                spec_label=group.specs[product.id].label if product.id in group.specs else None,
+                spec_id=spec.id if spec is not None else None,
+                spec_label=spec.label if spec is not None else None,
                 name=product.name,
-                unit_price=group.line_price(product),
+                unit_price=group.line_price(product, spec),
             )
-            for product, _ in group.lines
+            for product, spec, _ in group.iter_lines()
         ] if include_delivery_issues else []
         quotes.append(
             StoreQuoteOut(
@@ -472,17 +472,26 @@ def checkout_cart(db: Session, user_id: uuid.UUID, payload: CheckoutQuoteIn, *, 
             raise CheckoutError(404, "address_unavailable", "请选择有效的收货地址")
 
     cart: dict[uuid.UUID, CartStore] = {}
+    locked_products: dict[uuid.UUID, tuple[Product, Store]] = {}
+    product_total_qty: dict[uuid.UUID, int] = defaultdict(int)
 
-    # All products lock in stable ascending order to prevent overselling and deadlocks.
-    for line in sorted(payload.items, key=lambda item: item.product_id.int):
-        statement = product_catalog(select(Product, Store)).where(Product.id == line.product_id, *public_product_conditions())
-        if lock:
-            statement = statement.with_for_update(of=Product)
-        row = db.execute(statement).one_or_none()
-        if row is None:
-            raise CheckoutError(409, "product_unavailable", "部分商品已下架或暂不可购买，请返回选择商品",
-                                product_id=line.product_id)
-        product, store = row
+    # All products and specs lock in stable ascending order to prevent overselling and deadlocks.
+    sorted_items = sorted(payload.items, key=lambda item: (item.product_id.int, item.spec_id.int if item.spec_id else 0))
+    for line in sorted_items:
+        cached = locked_products.get(line.product_id)
+        if cached is None:
+            statement = product_catalog(select(Product, Store)).where(Product.id == line.product_id, *public_product_conditions())
+            if lock:
+                statement = statement.with_for_update(of=Product)
+            row = db.execute(statement).one_or_none()
+            if row is None:
+                raise CheckoutError(409, "product_unavailable", "部分商品已下架或暂不可购买，请返回选择商品",
+                                    product_id=line.product_id)
+            product, store = row
+            locked_products[line.product_id] = (product, store)
+        else:
+            product, store = cached
+
         chosen_spec: ProductSpec | None = None
         if line.spec_id is not None:
             spec_stmt = select(ProductSpec).where(
@@ -525,8 +534,18 @@ def checkout_cart(db: Session, user_id: uuid.UUID, payload: CheckoutQuoteIn, *, 
         if available_stock < line.quantity:
             raise CheckoutError(409, "insufficient_stock", f"商品【{display_label}】库存不足",
                                 product_id=product.id, store_id=store.id)
+        product_total_qty[product.id] += line.quantity
+        if product.is_presale and product.presale_limit is not None:
+            remaining_quota = max(0, int(product.presale_limit) - int(product.presale_sold_count or 0))
+            if product_total_qty[product.id] > remaining_quota:
+                raise CheckoutError(
+                    409, "presale_limit_reached",
+                    f"预售商品【{product.name}】限量配额不足（仅剩 {remaining_quota} 份）",
+                    product_id=product.id, store_id=store.id,
+                )
         group = cart.setdefault(store.id, CartStore(store, []))
         group.lines.append((product, line.quantity))
+        group.line_specs.append(chosen_spec)
         if chosen_spec is not None:
             group.specs[product.id] = chosen_spec
         group.subtotal += unit_price * line.quantity
@@ -550,8 +569,14 @@ def create_quote(db: Session, user_id: uuid.UUID, payload: CheckoutQuoteIn, *,
     coupon_discount = sum(coupon_lines.values())
     cap, allocations, _ = checkout_points(db, user_id, cart, points, now, coupon_lines)
     for quote in quotes:
-        quote.points_discount = sum(allocations.get(product.id, 0) for product, _ in cart[quote.store_id].lines)
-        quote.coupon_discount = sum(coupon_lines.get(product.id, 0) for product, _ in cart[quote.store_id].lines)
+        quote.points_discount = sum(
+            allocations.get(cart_line_key(product.id, spec.id if spec else None), 0)
+            for product, spec, _ in cart[quote.store_id].iter_lines()
+        )
+        quote.coupon_discount = sum(
+            coupon_lines.get(cart_line_key(product.id, spec.id if spec else None), 0)
+            for product, spec, _ in cart[quote.store_id].iter_lines()
+        )
     ready = all(not quote.delivery_issue and (quote.mode != "local" or quote.selected_slot_id) for quote in quotes)
     deliverable = all(quote.delivery_issue not in ("address_out_of_range", "delivery_paused") for quote in quotes)
     net_total = total - cash_for_points(points + coupon_discount) if deliverable else None
@@ -705,8 +730,15 @@ def create_order(db: Session, user_id: uuid.UUID, payload: CreateOrderIn) -> Con
         order.paid_at = now
 
     for quote in quotes:
-        store_points = sum(allocations.get(product.id, 0) for product, _ in cart[quote.store_id].lines)
-        store_coupon = sum(coupon_lines.get(product.id, 0) for product, _ in cart[quote.store_id].lines)
+        group = cart[quote.store_id]
+        store_points = sum(
+            allocations.get(cart_line_key(product.id, spec.id if spec else None), 0)
+            for product, spec, _ in group.iter_lines()
+        )
+        store_coupon = sum(
+            coupon_lines.get(cart_line_key(product.id, spec.id if spec else None), 0)
+            for product, spec, _ in group.iter_lines()
+        )
         child = MerchantOrder(
             consumer_order_id=order.id, store_id=quote.store_id,
             store_name_snapshot=quote.store_name, subtotal_amount=quote.subtotal_amount - cash_for_points(store_points + store_coupon),
@@ -716,11 +748,10 @@ def create_order(db: Session, user_id: uuid.UUID, payload: CreateOrderIn) -> Con
         )
         db.add(child)
         db.flush()
-        group = cart[quote.store_id]
-        for product, quantity in group.lines:
-            line_points = allocations.get(product.id, 0)
-            line_coupon = coupon_lines.get(product.id, 0)
-            chosen_spec = group.specs.get(product.id)
+        for product, chosen_spec, quantity in group.iter_lines():
+            line_key = cart_line_key(product.id, chosen_spec.id if chosen_spec else None)
+            line_points = allocations.get(line_key, 0)
+            line_coupon = coupon_lines.get(line_key, 0)
             qty_before = product.stock_quantity
             if chosen_spec is not None:
                 chosen_spec.stock_quantity -= quantity
@@ -735,6 +766,8 @@ def create_order(db: Session, user_id: uuid.UUID, payload: CreateOrderIn) -> Con
                 sku_snap = product.sku
                 unit_snap = product.unit
                 spec_label = None
+            if product.is_presale and product.presale_limit is not None:
+                product.presale_sold_count = int(product.presale_sold_count or 0) + quantity
             item = OrderItem(
                 merchant_order_id=child.id, product_id=product.id,
                 spec_id=chosen_spec.id if chosen_spec is not None else None,
@@ -757,14 +790,18 @@ def create_order(db: Session, user_id: uuid.UUID, payload: CreateOrderIn) -> Con
     for item, (link_id, rate) in attributed_items:
         save_attribution(db, item, link_id, rate)
     if payload.from_cart:
-        quantities = {line.product_id: line.quantity for line in payload.items}
+        quantities = {(line.product_id, line.spec_id): line.quantity for line in payload.items}
+        pid_set = {line.product_id for line in payload.items}
         for row in db.scalars(select(ConsumerCartLine).where(
-            ConsumerCartLine.user_id == user_id, ConsumerCartLine.product_id.in_(quantities),
+            ConsumerCartLine.user_id == user_id, ConsumerCartLine.product_id.in_(pid_set),
         )):
-            if row.quantity <= quantities[row.product_id]:
+            ordered_qty = quantities.get((row.product_id, row.spec_id))
+            if ordered_qty is None:
+                continue
+            if row.quantity <= ordered_qty:
                 db.delete(row)
             else:
-                row.quantity -= quantities[row.product_id]
+                row.quantity -= ordered_qty
     if fully_wallet_paid:
         accrue_order_commission(db, order.id)
         record_redemption(db, order)
@@ -805,6 +842,8 @@ def close_unpaid_order(db: Session, order: ConsumerOrder, *, expired: bool) -> b
         before = product.stock_quantity
         after = before + quantities[product_id]
         product.stock_quantity = after
+        if product.is_presale and product.presale_limit is not None:
+            product.presale_sold_count = max(0, int(product.presale_sold_count or 0) - quantities[product_id])
         db.add(InventoryMovement(
             product_id=product.id, actor_user_id=order.user_id, request_id=uuid.uuid4(),
             delta=quantities[product_id], quantity_before=before, quantity_after=after,

@@ -100,16 +100,25 @@ def coupon_points_stackable() -> bool:
 
 
 def checkout_points(db: Session, user_id: UUID, groups: dict, requested: int, now: datetime,
-                    coupon_lines: dict[UUID, int]) -> tuple[int, dict[UUID, int], bool]:
+                    coupon_lines: dict) -> tuple[int, dict, bool]:
     settings = get_settings()
     eligible = settings.consumer_points_enabled and active_member(db, user_id, now)
     if not eligible and not requested:
         return 0, {}, False
     # Apply coupons first. Keep fractional per-unit discounts at line precision.
-    lines = sorted(
-        (product.id, int((group.line_price(product) if hasattr(group, "line_price") else product.price) * 100) * qty - coupon_lines.get(product.id, 0), qty)
-        for group in groups.values() for product, qty in group.lines
-    )
+    raw_lines = []
+    for group in groups.values():
+        entries = (
+            group.iter_lines()
+            if hasattr(group, "iter_lines")
+            else [(product, None, qty) for product, qty in group.lines]
+        )
+        for product, spec, qty in entries:
+            key = (product.id, spec.id if spec is not None else None)
+            unit_price = group.line_price(product, spec) if hasattr(group, "line_price") else product.price
+            c_disc = coupon_lines.get(key, coupon_lines.get(product.id, 0))
+            raw_lines.append((key, int(unit_price * 100) * qty - c_disc, qty))
+    lines = sorted(raw_lines, key=lambda item: (item[0][0], str(item[0][1] or "")))
     # Leave at least 1 fen per non-free unit for partial refunds.
     room = sum(max(0, net - qty) for _, net, qty in lines)
     goods = sum(net for _, net, _ in lines)
@@ -120,10 +129,10 @@ def checkout_points(db: Session, user_id: UUID, groups: dict, requested: int, no
         return cap, {}, eligible
     cumulative = allocated = 0
     allocation = {}
-    for product_id, net, quantity in lines:
+    for line_key, net, quantity in lines:
         cumulative += max(0, net - quantity)
         target = requested * cumulative // room
-        allocation[product_id] = target - allocated
+        allocation[line_key] = target - allocated
         allocated = target
     return cap, allocation, eligible
 

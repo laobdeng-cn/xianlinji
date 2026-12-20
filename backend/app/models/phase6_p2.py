@@ -37,20 +37,24 @@ class PickupReservation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         UniqueConstraint("pickup_code", name="uq_pickup_reservations_code"),
         CheckConstraint("quantity BETWEEN 1 AND 50", name="ck_pickup_reservations_qty"),
         CheckConstraint("unit_price_cents >= 0 AND total_cents >= 0", name="ck_pickup_reservations_amt"),
-        CheckConstraint("status IN ('reserved','picked_up','cancelled')", name="ck_pickup_reservations_status"),
+        CheckConstraint("status IN ('reserved','picked_up','cancelled','expired')", name="ck_pickup_reservations_status"),
         Index("ix_pickup_reservations_user_created", "user_id", "created_at"),
         Index("ix_pickup_reservations_point_status", "pickup_point_id", "status"),
+        Index("ix_pickup_reservations_status_expires", "status", "expires_at"),
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     pickup_point_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("pickup_points.id", ondelete="RESTRICT"), nullable=False)
     product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="RESTRICT"), nullable=False)
+    product_spec_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("product_specs.id", ondelete="SET NULL"), nullable=True)
     product_name_snapshot: Mapped[str] = mapped_column(String(150), nullable=False)
     unit_price_cents: Mapped[int] = mapped_column(Integer, nullable=False)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     total_cents: Mapped[int] = mapped_column(Integer, nullable=False)
     pickup_code: Mapped[str] = mapped_column(String(24), nullable=False)
     pickup_date: Mapped[date] = mapped_column(Date, nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    client_request_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     contact_name: Mapped[str] = mapped_column(String(64), nullable=False)
     contact_phone: Mapped[str] = mapped_column(String(32), nullable=False)
     note: Mapped[str] = mapped_column(String(200), nullable=False, server_default="")

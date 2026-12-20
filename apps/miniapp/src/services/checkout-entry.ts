@@ -7,6 +7,7 @@ export type CheckoutEntry =
 export type PurchaseEntry = Exclude<CheckoutEntry, { mode: 'invalid' }>
 
 const productIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const cartLinePattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/i
 export const MAX_CHECKOUT_PRODUCTS = 30
 
 export function parseCheckoutEntry(query?: Record<string, unknown>): CheckoutEntry {
@@ -15,7 +16,7 @@ export function parseCheckoutEntry(query?: Record<string, unknown>): CheckoutEnt
     if (productIds === undefined) return { mode: 'cart' }
     if (typeof productIds !== 'string') return { mode: 'invalid' }
     const ids = productIds.toLowerCase().split(/,|%2c/)
-    if (ids.length > MAX_CHECKOUT_PRODUCTS || !ids.every(id => productIdPattern.test(id))) return { mode: 'invalid' }
+    if (ids.length > MAX_CHECKOUT_PRODUCTS || !ids.every(id => cartLinePattern.test(id))) return { mode: 'invalid' }
     return { mode: 'cart', productIds: [...new Set(ids)] }
   }
   if (mode !== 'direct' || typeof productId !== 'string' || !productIdPattern.test(productId)

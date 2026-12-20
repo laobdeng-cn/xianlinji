@@ -366,6 +366,7 @@ class SubPlanPatchIn(BaseModel):
 class SubscribeIn(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     plan_id: UUID
+    client_request_id: UUID | None = None
     recipient_name: str = Field(min_length=1, max_length=64)
     recipient_phone: str = Field(min_length=7, max_length=32)
     recipient_address: str = Field(min_length=2, max_length=255)
@@ -400,6 +401,8 @@ def list_my_subscriptions(db: Db, user: Consumer, response: Response):
 @router.post("/consumer/subscriptions", status_code=201)
 def create_subscription(payload: SubscribeIn, db: Db, user: Consumer):
     require_private_member_access(db, user, action_label="开通周期购")
+    if not get_settings().subscription_box_enabled:
+        raise HTTPException(503, "周期购新订阅通道暂未开放，敬请期待；已有订阅可正常查询管理")
     if not payload.use_wallet:
         raise HTTPException(409, "周期购当前仅支持储值余额全额开通，请先充值储值钱包")
     plan = db.scalar(select(SubscriptionPlan).where(SubscriptionPlan.id == payload.plan_id, SubscriptionPlan.is_active.is_(True)))
@@ -407,6 +410,15 @@ def create_subscription(payload: SubscribeIn, db: Db, user: Consumer):
         raise HTTPException(404, "周期购套餐不存在或已下线")
 
     acct = _get_or_create_wallet(db, user.id, lock=True)
+    if payload.client_request_id is not None:
+        existing_sub = db.scalar(
+            select(ConsumerSubscription).where(
+                ConsumerSubscription.user_id == user.id,
+                ConsumerSubscription.client_request_id == payload.client_request_id,
+            )
+        )
+        if existing_sub is not None:
+            return _serialize_sub(existing_sub)
     if acct.balance_cents < plan.price_cents:
         raise HTTPException(
             409,
@@ -428,6 +440,7 @@ def create_subscription(payload: SubscribeIn, db: Db, user: Consumer):
     )
 
     sub = ConsumerSubscription(
+        client_request_id=payload.client_request_id,
         user_id=user.id,
         plan_id=plan.id,
         plan_title=plan.title,

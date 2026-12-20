@@ -27,16 +27,29 @@ QUOTE_AUDIENCE = "xianlinji-checkout-quote"
 ZERO = Decimal("0.00")
 
 
+CartLineKey = tuple[UUID, UUID | None]
+
+
+def cart_line_key(product_id: UUID, spec_id: UUID | None = None) -> CartLineKey:
+    return (product_id, spec_id)
+
+
 @dataclass
 class CartStore:
     store: Store
     lines: list[tuple[Product, int]]
     subtotal: Decimal = ZERO
     specs: dict[UUID, ProductSpec] = field(default_factory=dict)
+    line_specs: list[ProductSpec | None] = field(default_factory=list)
 
-    def line_price(self, product: Product) -> Decimal:
-        spec = self.specs.get(product.id)
-        return spec.price if spec is not None else product.price
+    def iter_lines(self) -> list[tuple[Product, ProductSpec | None, int]]:
+        if self.line_specs and len(self.line_specs) == len(self.lines):
+            return [(product, spec, qty) for (product, qty), spec in zip(self.lines, self.line_specs)]
+        return [(product, self.specs.get(product.id), qty) for product, qty in self.lines]
+
+    def line_price(self, product: Product, spec: ProductSpec | None = None) -> Decimal:
+        chosen = spec if spec is not None else self.specs.get(product.id)
+        return chosen.price if chosen is not None else product.price
 
 
 def slot_bookings(store_id: UUID):
@@ -146,12 +159,12 @@ def evaluate_delivery(
         lines = [
             QuoteLineOut(
                 product_id=product.id,
-                spec_id=group.specs[product.id].id if product.id in group.specs else None,
-                spec_label=group.specs[product.id].label if product.id in group.specs else None,
+                spec_id=spec.id if spec is not None else None,
+                spec_label=spec.label if spec is not None else None,
                 name=product.name,
-                unit_price=group.line_price(product),
+                unit_price=group.line_price(product, spec),
             )
-            for product, _ in group.lines
+            for product, spec, _ in group.iter_lines()
         ] if include_delivery_issues else []
         quotes.append(StoreQuoteOut(store_id=store_id, store_name=group.store.name,
                                     mode=mode, subtotal_amount=group.subtotal, delivery_fee=fee,
@@ -176,8 +189,8 @@ def quote_digest(
     cart: dict[UUID, CartStore],
     quotes: list[StoreQuoteOut],
     coupon_id: UUID | None,
-    coupons: dict[UUID, int],
-    points: dict[UUID, int],
+    coupons: dict,
+    points: dict,
     *,
     fulfillment_mode: str = "delivery",
     pickup_point_id: UUID | None = None,
@@ -194,15 +207,21 @@ def quote_digest(
         group = cart[quote.store_id]
         stores.append([str(quote.store_id), quote.store_name, quote.mode, format(quote.delivery_fee, ".2f"),
                        [str(slot.id), slot.starts_at.timestamp(), slot.ends_at.timestamp()] if slot else None,
-                       [(str(product.id), str(group.specs[product.id].id) if product.id in group.specs else None,
-                         quantity, format(group.line_price(product), ".2f"))
-                        for product, quantity in group.lines]])
+                       [(str(product.id), str(spec.id) if spec is not None else None,
+                         quantity, format(group.line_price(product, spec), ".2f"))
+                        for product, spec, quantity in group.iter_lines()]])
     parts = [destination, stores]
     if points or coupon_id:
         # Equal basket totals can still shift money between shops or refundable items.
+        def _sort_key(k):
+            return (str(k[0]), str(k[1] or "")) if isinstance(k, tuple) else (str(k), "")
+
+        def _fmt_key(k):
+            return f"{k[0]}:{k[1] or ''}" if isinstance(k, tuple) else str(k)
+
         parts.append([str(coupon_id) if coupon_id else None,
-                      [(str(key), coupons.get(key, 0), points.get(key, 0))
-                       for key in sorted(coupons.keys() | points.keys())]])
+                      [(_fmt_key(key), coupons.get(key, 0), points.get(key, 0))
+                       for key in sorted(coupons.keys() | points.keys(), key=_sort_key)]])
     if fulfillment_mode != "delivery" or wallet_applied_cents > 0:
         parts.append([fulfillment_mode, str(pickup_point_id) if pickup_point_id else None, int(wallet_applied_cents)])
     data = json.dumps(parts, ensure_ascii=False, separators=(",", ":"))

@@ -64,10 +64,11 @@
           </view>
           <text v-if="selectedTier?.perk_note" class="tier-perk-note">{{ selectedTier.perk_note }}</text>
 
-          <button v-if="!signedIn" class="club-btn club-btn--primary" @tap="goLogin">登录后开启会员储值</button>
-          <button v-else class="club-btn club-btn--primary" :disabled="!selectedTier || busy" @tap="doTopup">
+          <button v-if="!signedIn" class="club-btn club-btn--primary" @tap="goLogin">登录后查看会员储值</button>
+          <button v-else-if="features.wallet_topup_enabled" class="club-btn club-btn--primary" :disabled="!selectedTier || busy" @tap="doTopup">
             {{ busy ? '正在入账…' : selectedTier ? `立即储值 ¥${Number(selectedTier.pay_yuan).toFixed(0)}（实到 ¥${Number(selectedTier.total_yuan).toFixed(0)}）` : '请选择档位' }}
           </button>
+          <view v-else class="empty-note">线上储值充值通道筹备中，现有储值余额可正常用于下单抵扣</view>
         </view>
 
         <view v-if="signedIn" class="club-card">
@@ -147,7 +148,8 @@
                   <text class="plan-price">{{ p.price_yuan }}</text>
                   <text class="plan-unit">/ {{ p.total_cycles }}期</text>
                 </view>
-                <button class="mini-btn mini-btn--primary" @tap="openSubscribeSheet(p)">余额开通</button>
+                <button v-if="features.subscription_box_enabled" class="mini-btn mini-btn--primary" @tap="openSubscribeSheet(p)">余额开通</button>
+                <text v-else class="card-sub">新订阅筹备中</text>
               </view>
             </view>
           </view>
@@ -245,6 +247,7 @@
 import { computed, ref } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import ProductCover from '@/components/ProductCover.vue'
+import { fetchStorefrontFeatures, type StorefrontFeatures } from '@/services/api'
 import { fetchAddresses, isLoggedIn } from '@/services/consumer'
 import {
   createSubscription,
@@ -284,6 +287,12 @@ const loadError = ref('')
 const busy = ref(false)
 
 const wallet = ref<ConsumerWallet | null>(null)
+const features = ref<StorefrontFeatures>({
+  private_membership_gate_enabled: true,
+  wallet_topup_enabled: false,
+  social_gift_enabled: false,
+  subscription_box_enabled: false,
+})
 const tiers = ref<WalletTier[]>([])
 const selectedTierId = ref('')
 
@@ -316,10 +325,14 @@ async function loadAll() {
   loading.value = true
   loadError.value = ''
   try {
-    const [tierRes, planRes] = await Promise.allSettled([
+    const [tierRes, planRes, featRes] = await Promise.allSettled([
       fetchPublicWalletTiers(),
       fetchPublicSubscriptionPlans(),
+      fetchStorefrontFeatures(),
     ])
+    if (featRes.status === 'fulfilled') {
+      features.value = featRes.value
+    }
     if (tierRes.status === 'fulfilled') {
       tiers.value = tierRes.value.items
       if (!selectedTierId.value && tiers.value[0]) selectedTierId.value = tiers.value[0].id

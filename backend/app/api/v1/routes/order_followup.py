@@ -334,15 +334,30 @@ def record_progress(child_id: uuid.UUID, payload: DeliveryProgressIn, db: Db, au
 
 
 @merchant_router.get("/after-sales")
-def merchant_after_sales(db: Db, auth: MerchantAuth, limit: int = Query(default=30, ge=1, le=100), offset: int = Query(default=0, ge=0)):
+def merchant_after_sales(
+    db: Db,
+    auth: MerchantAuth,
+    status: Literal["all", "open"] = Query(default="all"),
+    limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+):
     require_merchant_roles(auth, "owner", "verifier")
-    stmt = select(AfterSaleRequest).join(MerchantOrder, MerchantOrder.id == AfterSaleRequest.merchant_order_id).join(
-        Store, Store.id == MerchantOrder.store_id,
-    ).where(Store.merchant_id == auth.merchant.id)
+    filters = [Store.merchant_id == auth.merchant.id]
+    if status == "open":
+        filters.append(AfterSaleRequest.status.in_(("requested", "return_in_transit", "return_received")))
+    stmt = (
+        select(AfterSaleRequest)
+        .join(MerchantOrder, MerchantOrder.id == AfterSaleRequest.merchant_order_id)
+        .join(Store, Store.id == MerchantOrder.store_id)
+        .where(*filters)
+    )
     rows = db.scalars(stmt.order_by(AfterSaleRequest.created_at.desc(), AfterSaleRequest.id.desc()).limit(limit).offset(offset)).all()
-    count = db.scalar(select(func.count(AfterSaleRequest.id)).join(
-        MerchantOrder, MerchantOrder.id == AfterSaleRequest.merchant_order_id,
-    ).join(Store, Store.id == MerchantOrder.store_id).where(Store.merchant_id == auth.merchant.id)) or 0
+    count = db.scalar(
+        select(func.count(AfterSaleRequest.id))
+        .join(MerchantOrder, MerchantOrder.id == AfterSaleRequest.merchant_order_id)
+        .join(Store, Store.id == MerchantOrder.store_id)
+        .where(*filters)
+    ) or 0
     return {"items": [after_sale_snapshot(db, row) for row in rows], "total": count, "limit": limit, "offset": offset}
 
 

@@ -338,6 +338,20 @@ def _initial_room_state(session_id: UUID, raw_token: str | None = None) -> tuple
         return _build_room_state(db, row, name, viewer_user_id=viewer.id if viewer else None), is_host
 
 
+def _verify_live_ws_access(session_id: UUID, raw_token: str | None, was_host: bool) -> str | None:
+    """Periodically re-check membership or staff binding validity on long-lived live WS connections."""
+    with SessionLocal() as db:
+        if was_host:
+            if not _is_authorized_studio_host(db, session_id, raw_token):
+                return "商家主播身份或授权已变更，请重新进入中控台"
+            return None
+        if get_settings().private_membership_gate_enabled:
+            viewer = resolve_consumer_from_token_str(db, raw_token) if raw_token else None
+            if viewer is None or not is_active_member(db, viewer.id):
+                return "您的私域会员资格已失效或被暂停，已退出直播间"
+        return None
+
+
 @router.websocket("/live/sessions/{session_id}/ws")
 async def live_room_websocket(websocket: WebSocket, session_id: UUID):
     raw_token = websocket.query_params.get("token")
@@ -350,11 +364,25 @@ async def live_room_websocket(websocket: WebSocket, session_id: UUID):
     async def receive(queue: asyncio.Queue[str]):
         while True:
             if await websocket.receive_text() == "ping":
+                revoked_reason = await asyncio.to_thread(_verify_live_ws_access, session_id, raw_token, is_host)
+                if revoked_reason:
+                    await websocket.send_json({"type": "access_revoked", "reason": revoked_reason})
+                    await websocket.close(code=4403)
+                    return
                 await queue.put('{"type":"pong"}')
 
     async def send(queue: asyncio.Queue[str]):
         while True:
             await asyncio.wait_for(websocket.send_text(await queue.get()), timeout=10)
+
+    async def access_watchdog():
+        while True:
+            await asyncio.sleep(30)
+            revoked_reason = await asyncio.to_thread(_verify_live_ws_access, session_id, raw_token, is_host)
+            if revoked_reason:
+                await websocket.send_json({"type": "access_revoked", "reason": revoked_reason})
+                await websocket.close(code=4403)
+                return
 
     tasks = []
     try:
@@ -365,7 +393,11 @@ async def live_room_websocket(websocket: WebSocket, session_id: UUID):
             initial_state["total_view_count"] = max(int(initial_state.get("total_view_count") or 0), total_views)
         initial_state["viewer_count"] = count
         await websocket.send_json({"type": "init", "state": initial_state})
-        tasks = [asyncio.create_task(receive(queue)), asyncio.create_task(send(queue))]
+        tasks = [
+            asyncio.create_task(receive(queue)),
+            asyncio.create_task(send(queue)),
+            asyncio.create_task(access_watchdog()),
+        ]
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
             task.result()

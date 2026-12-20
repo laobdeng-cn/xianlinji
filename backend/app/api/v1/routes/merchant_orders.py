@@ -31,7 +31,7 @@ router = APIRouter(prefix="/merchant/orders", tags=["商家订单"])
 Db = Annotated[Session, Depends(get_db)]
 Auth = Annotated[MerchantIdentity, Depends(get_current_merchant)]
 OrderStatus = Literal["pending_payment", "awaiting_fulfillment", "shipped", "completed", "cancelled", "expired"]
-OrderFilter = OrderStatus | Literal["ready_to_ship", "after_sale_requested"]
+OrderFilter = OrderStatus | Literal["ready_to_ship", "pending_pickup", "after_sale_requested"]
 
 
 class ShipmentIn(BaseModel):
@@ -154,15 +154,33 @@ def list_orders(db: Db, auth: Auth, limit: int = Query(default=20, ge=1, le=100)
             )),
         ))
     states = {state: MerchantOrder.status == state for state in get_args(OrderStatus)}
-    states["ready_to_ship"] = and_(states["awaiting_fulfillment"], ~shipment_blocked_by_after_sale(MerchantOrder.id))
+    states["ready_to_ship"] = and_(
+        states["awaiting_fulfillment"],
+        ~shipment_blocked_by_after_sale(MerchantOrder.id),
+        ConsumerOrder.fulfillment_mode != "pickup",
+    )
+    states["pending_pickup"] = and_(
+        states["awaiting_fulfillment"],
+        ~shipment_blocked_by_after_sale(MerchantOrder.id),
+        ConsumerOrder.fulfillment_mode == "pickup",
+    )
     states["after_sale_requested"] = exists(select(AfterSaleRequest.id).where(
         AfterSaleRequest.merchant_order_id == MerchantOrder.id, AfterSaleRequest.status == "requested",
     ))
     count = func.count(MerchantOrder.id)
-    summary = db.execute(select(count.label("all"), *(count.filter(condition).label(key)
-        for key, condition in states.items())).select_from(MerchantOrder).join(Store, MerchantOrder.store_id == Store.id)
-        .where(*filters)).mappings().one()
-    query = select(MerchantOrder).join(Store, MerchantOrder.store_id == Store.id).where(*filters)
+    summary = db.execute(
+        select(count.label("all"), *(count.filter(condition).label(key) for key, condition in states.items()))
+        .select_from(MerchantOrder)
+        .join(Store, MerchantOrder.store_id == Store.id)
+        .join(ConsumerOrder, ConsumerOrder.id == MerchantOrder.consumer_order_id)
+        .where(*filters)
+    ).mappings().one()
+    query = (
+        select(MerchantOrder)
+        .join(Store, MerchantOrder.store_id == Store.id)
+        .join(ConsumerOrder, ConsumerOrder.id == MerchantOrder.consumer_order_id)
+        .where(*filters)
+    )
     if status:
         query = query.where(states[status])
     rows = db.scalars(query.order_by(MerchantOrder.created_at.desc(), MerchantOrder.id.desc()).offset(offset).limit(limit)).all()

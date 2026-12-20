@@ -136,7 +136,9 @@ def test_p0_subscription_rejects_zero_yuan_bypass_and_wallet_demo_topup_fail_clo
     ctx = _setup_actors()
     client = TestClient(app)
 
-    # [P0-01] use_wallet=False MUST be rejected with 409
+    # [P0-01] use_wallet=False MUST be rejected with 409 when subscription box is enabled
+    monkeypatch.setenv("SUBSCRIPTION_BOX_ENABLED", "true")
+    get_settings.cache_clear()
     r_sub = client.post(
         "/api/v1/consumer/subscriptions",
         headers=ctx["buyer_h"],
@@ -149,6 +151,8 @@ def test_p0_subscription_rejects_zero_yuan_bypass_and_wallet_demo_topup_fail_clo
         },
     )
     assert r_sub.status_code == 409, r_sub.text
+    monkeypatch.delenv("SUBSCRIPTION_BOX_ENABLED", raising=False)
+    get_settings.cache_clear()
 
     # [P0-02] When non-test production flags are active, demo topup MUST fail closed
     monkeypatch.delenv("XIANLINJI_RUN_DB_TESTS", raising=False)

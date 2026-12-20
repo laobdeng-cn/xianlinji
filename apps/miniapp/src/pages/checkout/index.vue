@@ -120,15 +120,15 @@
             <view class="address-trigger address-empty">
               <view class="address-mark pickup-mark"><MarketIcon name="pin" :size="32" class="address-pin" /></view>
               <view class="address-copy">
-                <text class="recipient">{{ pickupPoints.length ? '请选择本地自提点' : '暂无可用本地自提点' }}</text>
-                <text class="place">{{ pickupPoints.length ? '点击下方选择一个自提点即可免运费结算' : '当前暂未开放自提点，请切换为快递/同城配送' }}</text>
+                <text class="recipient">{{ chosenStoreIds.length > 1 ? '跨店商品暂不支持合并自提' : eligiblePickupPoints.length ? '请选择本地自提点' : '当前店铺暂无可用自提点' }}</text>
+                <text class="place">{{ chosenStoreIds.length > 1 ? '请切换为快递/同城配送，或返回购物车按店铺分别结算' : eligiblePickupPoints.length ? '点击下方选择一个自提点即可免运费结算' : '当前商品所属门店暂未开放自提点，请切换为快递/同城配送' }}</text>
               </view>
             </view>
           </view>
 
-          <view v-if="pickupPickerOpen && pickupPoints.length" class="shopping-card address-options" aria-label="选择本地自提点">
+          <view v-if="pickupPickerOpen && eligiblePickupPoints.length" class="shopping-card address-options" aria-label="选择本地自提点">
             <button
-              v-for="pt in pickupPoints"
+              v-for="pt in eligiblePickupPoints"
               :key="pt.id"
               class="address-option"
               :class="{ picked: pt.id === selectedPickupPoint?.id }"
@@ -200,12 +200,12 @@
             </view>
 
             <view class="store-items">
-              <view v-for="item in card.items" :key="item.productId" class="item" @tap="toggle(item.productId)">
+              <view v-for="item in card.items" :key="cartLineKey(item.productId, item.specId)" class="item" @tap="toggle(cartLineKey(item.productId, item.specId))">
                 <view class="item-photo-wrap">
                   <view class="item-photo"><ProductCover :src="photo(item)" :name="item.name" :emoji-size="48" style="display:block;width:100%;height:100%" /></view>
-                  <button v-if="!isDirect" class="checkbox" :class="{ checked: selected?.includes(item.productId) }"
-                    :aria-label="(selected?.includes(item.productId) ? '取消选择' : '选择') + item.name"
-                    :aria-pressed="!!selected?.includes(item.productId)" :disabled="busy" @tap.stop="toggle(item.productId)">{{ selected?.includes(item.productId) ? '✓' : '' }}</button>
+                  <button v-if="!isDirect" class="checkbox" :class="{ checked: selected?.includes(cartLineKey(item.productId, item.specId)) }"
+                    :aria-label="(selected?.includes(cartLineKey(item.productId, item.specId)) ? '取消选择' : '选择') + item.name"
+                    :aria-pressed="!!selected?.includes(cartLineKey(item.productId, item.specId))" :disabled="busy" @tap.stop="toggle(cartLineKey(item.productId, item.specId))">{{ selected?.includes(cartLineKey(item.productId, item.specId)) ? '✓' : '' }}</button>
                 </view>
                 <view class="item-info">
                   <text class="item-name">{{ item.name }}</text>
@@ -216,7 +216,7 @@
                   </view>
                 </view>
                 <view class="item-amount">
-                  <text class="unit-price">¥{{ yuan(quotedPrices[item.productId] ?? item.price) }}</text>
+                  <text class="unit-price">¥{{ yuan(quotedPrices[cartLineKey(item.productId, item.specId)] ?? quotedPrices[item.productId] ?? item.price) }}</text>
                   <text class="item-qty">×{{ item.quantity }}</text>
                 </view>
               </view>
@@ -459,7 +459,7 @@ import AccountPageHeader from '@/components/AccountPageHeader.vue'
 import CheckoutBenefits from '@/components/CheckoutBenefits.vue'
 import type { BenefitsPanel } from '@/services/checkout-benefits'
 import { paymentPageUrl, paymentPreviewUrl } from '@/services/order-payment'
-import { availabilityLabel, cartTotal, productStock, purchaseLine, refreshCart, syncCart, groupCartItems, loadCartStoreNames, type CartItem } from '@/services/cart'
+import { availabilityLabel, cartLineKey, cartTotal, productStock, purchaseLine, refreshCart, syncCart, groupCartItems, loadCartStoreNames, type CartItem } from '@/services/cart'
 import { CatalogApiError, fetchProduct, yuan } from '@/services/api'
 import { checkoutLoginUrl, checkoutSourceLabel, parseCheckoutEntry, returnToCheckoutSource,
   type CheckoutEntry, type PurchaseEntry } from '@/services/checkout-entry'
@@ -537,9 +537,18 @@ let lastSubmission: { fingerprint: string; id: string } | undefined
 const recipient = computed(() => addressChoice.value
   ? addresses.value.find(item => item.id === addressChoice.value)
   : addresses.value.find(item => item.is_default) || addresses.value[0])
-const selectedPickupPoint = computed(() => pickupPointChoice.value
-  ? pickupPoints.value.find(pt => pt.id === pickupPointChoice.value)
-  : pickupPoints.value[0])
+const chosen = computed(() => items.value.filter(item => item.availability === 'available' && selected.value?.includes(cartLineKey(item.productId, item.specId))))
+const chosenStoreIds = computed(() => [...new Set(chosen.value.map(item => item.storeId).filter(Boolean))])
+const eligiblePickupPoints = computed(() => {
+  if (chosenStoreIds.value.length !== 1) return []
+  const sid = chosenStoreIds.value[0]
+  return pickupPoints.value.filter(pt => pt.store_id === sid)
+})
+const selectedPickupPoint = computed(() => {
+  const list = eligiblePickupPoints.value
+  if (!list.length) return undefined
+  return pickupPointChoice.value ? (list.find(pt => pt.id === pickupPointChoice.value) || list[0]) : list[0]
+})
 const hasDestination = computed(() => fulfillmentMode.value === 'pickup' ? !!selectedPickupPoint.value : !!recipient.value)
 const walletBalanceCents = computed(() => Math.max(0, Number(quote.value?.wallet_balance_cents) || 0))
 const walletAppliedCents = computed(() => Math.max(0, Number(quote.value?.wallet_applied_cents) || 0))
@@ -550,7 +559,6 @@ const cashPayableCents = computed(() => {
   if (quote.value?.total_amount == null) return 0
   return Math.max(0, Math.round(Number(quote.value.total_amount) * 100) - walletAppliedCents.value)
 })
-const chosen = computed(() => items.value.filter(item => item.availability === 'available' && selected.value?.includes(item.productId)))
 const chosenQuantity = computed(() => chosen.value.reduce((sum,item) => sum + item.quantity,0))
 const chosenSubtotal = computed(() => cartTotal(chosen.value))
 const storeCards = computed(() => groups.value.map(group => {
@@ -560,13 +568,13 @@ const storeCards = computed(() => groups.value.map(group => {
     storeId: group.storeId,
     storeName: storeQuote?.store_name || storeNames.value[group.storeId] || '店铺商品',
     items: group.items,
-    hasChosen: group.items.some(item => selected.value?.includes(item.productId)),
+    hasChosen: group.items.some(item => selected.value?.includes(cartLineKey(item.productId, item.specId))),
     quotedIndex,
     storeQuote,
   }
 }))
 const quotedPrices = computed(() => Object.fromEntries(quote.value?.stores.flatMap(store =>
-  (store.lines || []).map(line => [line.product_id, line.unit_price])) || []))
+  (store.lines || []).map(line => [cartLineKey(line.product_id, line.spec_id), line.unit_price])) || []))
 const priceChanges = computed(() => reviewedQuote.value && quote.value
   ? compareCheckoutQuotes(reviewedQuote.value, quote.value) : undefined)
 const addressProblem = computed(() => quoteProblem.value?.code === 'address_out_of_range'
@@ -1127,8 +1135,15 @@ async function loadCheckout() {
     const previous = selected.value
     items.value = lines.filter(item => item.availability === 'available')
     addresses.value = list
-    selected.value = items.value.filter(item => previous === null || previous.includes(item.productId))
-      .map(item => item.productId)
+    selected.value = items.value.filter(item => {
+      const key = cartLineKey(item.productId, item.specId)
+      return previous === null || previous.includes(key) || previous.includes(item.productId)
+    }).map(item => cartLineKey(item.productId, item.specId))
+    if (eligiblePickupPoints.value.length && !eligiblePickupPoints.value.some(pt => pt.id === pickupPointChoice.value)) {
+      pickupPointChoice.value = eligiblePickupPoints.value[0].id
+    } else if (!eligiblePickupPoints.value.length) {
+      pickupPointChoice.value = ''
+    }
     const address = recipient.value
     const changedArea = accountChanged || addressBefore?.id !== address?.id || addressBefore?.province !== address?.province
       || addressBefore?.city !== address?.city || addressBefore?.district !== address?.district
@@ -1159,12 +1174,14 @@ async function loadItems(checkoutEntry: PurchaseEntry) {
     const lines = await refreshCart(checkoutEntry.productIds)
     if (!checkoutEntry.productIds) return lines
     const requested = new Set(checkoutEntry.productIds)
-    const selectedLines = lines.filter(item => requested.has(item.productId))
+    const matchesKey = (item: CartItem, keys: Set<string>) =>
+      keys.has(cartLineKey(item.productId, item.specId)) || keys.has(item.productId)
+    const selectedLines = lines.filter(item => matchesKey(item, requested))
     const expected = new Set(selected.value ?? checkoutEntry.productIds)
-    if ([...expected].some(id => !selectedLines.some(item => item.productId === id))) {
+    if ([...expected].some(id => !selectedLines.some(item => cartLineKey(item.productId, item.specId) === id || item.productId === id))) {
       throw new CheckoutAvailabilityError('购物车商品已变动，请返回购物车重新选择。')
     }
-    const blocked = selectedLines.find(item => expected.has(item.productId) && item.availability !== 'available')
+    const blocked = selectedLines.find(item => matchesKey(item, expected) && item.availability !== 'available')
     if (blocked && blocked.availability !== 'available') {
       throw new CheckoutAvailabilityError('「' + blocked.name + '」' + availabilityLabel[blocked.availability] + '，请返回购物车处理。')
     }

@@ -156,8 +156,17 @@ export function fetchStore(id: string) {
 export function fetchStoreShippingPolicy(id: string) {
   return requestCatalog<StoreShippingPolicy>(`/api/v1/stores/${encodeURIComponent(id)}/shipping-policy`)
 }
+export interface StorefrontFeatures {
+  private_membership_gate_enabled: boolean
+  wallet_topup_enabled: boolean
+  social_gift_enabled: boolean
+  subscription_box_enabled: boolean
+}
 export function fetchHomeConfig() {
-  return requestCatalog<HomeConfig>('/api/v1/storefront/home-config')
+  return requestCatalog<HomeConfig & { features?: StorefrontFeatures }>('/api/v1/storefront/home-config')
+}
+export function fetchStorefrontFeatures() {
+  return requestCatalog<StorefrontFeatures>('/api/v1/storefront/features')
 }
 export type ProductSort = 'price_asc' | 'price_desc'
 

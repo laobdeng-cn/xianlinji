@@ -202,8 +202,8 @@
             </button>
           </view>
 
-          <!-- P0-2：私域送礼快捷条（免问地址送好友） -->
-          <button v-if="stockState === 'available'" class="gift-entry-bar" @tap="openGiftSheet">
+          <!-- P0-2：私域送礼快捷条（按后端特性开关控制） -->
+          <button v-if="stockState === 'available' && socialGiftEnabled" class="gift-entry-bar" @tap="openGiftSheet">
             <view class="gift-entry-left">
               <text class="gift-entry-badge">送礼</text>
               <text class="gift-entry-copy">免问地址送好友 · 领礼即享会员</text>
@@ -501,7 +501,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { onLoad, onPageScroll, onShareAppMessage, onShareTimeline, onShow } from '@dcloudio/uni-app'
 import ProductCover from '@/components/ProductCover.vue'
 import ReviewStars from '@/components/ReviewStars.vue'
-import { CatalogApiError, fetchProduct, fetchStore, fetchStoreShippingPolicy, imageUrl, requestCatalog, yuan, type Product, type Store, type StoreShippingPolicy } from '@/services/api'
+import { CatalogApiError, fetchProduct, fetchStore, fetchStorefrontFeatures, fetchStoreShippingPolicy, imageUrl, requestCatalog, yuan, type Product, type Store, type StoreShippingPolicy } from '@/services/api'
 import { isLoggedIn, type ProductBatchTrace } from '@/services/consumer'
 import { createGiftOrder, fetchPresaleCalendar, togglePresaleReminder } from '@/services/gifts-presale'
 import { claimCampaign, fetchCampaigns, fetchCouponWallet, type CouponCampaign } from '@/services/platform-coupons'
@@ -573,6 +573,7 @@ const productId = ref('')
 const product = ref<Product | null>(null)
 const selectedSpecId = ref('')
 const shippingPolicy = ref<StoreShippingPolicy | null>(null)
+const socialGiftEnabled = ref(false)
 const giftSheetOpen = ref(false)
 function openHelp() { uni.navigateTo({ url: '/pages/support/help' }) }
 const giftCreating = ref(false)
@@ -717,6 +718,9 @@ async function load(showSkeleton = true) {
       void fetchStoreShippingPolicy(current.store_id).then(pol => {
         if (product.value?.store_id === current.store_id) shippingPolicy.value = pol
       }).catch(() => {})
+      void fetchStorefrontFeatures().then(f => {
+        socialGiftEnabled.value = Boolean(f.social_gift_enabled)
+      }).catch(() => { socialGiftEnabled.value = false })
     }
     if (product.value?.id === current.id) {
       void loadCoupons(current)

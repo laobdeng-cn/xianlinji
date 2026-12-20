@@ -717,6 +717,12 @@ async function load() {
 function refreshCartCount() { cartItems.value = cartCount() }
 
 async function addPick(product: Product) {
+  const activeSpecs = (product.specs || []).filter(s => s.is_active)
+  if (activeSpecs.length > 0) {
+    uni.showToast({ title: '请先选择具体规格', icon: 'none' })
+    openProduct(product.id)
+    return
+  }
   try {
     if (!await addToCart(product)) return uni.showToast({ title: '该商品暂时无货', icon: 'none' })
     refreshCartCount()

@@ -105,9 +105,9 @@ class CheckoutQuoteIn(BaseModel):
     @field_validator("items")
     @classmethod
     def no_repeated_items(cls, value: list[OrderLineIn]):
-        ids = [line.product_id for line in value]
-        if len(ids) != len(set(ids)):
-            raise ValueError("同一商品不得重复提交，请先合并购物车数量")
+        keys = [(line.product_id, line.spec_id) for line in value]
+        if len(keys) != len(set(keys)):
+            raise ValueError("同一商品的相同规格不得重复提交，请先合并购物车数量")
         return value
 
     @model_validator(mode="after")

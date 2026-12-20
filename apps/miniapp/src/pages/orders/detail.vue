@@ -748,29 +748,63 @@ async function reorderThisOrder() {
   if (!order.value || reordering.value || demo.value) return
   reordering.value = true
   try {
-    const qtyById = new Map<string, number>()
+    const qtyByKey = new Map<string, { productId: string; specId: string | null; quantity: number }>()
     for (const store of order.value.stores) {
       for (const item of store.items) {
-        qtyById.set(item.product_id, (qtyById.get(item.product_id) || 0) + item.quantity)
+        const specId = item.spec_id || null
+        const key = `${item.product_id}:${specId || ''}`
+        const prev = qtyByKey.get(key)
+        qtyByKey.set(key, {
+          productId: item.product_id,
+          specId,
+          quantity: (prev?.quantity || 0) + item.quantity,
+        })
       }
     }
-    const entries = [...qtyById.entries()]
-    const results = await Promise.allSettled(entries.map(([id]) => fetchProduct(id)))
-    const ready: { product: Product; quantity: number }[] = []
-    for (let i = 0; i < entries.length; i++) {
-      const res = results[i]
-      if (res.status === 'fulfilled' && res.value.stock_quantity > 0) {
-        ready.push({ product: res.value, quantity: entries[i][1] })
+    const entries = [...qtyByKey.values()]
+    const uniqueIds = [...new Set(entries.map(e => e.productId))]
+    const fetched = await Promise.allSettled(uniqueIds.map(id => fetchProduct(id)))
+    const productMap = new Map<string, Product>()
+    uniqueIds.forEach((id, idx) => {
+      const r = fetched[idx]
+      if (r.status === 'fulfilled') productMap.set(id, r.value)
+    })
+    const ready: { product: Product; quantity: number; specId?: string | null }[] = []
+    let skippedSpecCount = 0
+    for (const entry of entries) {
+      const prod = productMap.get(entry.productId)
+      if (!prod) continue
+      const activeSpecs = (prod.specs || []).filter(s => s.is_active)
+      if (entry.specId) {
+        const matchedSpec = activeSpecs.find(s => s.id === entry.specId && s.stock_quantity > 0)
+        if (matchedSpec) {
+          ready.push({ product: prod, quantity: entry.quantity, specId: matchedSpec.id })
+        } else {
+          skippedSpecCount += 1
+        }
+      } else if (activeSpecs.length > 0) {
+        skippedSpecCount += 1
+      } else if (prod.stock_quantity > 0) {
+        ready.push({ product: prod, quantity: entry.quantity })
       }
     }
     if (!ready.length) {
-      uni.showToast({ title: '原订单商品暂已下架或无货', icon: 'none' })
+      uni.showToast({
+        title: skippedSpecCount ? '原规格已调整，请在商品页重新选择规格' : '原订单商品暂已下架或无货',
+        icon: 'none',
+        duration: 2400,
+      })
       return
     }
     await addReorderedProducts(ready)
     uni.showToast({
-      title: ready.length < entries.length ? `已加购 ${ready.length} 件可售商品` : '已加入购物车',
+      title: skippedSpecCount
+        ? `已加购 ${ready.length} 件，另有 ${skippedSpecCount} 件规格已调整需重选`
+        : ready.length < entries.length
+          ? `已加购 ${ready.length} 件可售商品`
+          : '已加入购物车',
       icon: 'success',
+      duration: 2200,
     })
     uni.navigateTo({ url: '/pages/cart/index' })
   } catch {

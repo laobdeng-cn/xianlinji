@@ -95,7 +95,7 @@
 
           <view
             v-for="item in group.items"
-            :key="item.productId"
+            :key="cartLineKey(item.productId, item.specId)"
             class="cart-row"
             :class="{ 'cart-row--inactive': item.availability === 'sold-out' || item.availability === 'unlisted' }"
           >
@@ -126,7 +126,7 @@
                     v-if="managing && (item.availability === 'available' || item.availability === 'unchecked')"
                     class="item-remove"
                     :aria-label="'移除 ' + item.name"
-                    @tap="remove(item.productId)"
+                    @tap="remove(item)"
                   >
                     移除
                   </button>
@@ -177,7 +177,7 @@
                   <button class="issue-btn issue-btn--primary" :disabled="loading" @tap="adjust(item)">
                     调整为 {{ maxQuantity(item) }} 件
                   </button>
-                  <button class="issue-btn issue-btn--outline" :disabled="loading" @tap="remove(item.productId)">
+                  <button class="issue-btn issue-btn--outline" :disabled="loading" @tap="remove(item)">
                     移除
                   </button>
                 </view>
@@ -194,7 +194,7 @@
               <!-- 售罄 / 下架 -->
               <view v-else class="item-foot">
                 <text class="issue-muted">该商品{{ availabilityLabel[item.availability] }}</text>
-                <button class="issue-btn issue-btn--outline" :disabled="loading" @tap="remove(item.productId)">移除</button>
+                <button class="issue-btn issue-btn--outline" :disabled="loading" @tap="remove(item)">移除</button>
               </view>
             </view>
           </view>
@@ -351,7 +351,7 @@ import { checkoutUrl, MAX_CHECKOUT_PRODUCTS } from '@/services/checkout-entry'
 import { isLoggedIn } from '@/services/consumer'
 import { displayPrice, orderPreviewProducts, storefrontCover, storefrontPhotos } from '@/services/storefront-media'
 import {
-  addToCart, availabilityLabel, cartTotal, getCart, groupCartItems, loadCartStores, refreshCart, removeFromCart,
+  addToCart, availabilityLabel, cartLineKey, cartTotal, getCart, groupCartItems, loadCartStores, refreshCart, removeFromCart,
   setCartQuantity, setCartSelection, MAX_PURCHASE_QUANTITY, type CartItem,
 } from '@/services/cart'
 
@@ -430,7 +430,7 @@ const recommendations = computed(() => {
 
 function hasDiscount(item: CartItem) { return !!item.listPrice && Number(item.listPrice) > Number(item.price) }
 function photo(item: CartItem) { return storefrontPhotos({ id: item.productId, image_url: item.imageUrl })[0] }
-function itemMeta(item: CartItem) { return [item.unit, item.origin].filter(Boolean).join(' · ') }
+function itemMeta(item: CartItem) { return [item.specLabel, item.unit, item.origin].filter(Boolean).join(' · ') }
 
 async function load() {
   if (loading.value) return
@@ -462,27 +462,33 @@ async function updateCart(operation: () => Promise<CartItem[]>) {
   catch { uni.showToast({ title: '购物车更新失败，请重试', icon: 'none' }) }
   finally { loading.value = false }
 }
-function change(item: CartItem, delta: number) { return updateCart(() => setCartQuantity(item.productId, item.quantity + delta)) }
+function change(item: CartItem, delta: number) { return updateCart(() => setCartQuantity(item.productId, item.quantity + delta, item.specId)) }
 function adjust(item: CartItem) {
-  if (item.availability === 'insufficient') return updateCart(() => setCartQuantity(item.productId, maxQuantity(item)))
+  if (item.availability === 'insufficient') return updateCart(() => setCartQuantity(item.productId, maxQuantity(item), item.specId))
 }
-function remove(id: string) { return updateCart(() => removeFromCart(id)) }
+function remove(item: CartItem) { return updateCart(() => removeFromCart(item.productId, item.specId)) }
 async function clearInvalidItems() {
-  const targets = invalidItems.value.map(item => item.productId)
+  const targets = invalidItems.value.map(item => ({ productId: item.productId, specId: item.specId }))
   if (!targets.length || loading.value) return
   await updateCart(async () => {
     let latest = getCart()
-    for (const id of targets) latest = await removeFromCart(id)
+    for (const target of targets) latest = await removeFromCart(target.productId, target.specId)
     return latest
   })
   uni.showToast({ title: '已清理失效商品', icon: 'success' })
 }
 function openCoupons() { uni.navigateTo({ url: '/pages/coupons/center' }) }
 function choose(lines: CartItem[], selected: boolean) {
-  return updateCart(() => setCartSelection(lines.map(item => item.productId), selected))
+  return updateCart(() => setCartSelection(lines.map(item => ({ productId: item.productId, specId: item.specId })), selected))
 }
 
 function addRecommended(product: Product) {
+  const activeSpecs = (product.specs || []).filter(s => s.is_active)
+  if (activeSpecs.length > 0) {
+    uni.showToast({ title: '请先选择商品规格', icon: 'none' })
+    detail(product.id)
+    return
+  }
   return updateCart(async () => {
     if (!await addToCart(product)) {
       uni.showToast({ title: '该商品暂时无货', icon: 'none' })
@@ -518,7 +524,9 @@ function checkout() {
     uni.showToast({ title: '每次最多结算 ' + MAX_CHECKOUT_PRODUCTS + ' 种商品', icon: 'none' })
     return
   }
-  uni.navigateTo({ url: checkoutUrl({ mode: 'cart', productIds: selectedItems.value.map(item => item.productId) }) })
+  uni.navigateTo({
+    url: checkoutUrl({ mode: 'cart', productIds: selectedItems.value.map(item => cartLineKey(item.productId, item.specId)) }),
+  })
 }
 
 onLoad(loadDiscovery)

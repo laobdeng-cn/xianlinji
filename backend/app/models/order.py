@@ -118,7 +118,6 @@ class MerchantOrder(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 class OrderItem(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "order_items"
     __table_args__ = (
-        UniqueConstraint("merchant_order_id", "product_id", name="uq_order_item_product"),
         CheckConstraint("quantity BETWEEN 1 AND 99", name="ck_order_item_quantity"),
         CheckConstraint("unit_price >= 0 AND line_total >= 0", name="ck_order_item_price"),
         CheckConstraint("points_discount >= 0", name="ck_order_items_points_discount"),

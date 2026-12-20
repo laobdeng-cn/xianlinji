@@ -44,17 +44,23 @@ def check_first_payment(db: Session, order: ConsumerOrder) -> None:
         raise CheckoutError(409, "coupon_new_user_only", "首单资格已使用，请取消订单后重新下单")
 
 
-def _eligible_lines(groups: dict, campaign: CouponCampaign) -> list[tuple[UUID, int, int]]:
+def _eligible_lines(groups: dict, campaign: CouponCampaign) -> list[tuple[tuple[UUID, UUID | None], int, int]]:
     rows = []
     for store_id, group in groups.items():
         if campaign.scope_type == "store" and store_id != campaign.store_id:
             continue
-        for product, quantity in group.lines:
+        entries = (
+            group.iter_lines()
+            if hasattr(group, "iter_lines")
+            else [(product, None, quantity) for product, quantity in group.lines]
+        )
+        for product, spec, quantity in entries:
             if campaign.scope_type == "category" and product.category_id != campaign.category_id:
                 continue
-            unit_price = group.line_price(product) if hasattr(group, "line_price") else product.price
-            rows.append((product.id, int(unit_price * 100), quantity))
-    return sorted(rows, key=lambda line: line[0])
+            unit_price = group.line_price(product, spec) if hasattr(group, "line_price") else product.price
+            key = (product.id, spec.id if spec is not None else None)
+            rows.append((key, int(unit_price * 100), quantity))
+    return sorted(rows, key=lambda line: (line[0][0], str(line[0][1] or "")))
 
 
 def checkout_coupon(db: Session, user_id: UUID, groups: dict, claim_id: UUID | None,

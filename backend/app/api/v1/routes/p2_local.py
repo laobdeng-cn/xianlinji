@@ -106,12 +106,14 @@ def _serialize_reservation(
         "pickup_point_address": point.address if point else "",
         "pickup_hours": point.pickup_hours if point else "",
         "product_id": str(res.product_id),
+        "product_spec_id": str(res.product_spec_id) if res.product_spec_id else None,
         "product_name": res.product_name_snapshot,
         "product_image": cover,
         "unit_price_yuan": _yuan_str(res.unit_price_cents),
         "quantity": res.quantity,
         "total_yuan": _yuan_str(res.total_cents),
         "pickup_date": res.pickup_date.isoformat(),
+        "expires_at": res.expires_at,
         "contact_name": res.contact_name,
         "contact_phone": res.contact_phone,
         "note": res.note,
@@ -177,11 +179,61 @@ class PickupReservationCreateIn(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     pickup_point_id: UUID
     product_id: UUID
+    product_spec_id: UUID | None = None
+    client_request_id: UUID | None = None
     quantity: int = Field(default=1, ge=1, le=50)
     pickup_date: date | None = None
     contact_name: str = Field(min_length=1, max_length=64)
     contact_phone: str = Field(min_length=7, max_length=32)
     note: str = Field(default="", max_length=200)
+
+
+def _restore_reservation_stock(db: Session, res: PickupReservation) -> Product | None:
+    """Restore reserved inventory back to the exact original SKU (or single-SKU product) safely."""
+    product = db.scalar(select(Product).where(Product.id == res.product_id).with_for_update())
+    if product is None:
+        return None
+    all_specs = db.scalars(
+        select(ProductSpec)
+        .where(ProductSpec.product_id == product.id)
+        .order_by(ProductSpec.id)
+        .with_for_update()
+    ).all()
+    if res.product_spec_id is not None:
+        target_spec = next((s for s in all_specs if s.id == res.product_spec_id), None)
+        if target_spec is not None:
+            target_spec.stock_quantity += res.quantity
+            product.stock_quantity = sum(max(0, s.stock_quantity) for s in all_specs if s.is_active)
+            return product
+    active_specs = [s for s in all_specs if s.is_active]
+    if len(active_specs) == 1:
+        active_specs[0].stock_quantity += res.quantity
+        product.stock_quantity = active_specs[0].stock_quantity
+    elif not all_specs:
+        product.stock_quantity += res.quantity
+    return product
+
+
+def expire_overdue_pickup_reservations(db: Session, *, now: datetime | None = None, limit: int = 100) -> int:
+    """Expire overdue reserved offline pickup reservations and restore their exact SKU inventory."""
+    current = now or _utc_now()
+    rows = db.scalars(
+        select(PickupReservation)
+        .where(
+            PickupReservation.status == "reserved",
+            PickupReservation.expires_at.is_not(None),
+            PickupReservation.expires_at <= current,
+        )
+        .order_by(PickupReservation.expires_at, PickupReservation.id)
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+    ).all()
+    expired = 0
+    for res in rows:
+        _restore_reservation_stock(db, res)
+        res.status = "expired"
+        expired += 1
+    return expired
 
 
 @router.get("/storefront/pickup-points")
@@ -200,6 +252,8 @@ def list_public_pickup_points(db: Db, response: Response):
 @router.get("/consumer/pickup-reservations")
 def list_my_pickup_reservations(db: Db, user: Consumer, response: Response):
     response.headers["Cache-Control"] = "no-store"
+    if expire_overdue_pickup_reservations(db, limit=50) > 0:
+        db.commit()
     rows = db.scalars(
         select(PickupReservation)
         .where(PickupReservation.user_id == user.id)
@@ -216,6 +270,18 @@ def list_my_pickup_reservations(db: Db, user: Consumer, response: Response):
 @router.post("/consumer/pickup-reservations", status_code=201)
 def create_pickup_reservation(payload: PickupReservationCreateIn, db: Db, user: Consumer):
     require_private_member_access(db, user, action_label="预约本地定点自提")
+    if payload.client_request_id is not None:
+        db.scalar(select(User.id).where(User.id == user.id).with_for_update())
+        existing = db.scalar(
+            select(PickupReservation).where(
+                PickupReservation.user_id == user.id,
+                PickupReservation.client_request_id == payload.client_request_id,
+            )
+        )
+        if existing is not None:
+            return _serialize_reservation(
+                existing, db.get(PickupPoint, existing.pickup_point_id), db.get(Product, existing.product_id)
+            )
     point = db.scalar(select(PickupPoint).where(PickupPoint.id == payload.pickup_point_id, PickupPoint.is_active.is_(True)))
     if point is None:
         raise HTTPException(404, "自提点不存在或已暂停开放")
@@ -234,10 +300,17 @@ def create_pickup_reservation(payload: PickupReservationCreateIn, db: Db, user: 
         .order_by(ProductSpec.id)
         .with_for_update()
     ).all()
-    if len(active_specs) > 1:
-        raise HTTPException(409, f"多规格商品【{product.name}】请在详情页选择规格后通过「本地免费自提」下单")
-    single_spec = active_specs[0] if len(active_specs) == 1 else None
-    avail_stock = single_spec.stock_quantity if single_spec is not None else product.stock_quantity
+    chosen_spec: ProductSpec | None = None
+    if payload.product_spec_id is not None:
+        chosen_spec = next((s for s in active_specs if s.id == payload.product_spec_id), None)
+        if chosen_spec is None:
+            raise HTTPException(404, "所选商品规格不存在或已停用")
+    elif len(active_specs) > 1:
+        raise HTTPException(409, f"多规格商品【{product.name}】请选择具体规格后再预约或下单自提")
+    elif len(active_specs) == 1:
+        chosen_spec = active_specs[0]
+
+    avail_stock = chosen_spec.stock_quantity if chosen_spec is not None else product.stock_quantity
     if avail_stock < payload.quantity:
         raise HTTPException(409, f"商品当前剩余库存 {avail_stock} 份，不足以预约 {payload.quantity} 份")
 
@@ -246,23 +319,27 @@ def create_pickup_reservation(payload: PickupReservationCreateIn, db: Db, user: 
     if target_date < today:
         raise HTTPException(400, "自提日期不能早于今天")
 
-    if single_spec is not None:
-        single_spec.stock_quantity -= payload.quantity
-        product.stock_quantity = single_spec.stock_quantity
-        unit_cents = _price_to_cents(single_spec.price)
+    if chosen_spec is not None:
+        chosen_spec.stock_quantity -= payload.quantity
+        product.stock_quantity = sum(max(0, s.stock_quantity) for s in active_specs)
+        unit_cents = _price_to_cents(chosen_spec.price)
     else:
         product.stock_quantity -= payload.quantity
         unit_cents = _price_to_cents(product.price)
+    now = _utc_now()
     res = PickupReservation(
         user_id=user.id,
         pickup_point_id=point.id,
         product_id=product.id,
-        product_name_snapshot=product.name,
+        product_spec_id=chosen_spec.id if chosen_spec is not None else None,
+        product_name_snapshot=f"{product.name}（{chosen_spec.label}）" if chosen_spec is not None else product.name,
         unit_price_cents=unit_cents,
         quantity=payload.quantity,
         total_cents=unit_cents * payload.quantity,
         pickup_code=_generate_pickup_code(db),
         pickup_date=target_date,
+        expires_at=now + timedelta(hours=48),
+        client_request_id=payload.client_request_id,
         contact_name=payload.contact_name,
         contact_phone=payload.contact_phone,
         note=payload.note,
@@ -286,20 +363,7 @@ def cancel_pickup_reservation(res_id: UUID, db: Db, user: Consumer):
     if res.status != "reserved":
         raise HTTPException(409, "仅待自提状态的预约可取消")
 
-    product = db.scalar(select(Product).where(Product.id == res.product_id).with_for_update())
-    if product is not None:
-        active_specs = db.scalars(
-            select(ProductSpec)
-            .where(ProductSpec.product_id == product.id, ProductSpec.is_active.is_(True))
-            .order_by(ProductSpec.id)
-            .with_for_update()
-        ).all()
-        if len(active_specs) == 1:
-            active_specs[0].stock_quantity += res.quantity
-            product.stock_quantity = active_specs[0].stock_quantity
-        else:
-            product.stock_quantity += res.quantity
-
+    product = _restore_reservation_stock(db, res)
     res.status = "cancelled"
     db.commit()
     db.refresh(res)
