@@ -161,7 +161,7 @@ import { onShow } from '@dcloudio/uni-app'
 import ProductCover from '@/components/ProductCover.vue'
 import { accountPreview, favoriteCategories, favoriteExamples, type FavoriteExample } from '@/services/account-preview'
 import { fetchCategories, fetchProduct } from '@/services/api'
-import { addToCart } from '@/services/cart'
+import { addToCart, resolveQuickAddSpec } from '@/services/cart'
 import { isLoggedIn, token } from '@/services/consumer'
 import { libraryError, libraryLogin, saveLibraryItem, useLibraryList } from '@/services/consumer-library'
 import { displayPrice, storefrontPhotos } from '@/services/storefront-media'
@@ -340,7 +340,13 @@ async function addFavorite(item: FavoriteCard) {
   try {
     const product = await fetchProduct(item.id)
     if (access === token()) {
-      const added = await addToCart(product)
+      const specChoice = resolveQuickAddSpec(product)
+      if (specChoice.needsPicker) {
+        uni.showToast({ title: '该商品有多种规格，请先选择规格', icon: 'none' })
+        openItem(item)
+        return
+      }
+      const added = await addToCart(product, 1, specChoice.specId)
       uni.showToast({ title: added ? '已加入购物车' : '库存不足', icon: added ? 'success' : 'none' })
     }
   } catch (reason) {

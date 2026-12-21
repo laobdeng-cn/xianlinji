@@ -1,5 +1,23 @@
 import type { CheckoutQuote, StoreQuote } from './consumer'
-import { cartLineKey } from './cart'
+
+export function cartLineKey(productId: string, specId?: string | null): string {
+  return specId ? `${productId}:${specId}` : productId
+}
+
+export function resolvePickupRestrictionNote(params: {
+  storeIds: string[]
+  eligiblePointsCount: number
+  storeDeliveryPaused?: boolean
+}): string {
+  if (params.storeIds.length > 1) {
+    return '跨店合并结算暂不支持统一自提，请分店单独结算或改用送货上门'
+  }
+  if (params.eligiblePointsCount > 0) return ''
+  if (params.storeDeliveryPaused) {
+    return '当前门店已暂停自提服务，已为您切换为送货上门'
+  }
+  return '当前商品所属门店暂无可用自提点，已为您切换为送货上门'
+}
 
 export interface CouponClaimLike {
   id: string

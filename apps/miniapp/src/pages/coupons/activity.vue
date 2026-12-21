@@ -53,7 +53,7 @@
             </view>
             <view class="benefit-row">
               <text class="benefit-label">使用门槛</text>
-              <text class="benefit-val">商品金额满 <text class="min-spend">¥{{ coupon.threshold }}</text></text>
+              <text class="benefit-val">商品金额满 <text class="min-spend">¥{{ displayPrice(coupon.threshold) }}</text></text>
             </view>
             <view class="benefit-row">
               <text class="benefit-label">活动时间</text>
@@ -143,7 +143,7 @@ import CouponHero from '@/components/CouponHero.vue'
 import CouponTicket from '@/components/CouponTicket.vue'
 import ProductCover from '@/components/ProductCover.vue'
 import { fetchCategories, fetchProduct, fetchProducts, fetchStores, type Product } from '@/services/api'
-import { addToCart } from '@/services/cart'
+import { addToCart, resolveQuickAddSpec } from '@/services/cart'
 import { isLoggedIn, token } from '@/services/consumer'
 import {
   claimableCoupons,
@@ -303,7 +303,13 @@ async function add(id: string) {
   adding.value = [...adding.value, id]
   try {
     const product = await fetchProduct(id)
-    if (!(await addToCart(product))) return toast('商品暂时缺货')
+    const specChoice = resolveQuickAddSpec(product)
+    if (specChoice.needsPicker) {
+      toast('该商品有多种规格，请先选择规格')
+      openProduct(product.id)
+      return
+    }
+    if (!(await addToCart(product, 1, specChoice.specId))) return toast('商品暂时缺货')
     uni.showToast({ title: '已加入购物车', icon: 'success' })
   } catch (reason) {
     toast(reason instanceof Error ? reason.message : '加入购物车失败')

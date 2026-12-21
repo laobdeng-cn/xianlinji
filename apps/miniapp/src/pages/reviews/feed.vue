@@ -119,7 +119,7 @@ import ProductCover from '@/components/ProductCover.vue'
 import ReviewProductSummary from '@/components/ReviewProductSummary.vue'
 import ReviewStars from '@/components/ReviewStars.vue'
 import { fetchProduct, fetchStore, type Product } from '@/services/api'
-import { addToCart } from '@/services/cart'
+import { addToCart, resolveQuickAddSpec } from '@/services/cart'
 import { checkoutUrl } from '@/services/checkout-entry'
 import { reviewExamples, reviewSampleStore, reviewSampleTarget } from '@/services/review-examples'
 import { DEMO_REVIEW_OWNER, DEMO_REVIEW_PRODUCT, DEMO_REVIEW_STORE, fetchPublicReviews, readReviews, reviewPreview, reviewTime, serviceFields, type Review } from '@/services/reviews'
@@ -249,14 +249,28 @@ async function add() {
   try {
     const current = await fetchProduct(id.value)
     product.value = current
-    if (!await addToCart(current)) throw new Error('商品暂无库存')
+    const specChoice = resolveQuickAddSpec(current)
+    if (specChoice.needsPicker) {
+      uni.showToast({ title: '该商品有多种规格，请先选择规格', icon: 'none' })
+      openSubject()
+      return
+    }
+    if (!await addToCart(current, 1, specChoice.specId)) throw new Error('商品暂无库存')
     uni.showToast({ title: '已加入购物车', icon: 'success' })
   } catch (reason) {
     uni.showToast({ title: reason instanceof Error ? reason.message : '加入购物车失败', icon: 'none' })
   }
 }
 function buy() {
-  if (product.value?.stock_quantity) uni.navigateTo({ url: checkoutUrl({ mode:'direct', productId:id.value, quantity:1 }) })
+  const current = product.value
+  if (!current?.stock_quantity) return
+  const specChoice = resolveQuickAddSpec(current)
+  if (specChoice.needsPicker) {
+    uni.showToast({ title: '该商品有多种规格，请先选择规格', icon: 'none' })
+    openSubject()
+    return
+  }
+  uni.navigateTo({ url: checkoutUrl({ mode:'direct', productId:id.value, specId: specChoice.specId, quantity:1 }) })
 }
 
 onLoad(options => {

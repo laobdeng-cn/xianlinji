@@ -79,11 +79,16 @@ export function startsAt(coupon: Coupon) { return Date.parse(coupon.start + 'T00
 export function expiresAt(coupon: Coupon) { return Date.parse(coupon.end + 'T23:59:59.999+08:00') }
 export function claimIsOpen(coupon: Coupon, now = Date.now()) { return startsAt(coupon) <= now && now <= expiresAt(coupon) }
 
+export function formatCouponMoney(value: number): string {
+  return Number.isFinite(value) ? Number(value).toFixed(2) : '0.00'
+}
 export function formatCouponDate(date: string) { return date.replace(/-/g,'.') }
 export function couponBenefit(coupon: Coupon) {
   return coupon.amount
-    ? (coupon.threshold <= 0 ? '无门槛立减 ¥' + coupon.amount : '满 ¥' + coupon.threshold + ' 减 ¥' + coupon.amount)
-    : '满 ¥' + coupon.threshold + ' 享 ' + coupon.rate + ' 折，最高减 ¥' + coupon.cap
+    ? (coupon.threshold <= 0
+        ? '无门槛立减 ¥' + formatCouponMoney(coupon.amount)
+        : '满 ¥' + formatCouponMoney(coupon.threshold) + ' 减 ¥' + formatCouponMoney(coupon.amount))
+    : '满 ¥' + formatCouponMoney(coupon.threshold) + ' 享 ' + coupon.rate + ' 折，最高减 ¥' + formatCouponMoney(coupon.cap ?? 0)
 }
 export function isOwned(id: string, claims: string[]) { return walletStarters.some(coupon => coupon.id === id) || claims.includes(id) }
 

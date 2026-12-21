@@ -5,6 +5,7 @@ import {
   compareCheckoutQuotes,
   estimateCouponReduction,
   pickBestCouponId,
+  resolvePickupRestrictionNote,
 } from '../src/services/checkout-quote.ts'
 
 describe('checkout-quote service', () => {
@@ -120,5 +121,79 @@ describe('coupon estimation and auto-best recommendation', () => {
       cart,
     )
     assert.equal(best, 'c-best')
+  })
+})
+
+describe('Round 10 multi-spec quote comparison and pickup restriction fallback', () => {
+  it('returns undefined for identical multi-spec quotes of the same product (NEW-P1-01)', () => {
+    const quote = {
+      total_amount: '72.00',
+      points_applied: 0,
+      coupon_discount: 0,
+      stores: [
+        {
+          store_id: 's1',
+          store_name: '自戎农场',
+          subtotal_amount: '72.00',
+          delivery_fee: '0.00',
+          lines: [
+            { product_id: 'p1', spec_id: 'sp-small', spec_label: '500g小装', name: '甜玉米', unit_price: '20.00' },
+            { product_id: 'p1', spec_id: 'sp-large', spec_label: '1.5kg家庭装', name: '甜玉米', unit_price: '52.00' },
+          ],
+        },
+      ],
+    }
+    assert.equal(compareCheckoutQuotes(quote as never, structuredClone(quote) as never), undefined)
+  })
+
+  it('reports exact spec label when only one spec of a multi-spec product changes price', () => {
+    const prev = {
+      total_amount: '72.00',
+      points_applied: 0,
+      coupon_discount: 0,
+      stores: [
+        {
+          store_id: 's1',
+          store_name: '自戎农场',
+          subtotal_amount: '72.00',
+          delivery_fee: '0.00',
+          lines: [
+            { product_id: 'p1', spec_id: 'sp-small', spec_label: '500g小装', name: '甜玉米', unit_price: '20.00' },
+            { product_id: 'p1', spec_id: 'sp-large', spec_label: '1.5kg家庭装', name: '甜玉米', unit_price: '52.00' },
+          ],
+        },
+      ],
+    }
+    const next = structuredClone(prev)
+    next.total_amount = '75.00'
+    next.stores[0].subtotal_amount = '75.00'
+    next.stores[0].lines[1].unit_price = '55.00'
+    const diff = compareCheckoutQuotes(prev as never, next as never)
+    assert.ok(diff)
+    assert.equal(diff.totalChanged, true)
+    const specRow = diff.stores[0].rows.find(r => r.id === 'p1:sp-large')
+    assert.ok(specRow)
+    assert.match(specRow.label, /1\.5kg家庭装/)
+    assert.equal(specRow.before, '52.00')
+    assert.equal(specRow.after, '55.00')
+  })
+
+  it('produces accurate pickup restriction fallback notes for cross-store, paused, and empty pickup stores (R3-P1-02)', () => {
+    assert.match(
+      resolvePickupRestrictionNote({ storeIds: ['s1', 's2'], eligiblePointsCount: 0 }),
+      /跨店/,
+    )
+    assert.match(
+      resolvePickupRestrictionNote({ storeIds: ['s1'], eligiblePointsCount: 0, storeDeliveryPaused: true }),
+      /暂停自提/,
+    )
+    assert.match(
+      resolvePickupRestrictionNote({ storeIds: ['s1'], eligiblePointsCount: 0, storeDeliveryPaused: false }),
+      /暂无可用自提点/,
+    )
+    assert.equal(
+      resolvePickupRestrictionNote({ storeIds: ['s1'], eligiblePointsCount: 2 }),
+      '',
+    )
   })
 })

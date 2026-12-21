@@ -463,7 +463,7 @@ import { availabilityLabel, cartLineKey, cartTotal, productStock, purchaseLine, 
 import { CatalogApiError, fetchProduct, yuan } from '@/services/api'
 import { checkoutLoginUrl, checkoutSourceLabel, parseCheckoutEntry, returnToCheckoutSource,
   type CheckoutEntry, type PurchaseEntry } from '@/services/checkout-entry'
-import { addressBlocksDelivery, compareCheckoutQuotes, pickBestCouponId } from '@/services/checkout-quote'
+import { addressBlocksDelivery, compareCheckoutQuotes, pickBestCouponId, resolvePickupRestrictionNote } from '@/services/checkout-quote'
 import { fetchCouponWallet } from '@/services/platform-coupons'
 import { storefrontPhotos } from '@/services/storefront-media'
 import { promotionTokens } from '@/services/promotion'
@@ -544,6 +544,13 @@ const eligiblePickupPoints = computed(() => {
   const sid = chosenStoreIds.value[0]
   return pickupPoints.value.filter(pt => pt.store_id === sid)
 })
+const pickupRestrictionNote = computed(() =>
+  resolvePickupRestrictionNote({
+    storeIds: chosenStoreIds.value,
+    eligiblePointsCount: eligiblePickupPoints.value.length,
+    storeDeliveryPaused: Boolean(quote.value?.stores.some(store => store.delivery_issue === 'delivery_paused')),
+  }),
+)
 const selectedPickupPoint = computed(() => {
   const list = eligiblePickupPoints.value
   if (!list.length) return undefined

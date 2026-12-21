@@ -1,6 +1,9 @@
 /** Guest cart and account cart. Catalog and checkout remain authoritative for price and stock. */
 import { CatalogApiError, fetchProduct, fetchStore, type Product, type Store } from './api'
+import { cartLineKey } from './checkout-quote'
 import { fetchMe, newRequestId, request, token } from './consumer'
+
+export { cartLineKey }
 
 export type ProductStock = 'available' | 'sold-out' | 'insufficient'
 export type CartAvailability = ProductStock | 'unlisted' | 'unchecked'
@@ -40,8 +43,11 @@ export const availabilityLabel: Record<Exclude<CartAvailability, 'available'>, s
   unchecked: '待核对库存',
 }
 
-export function cartLineKey(productId: string, specId?: string | null): string {
-  return specId ? `${productId}:${specId}` : productId
+export function resolveQuickAddSpec(product: Product): { needsPicker: boolean; specId?: string } {
+  const activeSpecs = (product.specs || []).filter(s => s.is_active)
+  if (activeSpecs.length > 1) return { needsPicker: true }
+  if (activeSpecs.length === 1) return { needsPicker: false, specId: activeSpecs[0].id }
+  return { needsPicker: false, specId: undefined }
 }
 
 export function productStock(stock: number, quantity: number): ProductStock {
@@ -172,7 +178,11 @@ export async function syncCart() {
 }
 
 export async function addToCart(product: Product, count = 1, specId?: string | null) {
-  const chosenSpec = specId ? product.specs?.find(s => s.id === specId && s.is_active) : undefined
+  const activeSpecs = (product.specs || []).filter(s => s.is_active)
+  if (!specId && activeSpecs.length > 1) return false
+  const effectiveSpecId = specId || (activeSpecs.length === 1 ? activeSpecs[0].id : null)
+  const chosenSpec = effectiveSpecId ? activeSpecs.find(s => s.id === effectiveSpecId) : undefined
+  if (effectiveSpecId && !chosenSpec) return false
   const availStock = chosenSpec ? chosenSpec.stock_quantity : product.stock_quantity
   if (availStock < 1) return false
   const session = token()

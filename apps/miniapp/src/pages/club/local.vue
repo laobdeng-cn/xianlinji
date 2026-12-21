@@ -99,7 +99,9 @@
           </view>
           <view class="field-group">
             <text class="field-label">选择自提鲜货</text>
-            <scroll-view scroll-x class="prod-pills">
+            <view v-if="loadingStoreProducts" class="empty-hint">正在加载门店在售商品…</view>
+            <view v-else-if="!pointProducts.length" class="empty-hint">该自提门店暂无可预约在售商品</view>
+            <scroll-view v-else scroll-x class="prod-pills">
               <view class="prod-pills-row">
                 <button
                   v-for="p in pointProducts"
@@ -154,8 +156,8 @@
             <text class="field-label">备注（选填）</text>
             <input v-model="reserveForm.note" class="field-input" placeholder="如 下班 18:30 左右顺路自提" />
           </view>
-          <button class="primary-btn" :disabled="busy" @tap="submitReservation">
-            {{ busy ? '提交中…' : '确认预约并生成自提码' }}
+          <button class="primary-btn" :disabled="busy || loadingStoreProducts || !pointProducts.length" @tap="submitReservation">
+            {{ busy ? '提交中…' : !pointProducts.length && !loadingStoreProducts ? '该门店暂无可预约商品' : '确认预约并生成自提码' }}
           </button>
         </view>
       </template>
@@ -452,10 +454,14 @@ function formatDeadline(iso: string) {
   return new Date(ts + 8 * 3600 * 1000).toISOString().slice(0, 16).replace('T', ' ')
 }
 
+const storeProducts = ref<SimpleCatalogProduct[]>([])
+const loadingStoreProducts = ref(false)
+let storeProductsSeq = 0
+
 const pointProducts = computed(() => {
-  if (!reservePoint.value?.store_id) return products.value
-  const matched = products.value.filter(p => !p.store_id || p.store_id === reservePoint.value?.store_id)
-  return matched.length ? matched : products.value
+  const sid = reservePoint.value?.store_id
+  if (!sid) return []
+  return storeProducts.value.filter(p => p.store_id === sid)
 })
 
 const selectedReserveProduct = computed(() =>
@@ -535,19 +541,31 @@ function modeLabel(mode: GroupInquiryItem['delivery_mode']) {
   return '集中配送'
 }
 
-function openReserveModal(pt: PickupPointItem) {
+async function openReserveModal(pt: PickupPointItem) {
   if (!isLoggedIn()) {
     uni.showToast({ title: '请先登录后预约自提', icon: 'none' })
     openLogin()
     return
   }
   reservePoint.value = pt
+  reserveForm.product_id = ''
+  reserveForm.product_spec_id = ''
+  resetReserveRequestId()
+  const seq = ++storeProductsSeq
+  loadingStoreProducts.value = true
+  storeProducts.value = products.value.filter(p => p.store_id === pt.store_id)
+  try {
+    const res = await fetchSimpleCatalogProducts(pt.store_id)
+    if (seq !== storeProductsSeq || reservePoint.value?.id !== pt.id) return
+    storeProducts.value = (res.items || []).filter(p => p.store_id === pt.store_id)
+  } catch {
+    if (seq !== storeProductsSeq) return
+  } finally {
+    if (seq === storeProductsSeq) loadingStoreProducts.value = false
+  }
   const list = pointProducts.value
   if (list.length) {
-    const current = list.find(p => p.id === reserveForm.product_id) || list[0]
-    selectReserveProduct(current)
-  } else {
-    resetReserveRequestId()
+    selectReserveProduct(list[0])
   }
 }
 
