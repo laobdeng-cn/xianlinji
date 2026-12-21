@@ -44,7 +44,7 @@ const verifyingCode = ref(false)
 const pickupOrderKeyword = ref('')
 const pickupOrderStatusFilter = ref<'all' | 'awaiting_fulfillment' | 'completed'>('all')
 const resKeyword = ref('')
-const resStatusFilter = ref<'all' | PickupReservationStatus>('all')
+const resStatusFilter = ref<'all' | PickupReservationStatus | 'manual_review'>('all')
 const inqKeyword = ref('')
 const inqStatusFilter = ref<'all' | GroupInquiryStatus>('all')
 
@@ -206,7 +206,11 @@ const filteredPickupOrders = computed(() => {
 const filteredReservations = computed(() => {
   const q = resKeyword.value.trim().toUpperCase()
   return reservations.value.filter(row => {
-    if (resStatusFilter.value !== 'all' && row.status !== resStatusFilter.value) return false
+    if (resStatusFilter.value === 'manual_review') {
+      if (row.stock_release_status !== 'manual_review') return false
+    } else if (resStatusFilter.value !== 'all' && row.status !== resStatusFilter.value) {
+      return false
+    }
     if (!q) return true
     return (
       row.pickup_code.toUpperCase().includes(q) ||
@@ -482,6 +486,23 @@ async function verifyPickupOrderRow(row: PlatformPickupOrder) {
     pushToast(err instanceof Error ? err.message : '自提订单核销失败', 'error')
   } finally {
     verifyingCode.value = false
+  }
+}
+
+async function resolveManualStockReview(row: PickupReservation) {
+  const accepted = await confirmDialog.value?.ask({
+    title: '确认已完成历史预约人工核库',
+    description: `预约码 ${row.pickup_code}（${row.product_name} × ${row.quantity}）因历史多规格未绑定原 SKU 未自动回库。请确认已手工核对商品库存后标记已处理？`,
+    action: '标记已核库',
+    destructive: false,
+  })
+  if (!accepted) return
+  try {
+    await p2LocalApi.resolveReservationStockReview(row.id, '平台人工核库确认')
+    pushToast(`已标记 ${row.pickup_code} 完成人工核库`, 'success')
+    await loadAll()
+  } catch (err) {
+    pushToast(err instanceof Error ? err.message : '标记核库失败', 'error')
   }
 }
 
@@ -832,6 +853,8 @@ onMounted(loadAll)
               <option value="reserved">待自提</option>
               <option value="picked_up">已核销</option>
               <option value="cancelled">已取消</option>
+              <option value="expired">已过期</option>
+              <option value="manual_review">待人工核库</option>
             </select>
           </div>
         </div>
@@ -877,11 +900,22 @@ onMounted(loadAll)
                   <span class="status-pill" :class="getResStatusMeta(row.status).cls">
                     {{ getResStatusMeta(row.status).label }}
                   </span>
+                  <div v-if="row.stock_release_status === 'manual_review'" class="cell-sub">
+                    <span class="status-pill warn">待人工核库</span>
+                  </div>
                   <div v-if="row.picked_up_at" class="cell-sub">{{ fmtTime(row.picked_up_at) }}</div>
                 </td>
                 <td class="right">
                   <button v-if="row.status === 'reserved'" type="button" class="btn-link strong" @click="verifyReservation(row)">
                     确认自提核销
+                  </button>
+                  <button
+                    v-else-if="row.stock_release_status === 'manual_review'"
+                    type="button"
+                    class="btn-link strong"
+                    @click="resolveManualStockReview(row)"
+                  >
+                    标记已核库
                   </button>
                   <span v-else class="muted">—</span>
                 </td>

@@ -123,6 +123,7 @@ class OrderItem(UUIDPrimaryKeyMixin, Base):
         CheckConstraint("points_discount >= 0", name="ck_order_items_points_discount"),
         CheckConstraint("coupon_discount >= 0", name="ck_order_items_coupon_discount"),
         CheckConstraint("shipped_quantity BETWEEN 0 AND quantity", name="ck_order_item_shipped_quantity"),
+        CheckConstraint("presale_reserved_qty >= 0", name="ck_order_item_presale_reserved_qty"),
         Index("ix_order_items_product", "product_id"),
         Index("ix_order_items_merchant_order", "merchant_order_id"),
         Index("ix_order_items_live_session", "live_session_id", postgresql_where=text("live_session_id IS NOT NULL")),
@@ -144,3 +145,4 @@ class OrderItem(UUIDPrimaryKeyMixin, Base):
     points_discount: Mapped[int] = mapped_column(server_default="0")
     coupon_discount: Mapped[int] = mapped_column(server_default="0")
     shipped_quantity: Mapped[int | None] = mapped_column(Integer)
+    presale_reserved_qty: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))

@@ -131,7 +131,7 @@ class RedemptionCard(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         UUID(as_uuid=True), ForeignKey("products.id", ondelete="RESTRICT"), nullable=False,
     )
     product_spec_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("product_specs.id", ondelete="SET NULL"), nullable=True,
+        UUID(as_uuid=True), ForeignKey("product_specs.id", ondelete="RESTRICT"), nullable=True,
     )
     product_name: Mapped[str] = mapped_column(String(150), nullable=False)
     spec_label: Mapped[str | None] = mapped_column(String(80), nullable=True)

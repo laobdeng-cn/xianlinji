@@ -47,6 +47,7 @@ export interface PickupPointPatchPayload {
 }
 
 export type PickupReservationStatus = 'reserved' | 'picked_up' | 'cancelled' | 'expired'
+export type PickupStockReleaseStatus = 'not_needed' | 'released' | 'manual_review'
 
 export interface PickupReservation {
   id: string
@@ -56,16 +57,20 @@ export interface PickupReservation {
   pickup_point_address: string
   pickup_hours: string
   product_id: string
+  product_spec_id?: string | null
   product_name: string
   product_image: string | null
   unit_price_yuan: string
   quantity: number
+  presale_reserved_qty?: number
   total_yuan: string
   pickup_date: string
+  expires_at?: string | null
   contact_name: string
   contact_phone: string
   note: string
   status: PickupReservationStatus
+  stock_release_status?: PickupStockReleaseStatus
   picked_up_at: string | null
   created_at: string
 }
@@ -214,6 +219,11 @@ export const p2LocalApi = {
     request<PickupReservation>(`/pickup-reservations/${encodeURIComponent(resId)}/verify`, 'platform', {
       method: 'POST',
       body: JSON.stringify({ confirm_offline_payment: confirmOfflinePayment }),
+    }),
+  resolveReservationStockReview: (resId: string, note = '') =>
+    request<PickupReservation>(`/pickup-reservations/${encodeURIComponent(resId)}/resolve-stock-review`, 'platform', {
+      method: 'POST',
+      body: JSON.stringify({ note }),
     }),
   listPlatformPickupOrders: () =>
     request<{ items: PlatformPickupOrder[] }>('/pickup-orders', 'platform'),

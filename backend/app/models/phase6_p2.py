@@ -38,9 +38,15 @@ class PickupReservation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint("quantity BETWEEN 1 AND 50", name="ck_pickup_reservations_qty"),
         CheckConstraint("unit_price_cents >= 0 AND total_cents >= 0", name="ck_pickup_reservations_amt"),
         CheckConstraint("status IN ('reserved','picked_up','cancelled','expired')", name="ck_pickup_reservations_status"),
+        CheckConstraint("presale_reserved_qty >= 0", name="ck_pickup_reservations_presale_qty"),
+        CheckConstraint(
+            "stock_release_status IN ('not_needed','released','manual_review')",
+            name="ck_pickup_reservations_release_status",
+        ),
         Index("ix_pickup_reservations_user_created", "user_id", "created_at"),
         Index("ix_pickup_reservations_point_status", "pickup_point_id", "status"),
         Index("ix_pickup_reservations_status_expires", "status", "expires_at"),
+        Index("ix_pickup_reservations_release_status", "stock_release_status", "created_at"),
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
@@ -50,6 +56,7 @@ class PickupReservation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     product_name_snapshot: Mapped[str] = mapped_column(String(150), nullable=False)
     unit_price_cents: Mapped[int] = mapped_column(Integer, nullable=False)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    presale_reserved_qty: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     total_cents: Mapped[int] = mapped_column(Integer, nullable=False)
     pickup_code: Mapped[str] = mapped_column(String(24), nullable=False)
     pickup_date: Mapped[date] = mapped_column(Date, nullable=False)
@@ -59,6 +66,7 @@ class PickupReservation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     contact_phone: Mapped[str] = mapped_column(String(32), nullable=False)
     note: Mapped[str] = mapped_column(String(200), nullable=False, server_default="")
     status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="reserved")
+    stock_release_status: Mapped[str] = mapped_column(String(24), nullable=False, default="not_needed", server_default=text("'not_needed'"))
     picked_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 

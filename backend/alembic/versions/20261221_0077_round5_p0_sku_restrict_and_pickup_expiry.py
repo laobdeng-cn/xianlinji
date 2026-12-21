@@ -22,10 +22,19 @@ def _replace_spec_fk(table: str, column: str, new_ondelete: str, fk_name: str) -
             SELECT con.conname
             FROM pg_constraint con
             JOIN pg_class rel ON rel.oid = con.conrelid
-            JOIN pg_attribute att ON att.attrelid = rel.oid AND att.attnum = ANY(con.conkey)
+            JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+            JOIN pg_class ref ON ref.oid = con.confrelid
+            JOIN pg_namespace ref_nsp ON ref_nsp.oid = ref.relnamespace
             WHERE con.contype = 'f'
+              AND nsp.nspname = current_schema()
+              AND ref_nsp.nspname = current_schema()
               AND rel.relname = :tbl
-              AND att.attname = :col
+              AND ref.relname = 'product_specs'
+              AND (
+                SELECT array_agg(att.attname::text ORDER BY u.ord)
+                FROM unnest(con.conkey) WITH ORDINALITY AS u(attnum, ord)
+                JOIN pg_attribute att ON att.attrelid = rel.oid AND att.attnum = u.attnum
+              ) = ARRAY[:col]::text[]
             """
         ),
         {"tbl": table, "col": column},
@@ -76,5 +85,5 @@ def downgrade() -> None:
         "order_items",
         "spec_id",
         "SET NULL",
-        "order_items_spec_id_fkey",
+        "fk_order_items_spec",
     )

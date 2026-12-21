@@ -55,11 +55,22 @@ from app.services.wallet_checkout import (
 )
 
 
-def fingerprint(payload: CreateOrderIn) -> str:
+def _build_fingerprint(payload: CreateOrderIn, *, legacy_empty_spec: bool = False) -> str:
+    ordered_items = sorted(
+        payload.items,
+        key=lambda row: (str(row.product_id), "" if row.spec_id is None else str(row.spec_id), row.quantity),
+    )
     data = {
         "address_id": str(payload.address_id) if payload.address_id else None,
         "buyer_note": payload.buyer_note or "",
-        "items": sorted((str(row.product_id), str(row.spec_id or ""), row.quantity) for row in payload.items),
+        "items": [
+            (
+                str(row.product_id),
+                ("" if legacy_empty_spec else None) if row.spec_id is None else str(row.spec_id),
+                row.quantity,
+            )
+            for row in ordered_items
+        ],
     }
     if payload.delivery_slots:
         data["delivery_slots"] = sorted((str(store), str(slot)) for store, slot in payload.delivery_slots.items())
@@ -80,6 +91,19 @@ def fingerprint(payload: CreateOrderIn) -> str:
     if payload.use_wallet:
         data["use_wallet"] = True
     return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def fingerprint(payload: CreateOrderIn) -> str:
+    """Canonical order request fingerprint preserving historical None serialization for spec_id."""
+    return _build_fingerprint(payload, legacy_empty_spec=False)
+
+
+def _compatible_fingerprints(payload: CreateOrderIn) -> set[str]:
+    """Accept canonical (None) and brief Round 6 ('') spec_id encodings during rolling upgrades."""
+    return {
+        _build_fingerprint(payload, legacy_empty_spec=False),
+        _build_fingerprint(payload, legacy_empty_spec=True),
+    }
 
 
 def _format_refund(row: RefundRecord | None, events: list[RefundEvent]) -> dict | None:
@@ -627,7 +651,7 @@ def create_order(db: Session, user_id: uuid.UUID, payload: CreateOrderIn) -> Con
         ConsumerOrder.user_id == user_id, ConsumerOrder.client_request_id == payload.client_request_id,
     ))
     if existing:
-        if existing.request_fingerprint != digest:
+        if existing.request_fingerprint not in _compatible_fingerprints(payload):
             raise CheckoutError(409, "request_conflict", "相同请求编号不能用于不同的订单内容")
         return existing
 
@@ -766,8 +790,10 @@ def create_order(db: Session, user_id: uuid.UUID, payload: CreateOrderIn) -> Con
                 sku_snap = product.sku
                 unit_snap = product.unit
                 spec_label = None
+            presale_reserved = 0
             if product.is_presale and product.presale_limit is not None:
                 product.presale_sold_count = int(product.presale_sold_count or 0) + quantity
+                presale_reserved = quantity
             item = OrderItem(
                 merchant_order_id=child.id, product_id=product.id,
                 spec_id=chosen_spec.id if chosen_spec is not None else None,
@@ -776,6 +802,7 @@ def create_order(db: Session, user_id: uuid.UUID, payload: CreateOrderIn) -> Con
                 unit_snapshot=unit_snap, unit_price=unit_price, live_session_id=live_sources.get(product.id),
                 quantity=quantity, line_total=unit_price * quantity - cash_for_points(line_points + line_coupon),
                 points_discount=line_points, coupon_discount=line_coupon,
+                presale_reserved_qty=presale_reserved,
             )
             db.add(item)
             promotion = promotions.get(product.id)
@@ -829,11 +856,16 @@ def close_unpaid_order(db: Session, order: ConsumerOrder, *, expired: bool) -> b
     children = db.scalars(select(MerchantOrder).where(MerchantOrder.consumer_order_id == order.id)).all()
     quantities: dict[uuid.UUID, int] = defaultdict(int)
     spec_quantities: dict[uuid.UUID, int] = defaultdict(int)
+    presale_releases: dict[uuid.UUID, int] = defaultdict(int)
     for child in children:
         for line in db.scalars(select(OrderItem).where(OrderItem.merchant_order_id == child.id)):
             quantities[line.product_id] += line.quantity
             if line.spec_id is not None:
                 spec_quantities[line.spec_id] += line.quantity
+            reserved_ps = int(line.presale_reserved_qty or 0)
+            if reserved_ps > 0:
+                presale_releases[line.product_id] += reserved_ps
+                line.presale_reserved_qty = 0
     # Lock Product BEFORE ProductSpec (identical to checkout_cart) to prevent ABBA deadlocks.
     product_ids_sorted = sorted(quantities, key=lambda value: value.int)
     locked_products: dict[uuid.UUID, Product] = {}
@@ -868,8 +900,9 @@ def close_unpaid_order(db: Session, order: ConsumerOrder, *, expired: bool) -> b
         else:
             after = before + quantities[product_id]
         product.stock_quantity = after
-        if product.is_presale and product.presale_limit is not None:
-            product.presale_sold_count = max(0, int(product.presale_sold_count or 0) - quantities[product_id])
+        ps_release = presale_releases.get(product_id, 0)
+        if ps_release > 0:
+            product.presale_sold_count = max(0, int(product.presale_sold_count or 0) - ps_release)
         if after != before or not specs_for_prod:
             db.add(InventoryMovement(
                 product_id=product.id, actor_user_id=order.user_id, request_id=uuid.uuid4(),

@@ -116,6 +116,7 @@ def _serialize_reservation(
         "product_image": cover,
         "unit_price_yuan": _yuan_str(res.unit_price_cents),
         "quantity": res.quantity,
+        "presale_reserved_qty": int(res.presale_reserved_qty or 0),
         "total_yuan": _yuan_str(res.total_cents),
         "pickup_date": res.pickup_date.isoformat(),
         "expires_at": res.expires_at,
@@ -123,6 +124,7 @@ def _serialize_reservation(
         "contact_phone": res.contact_phone,
         "note": res.note,
         "status": effective_status,
+        "stock_release_status": res.stock_release_status or "not_needed",
         "picked_up_at": res.picked_up_at,
         "created_at": res.created_at,
     }
@@ -193,11 +195,20 @@ class PickupReservationCreateIn(BaseModel):
     note: str = Field(default="", max_length=200)
 
 
+def _release_reservation_presale_quota(product: Product, res: PickupReservation) -> None:
+    """Release ONLY the exact presale quota actually reserved when this reservation was created."""
+    reserved_ps = int(res.presale_reserved_qty or 0)
+    if reserved_ps > 0:
+        product.presale_sold_count = max(0, int(product.presale_sold_count or 0) - reserved_ps)
+        res.presale_reserved_qty = 0
+
+
 def _restore_reservation_stock(db: Session, res: PickupReservation) -> tuple[Product | None, bool]:
     """Restore reserved inventory strictly back to the original SKU (or single-SKU product).
 
     Returns (product, restored_ok). Never guesses another SKU when a multi-spec product has no
     recorded product_spec_id; disabled SKUs recover ledger stock without inflating sellable stock.
+    Only releases presale quota actually recorded in res.presale_reserved_qty.
     """
     product = db.scalar(select(Product).where(Product.id == res.product_id).with_for_update())
     if product is None:
@@ -211,49 +222,84 @@ def _restore_reservation_stock(db: Session, res: PickupReservation) -> tuple[Pro
     if res.product_spec_id is not None:
         target_spec = next((s for s in all_specs if s.id == res.product_spec_id), None)
         if target_spec is None:
+            _release_reservation_presale_quota(product, res)
             return product, False
         target_spec.stock_quantity += res.quantity
         product.stock_quantity = sum(max(0, s.stock_quantity) for s in all_specs if s.is_active)
-        if product.is_presale and product.presale_limit is not None:
-            product.presale_sold_count = max(0, int(product.presale_sold_count or 0) - res.quantity)
+        _release_reservation_presale_quota(product, res)
         return product, True
     if not all_specs:
         product.stock_quantity += res.quantity
-        if product.is_presale and product.presale_limit is not None:
-            product.presale_sold_count = max(0, int(product.presale_sold_count or 0) - res.quantity)
+        _release_reservation_presale_quota(product, res)
         return product, True
     if len(all_specs) == 1:
         all_specs[0].stock_quantity += res.quantity
         product.stock_quantity = max(0, all_specs[0].stock_quantity) if all_specs[0].is_active else 0
-        if product.is_presale and product.presale_limit is not None:
-            product.presale_sold_count = max(0, int(product.presale_sold_count or 0) - res.quantity)
+        _release_reservation_presale_quota(product, res)
         return product, True
     # Ambiguous legacy multi-spec reservation without product_spec_id: never guess an arbitrary SKU.
+    _release_reservation_presale_quota(product, res)
     return product, False
 
 
-def expire_overdue_pickup_reservations(db: Session, *, now: datetime | None = None, limit: int = 100) -> int:
-    """Expire overdue reserved offline pickup reservations and restore their exact SKU inventory."""
+def expire_overdue_pickup_reservations_detailed(
+    db: Session,
+    *,
+    now: datetime | None = None,
+    batch_size: int = 100,
+    max_batches: int = 20,
+) -> dict[str, int]:
+    """Expire overdue reserved offline pickup reservations with cursor progression.
+
+    Unrecoverable legacy multi-spec rows transition to status='expired' with
+    stock_release_status='manual_review' so they NEVER clog the expiry queue while
+    preserving an auditable platform reconciliation backlog.
+    """
     current = now or _utc_now()
-    rows = db.scalars(
-        select(PickupReservation)
-        .where(
-            PickupReservation.status == "reserved",
-            PickupReservation.expires_at.is_not(None),
-            PickupReservation.expires_at <= current,
+    stats = {"expired": 0, "released": 0, "manual_review": 0}
+    cursor_exp: datetime | None = None
+    cursor_id: UUID | None = None
+    for _ in range(max(1, max_batches)):
+        stmt = (
+            select(PickupReservation)
+            .where(
+                PickupReservation.status == "reserved",
+                PickupReservation.expires_at.is_not(None),
+                PickupReservation.expires_at <= current,
+            )
+            .order_by(PickupReservation.expires_at, PickupReservation.id)
+            .limit(batch_size)
+            .with_for_update(skip_locked=True)
         )
-        .order_by(PickupReservation.expires_at, PickupReservation.id)
-        .limit(limit)
-        .with_for_update(skip_locked=True)
-    ).all()
-    expired = 0
-    for res in rows:
-        _prod, restored = _restore_reservation_stock(db, res)
-        if not restored:
-            continue
-        res.status = "expired"
-        expired += 1
-    return expired
+        if cursor_exp is not None and cursor_id is not None:
+            stmt = stmt.where(
+                (PickupReservation.expires_at > cursor_exp)
+                | ((PickupReservation.expires_at == cursor_exp) & (PickupReservation.id > cursor_id))
+            )
+        rows = db.scalars(stmt).all()
+        if not rows:
+            break
+        for res in rows:
+            _prod, restored = _restore_reservation_stock(db, res)
+            res.status = "expired"
+            if restored:
+                res.stock_release_status = "released"
+                stats["released"] += 1
+            else:
+                res.stock_release_status = "manual_review"
+                stats["manual_review"] += 1
+            stats["expired"] += 1
+            cursor_exp = res.expires_at
+            cursor_id = res.id
+        if len(rows) < batch_size:
+            break
+    return stats
+
+
+def expire_overdue_pickup_reservations(db: Session, *, now: datetime | None = None, limit: int = 100) -> int:
+    """Expire overdue reserved offline pickup reservations and return total expired count."""
+    stats = expire_overdue_pickup_reservations_detailed(db, now=now, batch_size=limit, max_batches=1)
+    return stats["expired"]
 
 
 @router.get("/storefront/pickup-points")
@@ -356,8 +402,10 @@ def create_pickup_reservation(payload: PickupReservationCreateIn, db: Db, user: 
     else:
         product.stock_quantity -= payload.quantity
         unit_cents = _price_to_cents(product.price)
+    presale_reserved = 0
     if product.is_presale and product.presale_limit is not None:
         product.presale_sold_count = int(product.presale_sold_count or 0) + payload.quantity
+        presale_reserved = payload.quantity
     now = _utc_now()
     res = PickupReservation(
         user_id=user.id,
@@ -367,6 +415,7 @@ def create_pickup_reservation(payload: PickupReservationCreateIn, db: Db, user: 
         product_name_snapshot=f"{product.name}（{chosen_spec.label}）" if chosen_spec is not None else product.name,
         unit_price_cents=unit_cents,
         quantity=payload.quantity,
+        presale_reserved_qty=presale_reserved,
         total_cents=unit_cents * payload.quantity,
         pickup_code=_generate_pickup_code(db),
         pickup_date=target_date,
@@ -376,6 +425,7 @@ def create_pickup_reservation(payload: PickupReservationCreateIn, db: Db, user: 
         contact_phone=payload.contact_phone,
         note=payload.note,
         status="reserved",
+        stock_release_status="not_needed",
     )
     db.add(res)
     db.commit()
@@ -397,8 +447,13 @@ def cancel_pickup_reservation(res_id: UUID, db: Db, user: Consumer):
 
     product, restored = _restore_reservation_stock(db, res)
     if not restored:
-        raise HTTPException(409, "预约关联的原商品规格无法唯一确定，请联系平台客服核对库存后取消")
+        res.status = "cancelled"
+        res.stock_release_status = "manual_review"
+        db.commit()
+        db.refresh(res)
+        return _serialize_reservation(res, db.get(PickupPoint, res.pickup_point_id), product)
     res.status = "cancelled"
+    res.stock_release_status = "released"
     db.commit()
     db.refresh(res)
     return _serialize_reservation(res, db.get(PickupPoint, res.pickup_point_id), product)
@@ -437,13 +492,47 @@ def platform_patch_pickup_point(point_id: UUID, payload: PickupPointPatchIn, db:
 
 
 @router.get("/platform/pickup-reservations")
-def platform_list_pickup_reservations(db: Db, _admin: Admin):
-    rows = db.scalars(select(PickupReservation).order_by(PickupReservation.created_at.desc()).limit(100)).all()
+def platform_list_pickup_reservations(
+    db: Db,
+    _admin: Admin,
+    stock_release_status: str | None = None,
+):
+    stmt = select(PickupReservation).order_by(PickupReservation.created_at.desc()).limit(100)
+    if stock_release_status in ("not_needed", "released", "manual_review"):
+        stmt = stmt.where(PickupReservation.stock_release_status == stock_release_status)
+    rows = db.scalars(stmt).all()
     point_ids = {r.pickup_point_id for r in rows}
     prod_ids = {r.product_id for r in rows}
     points = {p.id: p for p in db.scalars(select(PickupPoint).where(PickupPoint.id.in_(point_ids))).all()} if point_ids else {}
     prods = {p.id: p for p in db.scalars(select(Product).where(Product.id.in_(prod_ids))).all()} if prod_ids else {}
     return {"items": [_serialize_reservation(r, points.get(r.pickup_point_id), prods.get(r.product_id)) for r in rows]}
+
+
+class StockReviewResolveIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    note: str = Field(default="", max_length=120)
+
+
+@router.post("/platform/pickup-reservations/{res_id}/resolve-stock-review")
+def platform_resolve_reservation_stock_review(
+    res_id: UUID,
+    db: Db,
+    _admin: Admin,
+    payload: StockReviewResolveIn | None = None,
+):
+    """Mark an expired/cancelled legacy reservation as stock-reconciled after manual inventory check."""
+    res = db.scalar(select(PickupReservation).where(PickupReservation.id == res_id).with_for_update())
+    if res is None:
+        raise HTTPException(404, "自提预约记录不存在")
+    if res.stock_release_status != "manual_review":
+        raise HTTPException(409, "该预约记录当前不在待人工核库状态")
+    res.stock_release_status = "released"
+    note_text = (payload.note if payload is not None else "").strip()
+    if note_text:
+        res.note = (f"{res.note} | 核库：{note_text}" if res.note else f"核库：{note_text}")[:200]
+    db.commit()
+    db.refresh(res)
+    return _serialize_reservation(res, db.get(PickupPoint, res.pickup_point_id), db.get(Product, res.product_id))
 
 
 class PickupReservationVerifyIn(BaseModel):
