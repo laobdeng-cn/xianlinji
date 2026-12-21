@@ -230,7 +230,7 @@
                 </view>
                 <view class="delivery-row-right">
                   <text class="delivery-mode">{{ card.storeQuote.mode === 'pickup' ? '本地免费自提' : card.storeQuote.mode === 'local' ? '同城预约鲜配' : card.storeQuote.mode === 'express' ? '全国冷链快递' : '商家发货' }}</text>
-                  <text class="delivery-fee">{{ card.storeQuote.mode === 'pickup' ? '自提免运费 ¥0' : card.storeQuote.free_shipping_applied ? '满额包邮 ¥0' : Number(card.storeQuote.delivery_fee) ? '¥' + yuan(card.storeQuote.delivery_fee) : '免运费' }}</text>
+                  <text class="delivery-fee">{{ card.storeQuote.mode === 'pickup' ? '自提免运费 ¥0.00' : card.storeQuote.free_shipping_applied ? '满额包邮 ¥0.00' : Number(card.storeQuote.delivery_fee) ? '¥' + yuan(card.storeQuote.delivery_fee) : '免运费 ¥0.00' }}</text>
                 </view>
               </view>
               <text

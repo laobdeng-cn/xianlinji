@@ -38,18 +38,18 @@
             <button class="switch-buyer-btn" @tap="backToBuyer">切回买家端</button>
           </view>
 
-          <view class="today-strip">
-            <view class="today-cell">
+          <view v-if="canViewAnalytics || canManageProducts" class="today-strip">
+            <view v-if="canViewAnalytics" class="today-cell">
               <text class="today-val">¥{{ overview.kpis.today_gmv_yuan }}</text>
               <text class="today-label">今日成交额</text>
             </view>
-            <view class="today-divider" />
-            <view class="today-cell">
+            <view v-if="canViewAnalytics" class="today-divider" />
+            <view v-if="canViewAnalytics" class="today-cell">
               <text class="today-val">{{ overview.kpis.today_paid_orders }}</text>
               <text class="today-label">今日实付单</text>
             </view>
-            <view class="today-divider" />
-            <view class="today-cell">
+            <view v-if="canViewAnalytics && canManageProducts" class="today-divider" />
+            <view v-if="canManageProducts" class="today-cell">
               <text class="today-val">{{ overview.kpis.on_sale_products }}/{{ overview.kpis.total_products }}</text>
               <text class="today-label">在售商品</text>
             </view>
@@ -58,7 +58,7 @@
       </view>
 
       <!-- 一键扫码核销自提（店主与自提核销员可见） -->
-      <view v-if="overview.role !== 'host'" class="scan-banner" @tap="scanPickup">
+      <view v-if="canVerifyPickup" class="scan-banner" @tap="scanPickup">
         <view class="scan-copy">
           <text class="scan-title">扫码核销自提订单</text>
           <text class="scan-sub">扫会员自提二维码，1 秒完成到店核销</text>
@@ -66,26 +66,26 @@
         <view class="scan-cta">扫一扫</view>
       </view>
 
-      <!-- 待办四宫格 -->
+      <!-- 待办宫格（严格按后端返回的角色能力显示，不展示无权模块的 0 值入口） -->
       <view class="section-card">
         <view class="section-head">
           <text class="section-title">实时经营待办</text>
           <text class="section-refresh" @tap="load">刷新 ›</text>
         </view>
         <view class="kpi-grid">
-          <button v-if="overview.role !== 'host'" class="kpi-tile" @tap="openOrders('pending_pickup')">
+          <button v-if="canVerifyPickup" class="kpi-tile" @tap="openOrders('pending_pickup')">
             <text class="kpi-num" :class="{ hot: overview.kpis.pending_pickup > 0 }">{{ overview.kpis.pending_pickup }}</text>
             <text class="kpi-label">待核销自提</text>
           </button>
-          <button v-if="overview.role !== 'host'" class="kpi-tile" @tap="openOrders('ready_to_ship')">
+          <button v-if="canShipOrders" class="kpi-tile" @tap="openOrders('ready_to_ship')">
             <text class="kpi-num" :class="{ hot: overview.kpis.ready_to_ship > 0 }">{{ overview.kpis.ready_to_ship }}</text>
             <text class="kpi-label">待发货配送</text>
           </button>
-          <button v-if="overview.role !== 'host'" class="kpi-tile" @tap="openOrders('after_sale_requested')">
+          <button v-if="canReviewAfterSales" class="kpi-tile" @tap="openOrders('after_sale_requested')">
             <text class="kpi-num" :class="{ hot: overview.kpis.after_sale_requested > 0 }">{{ overview.kpis.after_sale_requested }}</text>
             <text class="kpi-label">待处理售后</text>
           </button>
-          <button v-if="overview.role !== 'verifier'" class="kpi-tile" @tap="openProducts('low_stock')">
+          <button v-if="canManageProducts" class="kpi-tile" @tap="openProducts('low_stock')">
             <text class="kpi-num" :class="{ warn: overview.kpis.low_stock_products > 0 }">{{ overview.kpis.low_stock_products }}</text>
             <text class="kpi-label">低库存预警</text>
           </button>
@@ -96,7 +96,7 @@
       <view class="section-card">
         <text class="section-title">快捷工作台</text>
         <view class="action-list">
-          <button v-if="overview.role !== 'verifier'" class="action-item action-item--live" @tap="openLiveStudio">
+          <button v-if="canManageLive" class="action-item action-item--live" @tap="openLiveStudio">
             <view class="action-copy">
               <view class="action-title-row">
                 <text class="action-name">移动直播中控台</text>
@@ -110,17 +110,17 @@
             </view>
             <text class="action-arrow">›</text>
           </button>
-          <button v-if="overview.role !== 'verifier'" class="action-item" @tap="openProducts('all')">
+          <button v-if="canManageProducts" class="action-item" @tap="openProducts('all')">
             <view class="action-copy">
               <text class="action-name">商品实时快管</text>
               <text class="action-desc">秒改价格、库存与多规格，一键上下架或换图</text>
             </view>
             <text class="action-arrow">›</text>
           </button>
-          <button v-if="overview.role !== 'host'" class="action-item" @tap="openOrders('all')">
+          <button v-if="canViewOrders" class="action-item" @tap="openOrders(canShipOrders ? 'all' : 'pending_pickup')">
             <view class="action-copy">
-              <text class="action-name">订单履约与售后核销</text>
-              <text class="action-desc">自提扫码核销、快递扫码录单发货与手机端售后审核</text>
+              <text class="action-name">{{ canReviewAfterSales ? '订单履约与售后核销' : '自提核销与订单查看' }}</text>
+              <text class="action-desc">{{ canReviewAfterSales ? '自提扫码核销、快递扫码录单发货与手机端售后审核' : '自提扫码与输码核销、核对到店自提商品明细' }}</text>
             </view>
             <text class="action-arrow">›</text>
           </button>
@@ -161,6 +161,13 @@ import {
 const loading = ref(false)
 const errorText = ref('')
 const overview = ref<MerchantMobileOverview | null>(null)
+const canVerifyPickup = computed(() => Boolean(overview.value?.capabilities?.verify_pickup ?? overview.value?.role !== 'host'))
+const canShipOrders = computed(() => Boolean(overview.value?.capabilities?.ship_orders ?? overview.value?.role === 'owner'))
+const canReviewAfterSales = computed(() => Boolean(overview.value?.capabilities?.review_after_sales ?? overview.value?.role === 'owner'))
+const canManageProducts = computed(() => Boolean(overview.value?.capabilities?.manage_products ?? overview.value?.role !== 'verifier'))
+const canManageLive = computed(() => Boolean(overview.value?.capabilities?.manage_live ?? overview.value?.role !== 'verifier'))
+const canViewAnalytics = computed(() => Boolean(overview.value?.capabilities?.view_analytics ?? overview.value?.role === 'owner'))
+const canViewOrders = computed(() => Boolean(overview.value?.capabilities?.view_orders ?? overview.value?.role !== 'host'))
 const storeSubText = computed(() => {
   const ov = overview.value
   if (!ov) return ''

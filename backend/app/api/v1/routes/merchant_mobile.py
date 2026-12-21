@@ -275,6 +275,7 @@ def merchant_mobile_overview(db: Db, auth: MerchantAuth, response: Response):
             "business_name": auth.merchant.business_name,
             "qualification_status": auth.merchant.qualification_status,
             "role": auth.role,
+            "capabilities": merchant_role_capabilities(auth.role),
             "stores": [],
             "kpis": {
                 "today_paid_orders": 0,
@@ -386,7 +387,7 @@ def merchant_mobile_overview(db: Db, auth: MerchantAuth, response: Response):
         "kpis": {
             "today_paid_orders": int(today_count or 0) if caps["view_analytics"] else 0,
             "today_gmv_yuan": f"{Decimal(today_gmv or 0):.2f}" if caps["view_analytics"] else "0.00",
-            "ready_to_ship": int(ready_to_ship) if caps["view_orders"] else 0,
+            "ready_to_ship": int(ready_to_ship) if caps["ship_orders"] else 0,
             "pending_pickup": int(pending_pickup) if caps["verify_pickup"] else 0,
             "after_sale_requested": int(after_sale_requested) if caps["review_after_sales"] else 0,
             "low_stock_products": int(low_stock_products or 0) if caps["manage_products"] else 0,

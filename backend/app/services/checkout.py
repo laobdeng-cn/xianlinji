@@ -41,7 +41,7 @@ from app.services.delivery import (
     ORDER_HOLD, QUOTE_TTL, ZERO, CartStore, cart_line_key, evaluate_delivery, lock_delivery_stores, quote_amounts, quote_digest, sign_quote, utc_now, verify_quote,
 )
 from app.services.live import order_live_sources
-from app.services.order_followup import after_sale_count, after_sale_history, after_sale_options, logistics_history
+from app.services.order_followup import after_sale_count, after_sale_history, after_sale_options, after_sale_refund_notice, logistics_history
 from app.services.payment_flow import is_unattempted_payment, requires_manual_payment_review
 from app.services.product_trace import packed_batches
 from app.services.shipping_reports import ensure_reportable_checkout
@@ -309,7 +309,7 @@ def snapshots(db: Session, orders: list[ConsumerOrder], *, history_limit: int = 
                     } for ev in case_events_by_case.get(case.id, [])],
                     "refund": refund_dto,
                     "funds_settled": bool(refund_dto and refund_dto["funds_settled"]),
-                    "notice": "仅微信支付已验证的退款 SUCCESS 才显示退款成功；售后审核与退款受理均不代表到账",
+                    "notice": after_sale_refund_notice(order, rec),
                 })
 
             eligible = paid and child.status in ("awaiting_fulfillment", "shipped", "completed")

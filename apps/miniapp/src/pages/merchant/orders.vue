@@ -327,13 +327,21 @@ import {
   type MerchantOrderRow,
 } from '@/services/merchant'
 
-const statusTabs = [
+const allStatusTabs = [
   { key: 'all', label: '全部' },
   { key: 'pending_pickup', label: '待核销' },
   { key: 'ready_to_ship', label: '待发货' },
   { key: 'after_sale_requested', label: '待处理售后' },
   { key: 'completed', label: '已完成' },
 ]
+
+const statusTabs = computed(() =>
+  allStatusTabs.filter(tab => {
+    if (tab.key === 'after_sale_requested') return canReviewAfterSales.value
+    if (tab.key === 'ready_to_ship') return canShipOrders.value
+    return true
+  }),
+)
 
 const carrierPresets = ['顺丰冷链', '京东快递', '中通快递', '圆通快递', '申通快递', '邮政EMS']
 
@@ -348,6 +356,8 @@ const orderTotal = ref(0)
 const afterSales = ref<MerchantAfterSaleTicket[]>([])
 const afterSaleTotal = ref(0)
 const PAGE_SIZE = 30
+let loadRequestSeq = 0
+let loadMoreRequestSeq = 0
 
 const pickupCodeInput = ref('')
 const verifying = ref(false)
@@ -403,7 +413,10 @@ function afterSaleStatusLabel(st: string) {
 }
 
 function switchStatus(key: string) {
+  if (key === activeStatus.value) return
   activeStatus.value = key
+  loadMoreRequestSeq += 1
+  loadingMore.value = false
   void load()
 }
 
@@ -412,23 +425,36 @@ async function load() {
     uni.redirectTo({ url: '/pages/merchant/login' })
     return
   }
+  const seq = ++loadRequestSeq
+  loadMoreRequestSeq += 1
+  loadingMore.value = false
   loading.value = true
   try {
     const ov = await fetchMerchantOverview().catch(() => null)
+    if (seq !== loadRequestSeq) return
     if (ov) {
       canReviewAfterSales.value = Boolean(ov.capabilities?.review_after_sales ?? ov.role === 'owner')
       canShipOrders.value = Boolean(ov.capabilities?.ship_orders ?? ov.role === 'owner')
+      if (activeStatus.value === 'after_sale_requested' && !canReviewAfterSales.value) {
+        activeStatus.value = 'pending_pickup'
+      } else if (activeStatus.value === 'ready_to_ship' && !canShipOrders.value) {
+        activeStatus.value = 'pending_pickup'
+      }
     }
-    if (activeStatus.value === 'after_sale_requested') {
+    const requestedStatus = activeStatus.value
+    if (requestedStatus === 'after_sale_requested') {
       const res = await fetchMerchantAfterSales(PAGE_SIZE, 0, 'open')
+      if (seq !== loadRequestSeq || activeStatus.value !== requestedStatus) return
       afterSales.value = res.items
       afterSaleTotal.value = res.total
     } else {
-      const res = await fetchMerchantOrders({ status: activeStatus.value, limit: PAGE_SIZE, offset: 0 })
+      const res = await fetchMerchantOrders({ status: requestedStatus, limit: PAGE_SIZE, offset: 0 })
+      if (seq !== loadRequestSeq || activeStatus.value !== requestedStatus) return
       orders.value = res.items
       orderTotal.value = res.total
     }
   } catch (err) {
+    if (seq !== loadRequestSeq) return
     if (err instanceof MerchantApiError && err.status === 401) {
       clearMerchantSession()
       uni.redirectTo({ url: '/pages/merchant/login' })
@@ -441,27 +467,37 @@ async function load() {
     }
     uni.showToast({ title: err instanceof Error ? err.message : '加载订单失败', icon: 'none' })
   } finally {
-    loading.value = false
+    if (seq === loadRequestSeq) {
+      loading.value = false
+    }
   }
 }
 
 async function loadMore() {
   if (loading.value || loadingMore.value) return
+  const baseLoadSeq = loadRequestSeq
+  const moreSeq = ++loadMoreRequestSeq
+  const requestedStatus = activeStatus.value
   loadingMore.value = true
   try {
-    if (activeStatus.value === 'after_sale_requested') {
+    if (requestedStatus === 'after_sale_requested') {
       const res = await fetchMerchantAfterSales(PAGE_SIZE, afterSales.value.length, 'open')
+      if (baseLoadSeq !== loadRequestSeq || moreSeq !== loadMoreRequestSeq || activeStatus.value !== requestedStatus) return
       afterSales.value = [...afterSales.value, ...res.items]
       afterSaleTotal.value = res.total
     } else {
-      const res = await fetchMerchantOrders({ status: activeStatus.value, limit: PAGE_SIZE, offset: orders.value.length })
+      const res = await fetchMerchantOrders({ status: requestedStatus, limit: PAGE_SIZE, offset: orders.value.length })
+      if (baseLoadSeq !== loadRequestSeq || moreSeq !== loadMoreRequestSeq || activeStatus.value !== requestedStatus) return
       orders.value = [...orders.value, ...res.items]
       orderTotal.value = res.total
     }
   } catch (err) {
+    if (baseLoadSeq !== loadRequestSeq || moreSeq !== loadMoreRequestSeq) return
     uni.showToast({ title: err instanceof Error ? err.message : '加载更多失败', icon: 'none' })
   } finally {
-    loadingMore.value = false
+    if (moreSeq === loadMoreRequestSeq) {
+      loadingMore.value = false
+    }
   }
 }
 

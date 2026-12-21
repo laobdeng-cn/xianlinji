@@ -3,16 +3,42 @@
 All event sources are first-party audit entries, NOT carrier-verified tracking
 or confirmations of refund settlement.
 """
+from decimal import Decimal
 import uuid
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.after_sales import AfterSaleEvent, AfterSaleItem, AfterSaleRequest, AfterSaleReturnEvent
 from app.models.logistics import CarrierEvent, LogisticsEvent
-from app.models.order import MerchantOrder, OrderItem
+from app.models.order import ConsumerOrder, MerchantOrder, OrderItem
 from app.models.refund import RefundRecord
 from app.services.refund_flow import refund_snapshot
-from app.services.after_sales import full_refund, open_case, refunded_items
+from app.services.after_sales import (
+    full_refund,
+    open_case,
+    record_wallet_refund_cents,
+    record_wechat_refund_cents,
+    refunded_items,
+)
+
+
+def after_sale_refund_notice(order: ConsumerOrder | None, rec: RefundRecord | None) -> str:
+    """Channel-accurate refund settlement notice for pure wallet, mixed, and pure WeChat orders."""
+    if rec is not None:
+        wx_cents = record_wechat_refund_cents(rec)
+        wal_cents = record_wallet_refund_cents(rec)
+        if wal_cents > 0 and wx_cents > 0:
+            return "混合支付退款将分渠道返还：储值余额部分退回钱包账本后即时到账，微信支付部分仅在微信确认退款 SUCCESS 后表示到账"
+        if wal_cents > 0 and wx_cents == 0:
+            return "纯储值退款将按原比例退回储值本金与赠金余额，退款确认完成后即时到账；售后审核通过前不代表已退回"
+    elif order is not None:
+        total_cents = int((order.total_amount * Decimal("100")).quantize(Decimal("1")))
+        wallet_cents = int(order.wallet_applied_cents or 0)
+        if wallet_cents > 0 and wallet_cents >= total_cents:
+            return "纯储值订单退款将按原比例退回储值本金与赠金余额，退款确认完成后即时到账；售后审核通过前不代表已退回"
+        if wallet_cents > 0:
+            return "混合支付订单退款将分渠道返还：储值部分退回钱包余额，微信支付部分仅在微信确认退款 SUCCESS 后表示到账"
+    return "仅微信支付已验证的退款 SUCCESS 才显示退款成功；售后审核与退款受理均不代表到账"
 
 
 def logistics_history(db: Session, child_id: uuid.UUID) -> list[dict]:
@@ -69,9 +95,12 @@ def after_sale_items(db: Session, request_id: uuid.UUID) -> list[dict]:
 def after_sale_snapshot(db: Session, row: AfterSaleRequest | None) -> dict | None:
     if row is None:
         return None
-    refund = refund_snapshot(db, db.scalar(select(RefundRecord).where(
+    rec = db.scalar(select(RefundRecord).where(
         RefundRecord.after_sale_request_id == row.id,
-    )))
+    ))
+    refund = refund_snapshot(db, rec)
+    child = db.get(MerchantOrder, row.merchant_order_id)
+    parent = db.get(ConsumerOrder, child.consumer_order_id) if child else None
     events = db.scalars(select(AfterSaleEvent).where(
         AfterSaleEvent.request_id == row.id,
     ).order_by(AfterSaleEvent.created_at, AfterSaleEvent.id)).all()
@@ -94,7 +123,7 @@ def after_sale_snapshot(db: Session, row: AfterSaleRequest | None) -> dict | Non
         } for event in events],
         "refund": refund,
         "funds_settled": bool(refund and refund["funds_settled"]),
-        "notice": "仅微信支付已验证的退款 SUCCESS 才显示退款成功；售后审核与退款受理均不代表到账",
+        "notice": after_sale_refund_notice(parent, rec),
     }
 
 

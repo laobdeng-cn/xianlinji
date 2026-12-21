@@ -27,6 +27,15 @@
 
       <text class="poster-tip">{{ posterTipText }}</text>
 
+      <button
+        v-if="codeVisualMode === 'code_card' && !renderError"
+        class="poster-wxacode-retry"
+        :disabled="!posterDataUrl"
+        @tap="retryRender"
+      >
+        重新获取小程序码
+      </button>
+
       <view class="poster-actions">
         <!-- #ifdef MP-WEIXIN -->
         <button class="poster-btn poster-btn--outline" open-type="share">转发微信好友</button>
@@ -440,6 +449,7 @@ function renderPoster() {
 function retryRender() {
   posterDataUrl.value = ''
   renderError.value = ''
+  codeVisualMode.value = 'h5_qr'
   setTimeout(renderPoster, 30)
 }
 
@@ -617,6 +627,21 @@ watch(
   background: transparent;
   color: rgba(245, 216, 162, 0.85);
   font-size: 12px;
+}
+.poster-wxacode-retry {
+  margin: 0 0 10px;
+  width: 100%;
+  height: 36px;
+  line-height: 36px;
+  border-radius: 10px;
+  background: rgba(232, 195, 130, 0.14);
+  border: 1px solid rgba(232, 195, 130, 0.45);
+  color: #f8dfa8;
+  font-size: 12px;
+  font-weight: 700;
+}
+.poster-wxacode-retry::after {
+  border: 0;
 }
 .poster-offscreen {
   position: fixed;
