@@ -170,12 +170,77 @@ def resolve_active_pickup_point(db: Session, pickup_point_id: uuid.UUID) -> Pick
     return point
 
 
+def mask_buyer_phone(phone: str | None, *, allow_full: bool) -> str:
+    raw = (phone or "").strip()
+    if allow_full or not raw:
+        return raw
+    if len(raw) >= 7:
+        return f"{raw[:3]}****{raw[-4:]}"
+    return "****"
+
+
+def pickup_order_fulfillable_summary(db: Session, children: list[MerchantOrder]) -> dict:
+    """Canonical remaining deliverable quantities for a pickup order, deducting refunded items."""
+    items_detail: list[dict] = []
+    ordered_total = 0
+    refunded_total = 0
+    deliverable_total = 0
+    has_blocking_after_sale = False
+    for child in children:
+        if db.scalar(select(shipment_blocked_by_after_sale(child.id))):
+            has_blocking_after_sale = True
+        lines = db.scalars(select(OrderItem).where(OrderItem.merchant_order_id == child.id).order_by(OrderItem.id)).all()
+        rem_map = shipped_or_remaining(db, child, lines)
+        for ln in lines:
+            ordered_qty = int(ln.quantity)
+            deliverable_qty = max(0, int(rem_map.get(ln.id, 0)))
+            refunded_qty = max(0, ordered_qty - deliverable_qty)
+            ordered_total += ordered_qty
+            refunded_total += refunded_qty
+            deliverable_total += deliverable_qty
+            items_detail.append({
+                "order_item_id": str(ln.id),
+                "product_name": ln.product_name_snapshot,
+                "spec_label": ln.spec_label_snapshot,
+                "sku": ln.product_sku_snapshot,
+                "ordered_quantity": ordered_qty,
+                "refunded_quantity": refunded_qty,
+                "deliverable_quantity": deliverable_qty,
+            })
+
+    parts: list[str] = []
+    for entry in items_detail:
+        if entry["deliverable_quantity"] <= 0 and deliverable_total > 0:
+            continue
+        spec_part = f"（{entry['spec_label']}）" if entry["spec_label"] else ""
+        sku_part = f"[{entry['sku']}]" if entry["sku"] else ""
+        if entry["refunded_quantity"] > 0:
+            parts.append(
+                f"{entry['product_name']}{spec_part}{sku_part}"
+                f" 应交×{entry['deliverable_quantity']}（原购{entry['ordered_quantity']}，已退{entry['refunded_quantity']}）"
+            )
+        else:
+            parts.append(f"{entry['product_name']}{spec_part}{sku_part}×{entry['deliverable_quantity']}")
+    summary = "、".join(parts[:5])
+    if len(parts) > 5:
+        summary += f" 等 {len(parts)} 项"
+    return {
+        "items_summary": summary or "自提订单商品",
+        "items_detail": items_detail,
+        "ordered_total_qty": ordered_total,
+        "refunded_total_qty": refunded_total,
+        "deliverable_total_qty": deliverable_total,
+        "has_blocking_after_sale": has_blocking_after_sale,
+    }
+
+
 def verify_order_pickup(
     db: Session,
     order: ConsumerOrder,
     *,
     actor_user_id: uuid.UUID,
     restrict_store_ids: set[uuid.UUID] | None = None,
+    mask_buyer_pii: bool = False,
 ) -> dict:
     """Verify a local pickup ConsumerOrder by its pickup_code and complete eligible child orders."""
     if order.fulfillment_mode != "pickup" or not order.pickup_code:
@@ -197,15 +262,20 @@ def verify_order_pickup(
 
     now = _utc_now()
     point_name = order.pickup_point_name_snapshot or "本地自提点"
+    eligible_children = [
+        child for child in children
+        if restrict_store_ids is None or child.store_id in restrict_store_ids
+    ]
+    fulfillable = pickup_order_fulfillable_summary(db, eligible_children)
     completed_children = []
-    for child in children:
-        if restrict_store_ids is not None and child.store_id not in restrict_store_ids:
-            continue
+    for child in eligible_children:
         if db.scalar(select(shipment_blocked_by_after_sale(child.id))):
             raise HTTPException(409, "该自提订单存在处理中售后或已全额退款，禁止核销提货")
         if child.status in ("awaiting_fulfillment", "shipped"):
             lines = db.scalars(select(OrderItem).where(OrderItem.merchant_order_id == child.id).order_by(OrderItem.id)).all()
             quantities = shipped_or_remaining(db, child, lines)
+            if sum(quantities.values()) <= 0:
+                raise HTTPException(409, "该自提订单所有商品均已退款，无需核销交付")
             for line in lines:
                 line.shipped_quantity = quantities[line.id]
             child.shipping_carrier = "本地自提"
@@ -248,8 +318,13 @@ def verify_order_pickup(
         "pickup_point_address": order.pickup_point_address_snapshot or "",
         "pickup_hours": order.pickup_hours_snapshot or "",
         "recipient_name": order.recipient_name,
-        "recipient_phone": order.recipient_phone,
+        "recipient_phone": mask_buyer_phone(order.recipient_phone, allow_full=not mask_buyer_pii),
         "total_amount": str(order.total_amount),
+        "items_summary": fulfillable["items_summary"],
+        "items_detail": fulfillable["items_detail"],
+        "ordered_total_qty": fulfillable["ordered_total_qty"],
+        "refunded_total_qty": fulfillable["refunded_total_qty"],
+        "deliverable_total_qty": fulfillable["deliverable_total_qty"],
         "verified_at": (order.pickup_verified_at or now).isoformat(),
         "completed_store_count": len(completed_children),
     }

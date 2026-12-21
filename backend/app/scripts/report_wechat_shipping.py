@@ -4,12 +4,13 @@ import argparse
 from datetime import timedelta
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from app.core.config import get_settings
 from app.db.session import SessionLocal
+from app.models.order import ConsumerOrder
 from app.models.wechat_shipping import WechatShippingReport
-from app.services.shipping_reports import remote_shipping_status, report_payload, utc_now
+from app.services.shipping_reports import has_wechat_cash_payment, remote_shipping_status, report_payload, utc_now
 from app.services.wechat_open_shipping import WechatShippingError, wechat_shipping_client
 
 LEASE = timedelta(minutes=2)
@@ -44,6 +45,18 @@ def update_claim(order_id: UUID, attempt: int, **values) -> bool:
 
 
 def process(gateway, order_id: UUID, attempt: int, already_submitted: bool) -> str:
+    # Retire legacy erroneous queue items belonging to pure-wallet orders so they never fail or loop.
+    with SessionLocal() as db, db.begin():
+        parent = db.get(ConsumerOrder, order_id)
+        if parent is not None and parent.status == "paid" and not has_wechat_cash_payment(parent):
+            deleted = db.execute(
+                delete(WechatShippingReport).where(
+                    WechatShippingReport.order_id == order_id,
+                    WechatShippingReport.attempts == attempt,
+                    WechatShippingReport.status == "processing",
+                )
+            ).rowcount
+            return "not_applicable" if deleted else "stale"
     try:
         with SessionLocal() as db:
             payload = report_payload(db, order_id)

@@ -47,7 +47,11 @@ from app.models.user import User
 from app.schemas.merchant import MerchantProductOut
 from app.services.after_sales import shipment_blocked_by_after_sale
 from app.services.live_room import live_room_broker, serialize_featured_product
-from app.services.wallet_checkout import verify_order_pickup
+from app.services.wallet_checkout import (
+    mask_buyer_phone,
+    pickup_order_fulfillable_summary,
+    verify_order_pickup,
+)
 
 router = APIRouter(tags=["小程序商家工作台"])
 Db = Annotated[Session, Depends(get_db)]
@@ -513,6 +517,8 @@ def quick_update_product(product_id: uuid.UUID, payload: ProductQuickUpdateIn, d
                 if product.review_status == "approved":
                     from app.api.v1.routes.merchant import _invalidate_approval
                     _invalidate_approval(db, product, auth.user.id, f"商家在手机端调整了已审核商品规格启停状态（{spec.label}）")
+        # Flush spec stock & is_active updates before re-aggregating parent stock (session has autoflush=False).
+        db.flush()
         before_stock = product.stock_quantity
         _sync_product_from_specs(db, product)
         if product.stock_quantity != before_stock:
@@ -658,8 +664,10 @@ class MerchantScanPickupIn(BaseModel):
 
 @router.post("/merchant/pickup/preview-code")
 def merchant_preview_pickup_by_code(payload: MerchantPreviewPickupIn, db: Db, auth: MerchantAuth):
-    """Read-only step 1 of pickup verification: inspect payment state & items before completing handoff."""
+    """Read-only step 1 of pickup verification: inspect payment state & deliverable items before completing handoff."""
     require_merchant_roles(auth, "owner", "verifier")
+    caps = merchant_role_capabilities(auth.role)
+    allow_full_phone = bool(caps["view_buyer_pii"])
     code = payload.pickup_code.strip().upper()
     store_ids = set(db.scalars(select(Store.id).where(Store.merchant_id == auth.merchant.id)).all())
     if not store_ids:
@@ -679,15 +687,14 @@ def merchant_preview_pickup_by_code(payload: MerchantPreviewPickupIn, db: Db, au
             raise HTTPException(409, "该自提订单尚未完成付款，无法核销提货")
         if order.pickup_verified_at is not None or all(c.status == "completed" for c in children):
             raise HTTPException(409, f"核销码 {code} 已完成提货核销，请勿重复核销")
-        child_ids = [c.id for c in children]
-        lines = db.scalars(select(OrderItem).where(OrderItem.merchant_order_id.in_(child_ids))).all()
-        items_summary = "、".join(
-            f"{ln.product_name_snapshot}{f'（{ln.spec_label_snapshot}）' if ln.spec_label_snapshot else ''}"
-            f"{f'[{ln.product_sku_snapshot}]' if ln.product_sku_snapshot else ''}×{ln.quantity}"
-            for ln in lines[:5]
+        fulfillable = pickup_order_fulfillable_summary(db, children)
+        if fulfillable["has_blocking_after_sale"] or fulfillable["deliverable_total_qty"] <= 0:
+            raise HTTPException(409, "该自提订单存在处理中售后或已全额退款，禁止核销提货")
+        refund_hint = (
+            f"（原购 {fulfillable['ordered_total_qty']} 件，已退 {fulfillable['refunded_total_qty']} 件，本次实交 {fulfillable['deliverable_total_qty']} 件）"
+            if fulfillable["refunded_total_qty"] > 0
+            else ""
         )
-        if len(lines) > 5:
-            items_summary += f" 等 {len(lines)} 项"
         return {
             "kind": "order",
             "order_id": str(order.id),
@@ -697,10 +704,14 @@ def merchant_preview_pickup_by_code(payload: MerchantPreviewPickupIn, db: Db, au
             "requires_offline_payment_confirm": False,
             "pickup_point_name": order.pickup_point_name_snapshot or "本地自提点",
             "recipient_name": order.recipient_name,
-            "recipient_phone": order.recipient_phone,
+            "recipient_phone": mask_buyer_phone(order.recipient_phone, allow_full=allow_full_phone),
             "total_amount": f"{order.total_amount:.2f}",
-            "items_summary": items_summary or "自提订单商品",
-            "payment_notice": "该单已完成线上实付，核对商品数量后可直接交付。",
+            "items_summary": fulfillable["items_summary"],
+            "items_detail": fulfillable["items_detail"],
+            "ordered_total_qty": fulfillable["ordered_total_qty"],
+            "refunded_total_qty": fulfillable["refunded_total_qty"],
+            "deliverable_total_qty": fulfillable["deliverable_total_qty"],
+            "payment_notice": f"该单已完成线上实付，核对实际应交付商品数量后可直接交付。{refund_hint}",
         }
 
     res = db.scalar(
@@ -726,9 +737,12 @@ def merchant_preview_pickup_by_code(payload: MerchantPreviewPickupIn, db: Db, au
         "requires_offline_payment_confirm": True,
         "pickup_point_name": point.name if point else "本地自提点",
         "recipient_name": res.contact_name,
-        "recipient_phone": res.contact_phone,
+        "recipient_phone": mask_buyer_phone(res.contact_phone, allow_full=allow_full_phone),
         "total_amount": amount_str,
         "items_summary": f"{res.product_name_snapshot or (prod.name if prod else '预约商品')}×{res.quantity}",
+        "ordered_total_qty": res.quantity,
+        "refunded_total_qty": 0,
+        "deliverable_total_qty": res.quantity,
         "expires_at": res.expires_at.isoformat() if res.expires_at else None,
         "payment_notice": f"该单为线下预约自提（未线上付款），请先现场收取 ¥{amount_str} 后再确认交付！",
     }
@@ -738,13 +752,21 @@ def merchant_preview_pickup_by_code(payload: MerchantPreviewPickupIn, db: Db, au
 def merchant_verify_pickup_by_code(payload: MerchantScanPickupIn, db: Db, auth: MerchantAuth):
     """Step 2 of pickup verification: complete handoff; offline reservations REQUIRE confirm_offline_payment=True."""
     require_merchant_roles(auth, "owner", "verifier")
+    caps = merchant_role_capabilities(auth.role)
+    allow_full_phone = bool(caps["view_buyer_pii"])
     code = payload.pickup_code.strip().upper()
     store_ids = set(db.scalars(select(Store.id).where(Store.merchant_id == auth.merchant.id)).all())
     if not store_ids:
         raise HTTPException(404, "当前商家暂无门店")
     order = db.scalar(select(ConsumerOrder).where(ConsumerOrder.pickup_code == code).with_for_update())
     if order is not None:
-        result = verify_order_pickup(db, order, actor_user_id=auth.user.id, restrict_store_ids=store_ids)
+        result = verify_order_pickup(
+            db,
+            order,
+            actor_user_id=auth.user.id,
+            restrict_store_ids=store_ids,
+            mask_buyer_pii=not allow_full_phone,
+        )
         db.commit()
         return result
     res = db.scalar(
@@ -775,7 +797,7 @@ def merchant_verify_pickup_by_code(payload: MerchantScanPickupIn, db: Db, auth: 
         "pickup_code": res.pickup_code,
         "pickup_point_name": point.name if point else "本地自提点",
         "recipient_name": res.contact_name,
-        "recipient_phone": res.contact_phone,
+        "recipient_phone": mask_buyer_phone(res.contact_phone, allow_full=allow_full_phone),
         "total_amount": f"{res.total_cents / 100:.2f}",
         "verified_at": now.isoformat(),
         "completed_store_count": 1,

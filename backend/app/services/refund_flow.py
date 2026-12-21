@@ -53,6 +53,7 @@ def refund_snapshot(db: Session, row: RefundRecord | None) -> dict | None:
         "wallet_refund_amount": f"{wal_cents / 100:.2f}",
         "wallet_principal_refund_amount": f"{wal_principal / 100:.2f}",
         "wallet_bonus_refund_amount": f"{wal_bonus / 100:.2f}",
+        "wallet_split_needs_reconciliation": bool(wal_cents > 0 and (wal_principal + wal_bonus) != wal_cents),
         "status": row.state, "exception_code": row.exception_code,
         "requested_at": row.requested_at,
         "wechat_accepted_at": row.wx_accepted_at,

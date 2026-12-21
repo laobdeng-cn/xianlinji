@@ -298,18 +298,28 @@ async function markSoldOut(item: MerchantProductItem) {
     const specs = await fetchMerchantProductSpecs(item.id)
     const updated = specs.length
       ? await quickUpdateMerchantProduct(item.id, {
-          specs: specs.map(s => ({ spec_id: s.id, stock_quantity: 0 })),
+          specs: specs.map(s => ({
+            spec_id: s.id,
+            stock_quantity: 0,
+            expected_stock_quantity: s.stock_quantity,
+          })),
           reason: '小程序商家端瞬时估清',
         })
       : await quickUpdateMerchantProduct(item.id, {
           stock_quantity: 0,
+          expected_stock_quantity: item.stock_quantity,
           reason: '小程序商家端瞬时估清',
         })
     const idx = products.value.findIndex(p => p.id === item.id)
     if (idx >= 0) products.value[idx] = updated
     uni.showToast({ title: '已实时估清库存', icon: 'success' })
   } catch (err) {
-    uni.showToast({ title: err instanceof Error ? err.message : '估清失败', icon: 'none' })
+    if (err instanceof MerchantApiError && err.status === 409) {
+      uni.showToast({ title: '库存刚发生变动，已自动刷新最新库存，请再次确认估清', icon: 'none', duration: 2800 })
+      void load()
+    } else {
+      uni.showToast({ title: err instanceof Error ? err.message : '估清失败', icon: 'none', duration: 2600 })
+    }
   } finally {
     busyId.value = ''
   }

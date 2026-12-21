@@ -513,6 +513,31 @@ def update_product_spec(
     if spec is None:
         raise HTTPException(status_code=404, detail="商品规格不存在")
     updates = payload.model_dump(exclude_unset=True)
+    stock_delta = updates.pop("stock_delta", None)
+    expected_stock = updates.pop("expected_stock_quantity", None)
+    if stock_delta is not None and "stock_quantity" in updates:
+        raise HTTPException(status_code=422, detail="库存增量（stock_delta）与绝对库存（stock_quantity）不能同时传入")
+    if stock_delta is not None:
+        if expected_stock is not None and spec.stock_quantity != expected_stock:
+            raise HTTPException(
+                status_code=409,
+                detail=f"规格【{spec.label}】库存已变动（当前 {spec.stock_quantity}，编辑前 {expected_stock}），请刷新后再调整",
+            )
+        next_stock = spec.stock_quantity + stock_delta
+        if next_stock < 0 or next_stock > 1_000_000_000:
+            raise HTTPException(status_code=409, detail=f"规格【{spec.label}】调整后库存超出有效范围")
+        updates["stock_quantity"] = next_stock
+    elif "stock_quantity" in updates and updates["stock_quantity"] is not None:
+        if expected_stock is None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"规格【{spec.label}】绝对库存修改必须携带编辑前库存版本（expected_stock_quantity），或改用 stock_delta",
+            )
+        if spec.stock_quantity != expected_stock:
+            raise HTTPException(
+                status_code=409,
+                detail=f"规格【{spec.label}】库存已变动（当前 {spec.stock_quantity}，编辑前 {expected_stock}），请刷新后再确认",
+            )
     next_price = updates.get("price", spec.price)
     next_list_price = updates.get("list_price", spec.list_price)
     if next_list_price is not None and next_list_price < next_price:
@@ -569,7 +594,13 @@ def delete_product_spec(product_id: uuid.UUID, spec_id: uuid.UUID, db: DbSession
     deleted_label = spec.label
     db.delete(spec)
     db.flush()
-    _sync_product_from_specs(db, product)
+    remaining_specs = db.scalar(select(func.count(ProductSpec.id)).where(ProductSpec.product_id == product.id)) or 0
+    if remaining_specs == 0:
+        # Removing the last SKU clears deleted SKU inventory and takes the product off sale until restocked.
+        product.stock_quantity = 0
+        product.status = "off_sale"
+    else:
+        _sync_product_from_specs(db, product)
     if product.review_status == "approved":
         _invalidate_approval(db, product, auth.user.id, f"商家删除了已审核商品规格（{deleted_label}）")
     db.commit()

@@ -328,4 +328,4 @@ def verify_pickup_order(merchant_order_id: uuid.UUID, payload: MerchantPickupVer
     verify_order_pickup(db, parent, actor_user_id=auth.user.id, restrict_store_ids={row.store_id})
     db.commit()
     db.refresh(row)
-    return detail(db, row)
+    return detail(db, row, role=auth.role)

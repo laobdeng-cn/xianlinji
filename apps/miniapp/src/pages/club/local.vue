@@ -551,6 +551,21 @@ function openReserveModal(pt: PickupPointItem) {
   }
 }
 
+let lastReserveIntentSig = ''
+
+function buildReserveIntentSig(pointId: string, qty: number): string {
+  return JSON.stringify([
+    pointId,
+    reserveForm.product_id,
+    reserveForm.product_spec_id || '',
+    qty,
+    reserveForm.pickup_date.trim(),
+    reserveForm.contact_name.trim(),
+    reserveForm.contact_phone.trim(),
+    reserveForm.note.trim(),
+  ])
+}
+
 async function submitReservation() {
   if (!reservePoint.value) return
   if (!reserveForm.product_id) {
@@ -565,10 +580,12 @@ async function submitReservation() {
     uni.showToast({ title: '请填写取货人姓名与电话', icon: 'none' })
     return
   }
-  if (!reserveForm.client_request_id) {
-    resetReserveRequestId()
-  }
   const qty = Math.max(1, Number(reserveForm.quantity) || 1)
+  const intentSig = buildReserveIntentSig(reservePoint.value.id, qty)
+  if (!reserveForm.client_request_id || lastReserveIntentSig !== intentSig) {
+    resetReserveRequestId()
+    lastReserveIntentSig = intentSig
+  }
   busy.value = true
   try {
     const created = await createPickupReservation({
@@ -585,6 +602,7 @@ async function submitReservation() {
     uni.showToast({ title: `预约成功！自提码 ${created.pickup_code}`, icon: 'success' })
     reservePoint.value = null
     reserveForm.note = ''
+    lastReserveIntentSig = ''
     resetReserveRequestId()
     await loadAll()
   } catch (e) {

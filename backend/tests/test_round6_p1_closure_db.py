@@ -368,18 +368,8 @@ def test_new_p1_08_and_p1_08_p1_10_sku_display_legacy_shipping_and_after_sale_co
             quantity=2,
             line_total=Decimal("60.00"),
         ))
-        # Two open after-sale requests on the same MerchantOrder -> overview KPI must count 2 (matching /after-sales?status=open)
-        db.add_all([
-            AfterSaleRequest(
-                merchant_order_id=child.id, consumer_user_id=fx["buyer1_id"],
-                kind="refund_only", status="requested", reason="售后1", requested_amount=Decimal("10.00"),
-            ),
-            AfterSaleRequest(
-                merchant_order_id=child.id, consumer_user_id=fx["buyer1_id"],
-                kind="refund_only", status="requested", reason="售后2", requested_amount=Decimal("10.00"),
-            ),
-        ])
         db.commit()
+        child_uuid = child.id
         child_id = str(child.id)
         parent_id = parent.id
         pickup_code = parent.pickup_code
@@ -406,6 +396,27 @@ def test_new_p1_08_and_p1_08_p1_10_sku_display_legacy_shipping_and_after_sale_co
     assert r_prev.status_code == 200, r_prev.text
     assert "500g尝鲜装" in r_prev.json()["items_summary"]
     assert f"R6-SPA-{fx['suffix']}" in r_prev.json()["items_summary"]
+
+    # Two open after-sale requests on the same MerchantOrder -> overview KPI must count 2 (matching /after-sales?status=open)
+    # and pickup preview now blocks verification (409) while after-sales are open.
+    with SessionLocal() as db:
+        db.add_all([
+            AfterSaleRequest(
+                merchant_order_id=child_uuid, consumer_user_id=fx["buyer1_id"],
+                kind="refund_only", status="requested", reason="售后1", requested_amount=Decimal("10.00"),
+            ),
+            AfterSaleRequest(
+                merchant_order_id=child_uuid, consumer_user_id=fx["buyer1_id"],
+                kind="refund_only", status="requested", reason="售后2", requested_amount=Decimal("10.00"),
+            ),
+        ])
+        db.commit()
+
+    assert client.post(
+        "/api/v1/merchant/pickup/preview-code",
+        headers=fx["owner_h"],
+        json={"pickup_code": pickup_code},
+    ).status_code == 409
 
     # P1-10: Overview pending_after_sales matches GET /merchant/after-sales?status=open total (2 == 2)
     r_ov = client.get("/api/v1/merchant/mobile/overview", headers=fx["owner_h"])

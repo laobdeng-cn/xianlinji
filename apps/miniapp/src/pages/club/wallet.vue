@@ -396,6 +396,7 @@ async function openSubscribeSheet(plan: SubscriptionPlan) {
 }
 
 const subRequestId = ref('')
+let subRequestIntentSig = ''
 function nextSubRequestId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID()
@@ -406,13 +407,26 @@ function nextSubRequestId(): string {
   })
 }
 
+function buildSubIntentSig(planId: string): string {
+  return JSON.stringify([
+    planId,
+    subAddr.value.recipient_name.trim(),
+    subAddr.value.recipient_phone.trim(),
+    subAddr.value.recipient_address.trim(),
+  ])
+}
+
 async function confirmSubscribe() {
   if (!subscribingPlan.value || busy.value) return
   if (!subAddr.value.recipient_name.trim() || !subAddr.value.recipient_phone.trim() || !subAddr.value.recipient_address.trim()) {
     uni.showToast({ title: '请完整填写收货信息', icon: 'none' })
     return
   }
-  if (!subRequestId.value) subRequestId.value = nextSubRequestId()
+  const intentSig = buildSubIntentSig(subscribingPlan.value.id)
+  if (!subRequestId.value || subRequestIntentSig !== intentSig) {
+    subRequestId.value = nextSubRequestId()
+    subRequestIntentSig = intentSig
+  }
   busy.value = true
   try {
     await createSubscription({
@@ -425,6 +439,7 @@ async function confirmSubscribe() {
     })
     subscribingPlan.value = null
     subRequestId.value = ''
+    subRequestIntentSig = ''
     uni.showToast({ title: '周期购已开通！', icon: 'success' })
     await loadAll()
   } catch (err) {

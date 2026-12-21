@@ -25,7 +25,7 @@ from app.models.product import Product, ProductSpec
 from app.models.store import Store
 from app.models.user import User
 from app.services.private_membership import ensure_personal_invite_code, require_private_member_access
-from app.services.wallet_checkout import verify_order_pickup
+from app.services.wallet_checkout import pickup_order_fulfillable_summary, verify_order_pickup
 
 router = APIRouter(tags=["P2本地自提与内部集采"])
 Db = Annotated[Session, Depends(get_db)]
@@ -334,6 +334,8 @@ def list_my_pickup_reservations(db: Db, user: Consumer, response: Response):
 @router.post("/consumer/pickup-reservations", status_code=201)
 def create_pickup_reservation(payload: PickupReservationCreateIn, db: Db, user: Consumer):
     require_private_member_access(db, user, action_label="预约本地定点自提")
+    today = _today_cn()
+    target_date = payload.pickup_date or (today + timedelta(days=1))
     if payload.client_request_id is not None:
         db.scalar(select(User.id).where(User.id == user.id).with_for_update())
         existing = db.scalar(
@@ -343,10 +345,32 @@ def create_pickup_reservation(payload: PickupReservationCreateIn, db: Db, user: 
             )
         )
         if existing is not None:
+            spec_mismatch = (
+                (payload.product_spec_id is not None and existing.product_spec_id != payload.product_spec_id)
+                or (
+                    payload.product_spec_id is None
+                    and existing.product_spec_id is not None
+                    and (
+                        db.scalar(
+                            select(func.count(ProductSpec.id)).where(
+                                ProductSpec.product_id == existing.product_id,
+                                ProductSpec.is_active.is_(True),
+                            )
+                        )
+                        or 0
+                    )
+                    > 1
+                )
+            )
             if (
                 existing.pickup_point_id != payload.pickup_point_id
                 or existing.product_id != payload.product_id
+                or spec_mismatch
                 or existing.quantity != payload.quantity
+                or existing.pickup_date != target_date
+                or existing.contact_name != payload.contact_name
+                or existing.contact_phone != payload.contact_phone
+                or existing.note != payload.note
             ):
                 raise HTTPException(409, "相同请求编号对应的自提预约参数不一致，请重新提交")
             return _serialize_reservation(
@@ -388,8 +412,6 @@ def create_pickup_reservation(payload: PickupReservationCreateIn, db: Db, user: 
         if presale_rem < payload.quantity:
             raise HTTPException(409, f"预售商品【{product.name}】剩余限量 {presale_rem} 份，不足以预约 {payload.quantity} 份")
 
-    today = _today_cn()
-    target_date = payload.pickup_date or (today + timedelta(days=1))
     if target_date < today:
         raise HTTPException(400, "自提日期不能早于今天")
     if target_date > today + timedelta(days=1):
@@ -638,14 +660,14 @@ def platform_preview_pickup_by_code(payload: PickupCodePreviewIn, db: Db, _admin
     if order.pickup_verified_at is not None:
         raise HTTPException(409, f"核销码 {code} 已完成提货核销，请勿重复核销")
     children = db.scalars(select(MerchantOrder).where(MerchantOrder.consumer_order_id == order.id)).all()
-    child_ids = [c.id for c in children]
-    lines = db.scalars(select(OrderItem).where(OrderItem.merchant_order_id.in_(child_ids))).all() if child_ids else []
-    items_summary = "、".join(
-        f"{ln.product_name_snapshot}{f'（{ln.spec_label_snapshot}）' if ln.spec_label_snapshot else ''}×{ln.quantity}"
-        for ln in lines[:5]
+    fulfillable = pickup_order_fulfillable_summary(db, children)
+    if fulfillable["has_blocking_after_sale"] or fulfillable["deliverable_total_qty"] <= 0:
+        raise HTTPException(409, "该自提订单存在处理中售后或已全额退款，禁止核销提货")
+    refund_hint = (
+        f"（原购 {fulfillable['ordered_total_qty']} 件，已退 {fulfillable['refunded_total_qty']} 件，本次实交 {fulfillable['deliverable_total_qty']} 件）"
+        if fulfillable["refunded_total_qty"] > 0
+        else ""
     )
-    if len(lines) > 5:
-        items_summary += f" 等 {len(lines)} 项"
     return {
         "kind": "order",
         "order_id": str(order.id),
@@ -657,8 +679,12 @@ def platform_preview_pickup_by_code(payload: PickupCodePreviewIn, db: Db, _admin
         "recipient_name": order.recipient_name,
         "recipient_phone": order.recipient_phone,
         "total_amount": f"{order.total_amount:.2f}",
-        "items_summary": items_summary or "自提订单商品",
-        "payment_notice": "该单已完成线上实付，核对商品规格与数量后可直接交付。",
+        "items_summary": fulfillable["items_summary"],
+        "items_detail": fulfillable["items_detail"],
+        "ordered_total_qty": fulfillable["ordered_total_qty"],
+        "refunded_total_qty": fulfillable["refunded_total_qty"],
+        "deliverable_total_qty": fulfillable["deliverable_total_qty"],
+        "payment_notice": f"该单已完成线上实付，核对实际应交付商品规格与数量后可直接交付。{refund_hint}",
     }
 
 

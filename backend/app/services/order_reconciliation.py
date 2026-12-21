@@ -45,6 +45,7 @@ def reconcile_shop_order(db: Session, parent: ConsumerOrder, child: MerchantOrde
     wechat_refunded_cents = wallet_refunded_cents = 0
     wechat_reserved_cents = wallet_reserved_cents = 0
     wallet_principal_refunded_cents = wallet_bonus_refunded_cents = 0
+    wallet_split_needs_reconciliation = False
     valid_tx_ids: set[str] = set()
     if parent.wx_transaction_id:
         valid_tx_ids.add(parent.wx_transaction_id)
@@ -89,8 +90,13 @@ def reconcile_shop_order(db: Session, parent: ConsumerOrder, child: MerchantOrde
             refunded += effective_total
             wechat_refunded_cents += rec_wx
             wallet_refunded_cents += effective_wal
-            wallet_principal_refunded_cents += int(record.wallet_principal_refund_cents or 0)
-            wallet_bonus_refunded_cents += int(record.wallet_bonus_refund_cents or 0)
+            rec_principal = int(record.wallet_principal_refund_cents or 0)
+            rec_bonus = int(record.wallet_bonus_refund_cents or 0)
+            if effective_wal > 0 and (rec_principal + rec_bonus) != effective_wal:
+                wallet_split_needs_reconciliation = True
+                review = True
+            wallet_principal_refunded_cents += rec_principal
+            wallet_bonus_refunded_cents += rec_bonus
         else:
             pending += 1
             pending_refund_cents += effective_total
@@ -108,6 +114,7 @@ def reconcile_shop_order(db: Session, parent: ConsumerOrder, child: MerchantOrde
         "wallet_refunded_cents": wallet_refunded_cents,
         "wallet_principal_refunded_cents": wallet_principal_refunded_cents,
         "wallet_bonus_refunded_cents": wallet_bonus_refunded_cents,
+        "wallet_split_needs_reconciliation": wallet_split_needs_reconciliation,
         "pending_refund_cents": pending_refund_cents,
         "net_cents": collected - refunded,
         "pending_refunds": pending, "needs_review": review or reserved > collected,

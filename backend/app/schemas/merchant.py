@@ -107,6 +107,8 @@ class ProductSpecUpdateIn(BaseModel):
     price: Money | None = None
     list_price: Money | None = None
     stock_quantity: int | None = Field(default=None, ge=0, le=1_000_000_000)
+    stock_delta: int | None = Field(default=None, ge=-1_000_000, le=1_000_000)
+    expected_stock_quantity: int | None = Field(default=None, ge=0, le=1_000_000_000)
     sort_order: int | None = Field(default=None, ge=0, le=10000)
     is_default: bool | None = None
     is_active: bool | None = None
