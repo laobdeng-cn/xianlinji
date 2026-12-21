@@ -98,6 +98,11 @@ def _serialize_reservation(
     if product is not None:
         urls = product.image_urls
         cover = urls[0] if urls else product.image_url
+    effective_status = (
+        "expired"
+        if (res.status == "reserved" and res.expires_at is not None and res.expires_at <= _utc_now())
+        else res.status
+    )
     return {
         "id": str(res.id),
         "pickup_code": res.pickup_code,
@@ -117,7 +122,7 @@ def _serialize_reservation(
         "contact_name": res.contact_name,
         "contact_phone": res.contact_phone,
         "note": res.note,
-        "status": res.status,
+        "status": effective_status,
         "picked_up_at": res.picked_up_at,
         "created_at": res.created_at,
     }
@@ -209,13 +214,19 @@ def _restore_reservation_stock(db: Session, res: PickupReservation) -> tuple[Pro
             return product, False
         target_spec.stock_quantity += res.quantity
         product.stock_quantity = sum(max(0, s.stock_quantity) for s in all_specs if s.is_active)
+        if product.is_presale and product.presale_limit is not None:
+            product.presale_sold_count = max(0, int(product.presale_sold_count or 0) - res.quantity)
         return product, True
     if not all_specs:
         product.stock_quantity += res.quantity
+        if product.is_presale and product.presale_limit is not None:
+            product.presale_sold_count = max(0, int(product.presale_sold_count or 0) - res.quantity)
         return product, True
     if len(all_specs) == 1:
         all_specs[0].stock_quantity += res.quantity
         product.stock_quantity = max(0, all_specs[0].stock_quantity) if all_specs[0].is_active else 0
+        if product.is_presale and product.presale_limit is not None:
+            product.presale_sold_count = max(0, int(product.presale_sold_count or 0) - res.quantity)
         return product, True
     # Ambiguous legacy multi-spec reservation without product_spec_id: never guess an arbitrary SKU.
     return product, False
@@ -261,8 +272,6 @@ def list_public_pickup_points(db: Db, response: Response):
 @router.get("/consumer/pickup-reservations")
 def list_my_pickup_reservations(db: Db, user: Consumer, response: Response):
     response.headers["Cache-Control"] = "no-store"
-    if expire_overdue_pickup_reservations(db, limit=50) > 0:
-        db.commit()
     rows = db.scalars(
         select(PickupReservation)
         .where(PickupReservation.user_id == user.id)
@@ -288,6 +297,12 @@ def create_pickup_reservation(payload: PickupReservationCreateIn, db: Db, user: 
             )
         )
         if existing is not None:
+            if (
+                existing.pickup_point_id != payload.pickup_point_id
+                or existing.product_id != payload.product_id
+                or existing.quantity != payload.quantity
+            ):
+                raise HTTPException(409, "相同请求编号对应的自提预约参数不一致，请重新提交")
             return _serialize_reservation(
                 existing, db.get(PickupPoint, existing.pickup_point_id), db.get(Product, existing.product_id)
             )
@@ -322,11 +337,17 @@ def create_pickup_reservation(payload: PickupReservationCreateIn, db: Db, user: 
     avail_stock = chosen_spec.stock_quantity if chosen_spec is not None else product.stock_quantity
     if avail_stock < payload.quantity:
         raise HTTPException(409, f"商品当前剩余库存 {avail_stock} 份，不足以预约 {payload.quantity} 份")
+    if product.is_presale and product.presale_limit is not None:
+        presale_rem = max(0, int(product.presale_limit) - int(product.presale_sold_count or 0))
+        if presale_rem < payload.quantity:
+            raise HTTPException(409, f"预售商品【{product.name}】剩余限量 {presale_rem} 份，不足以预约 {payload.quantity} 份")
 
     today = _today_cn()
     target_date = payload.pickup_date or (today + timedelta(days=1))
     if target_date < today:
         raise HTTPException(400, "自提日期不能早于今天")
+    if target_date > today + timedelta(days=1):
+        raise HTTPException(400, "线下自提预约最长保留 48 小时，请选择今明两日内的自提日期")
 
     if chosen_spec is not None:
         chosen_spec.stock_quantity -= payload.quantity
@@ -335,6 +356,8 @@ def create_pickup_reservation(payload: PickupReservationCreateIn, db: Db, user: 
     else:
         product.stock_quantity -= payload.quantity
         unit_cents = _price_to_cents(product.price)
+    if product.is_presale and product.presale_limit is not None:
+        product.presale_sold_count = int(product.presale_sold_count or 0) + payload.quantity
     now = _utc_now()
     res = PickupReservation(
         user_id=user.id,

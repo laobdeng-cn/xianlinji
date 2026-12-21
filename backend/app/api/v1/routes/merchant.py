@@ -532,8 +532,6 @@ def update_product_spec(
         db.rollback()
         raise HTTPException(status_code=409, detail="该商品下已存在相同规格 SKU 编码") from exc
     _sync_product_from_specs(db, product)
-    if product.review_status == "approved":
-        _invalidate_approval(db, product, auth.user.id, f"商家新增了已审核商品规格（{spec.label}）")
     db.commit()
     db.refresh(spec)
     return spec

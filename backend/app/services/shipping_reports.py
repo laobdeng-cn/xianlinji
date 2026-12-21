@@ -77,12 +77,12 @@ def dispatched_children(db: Session, order_id: UUID) -> list[MerchantOrder]:
 
 
 def sync_view(db: Session, parent: ConsumerOrder | None) -> dict:
+    enabled = get_settings().wechat_shipping_enabled
+    if parent and parent.status == "paid" and not has_wechat_cash_payment(parent):
+        return {"status": "not_applicable", "synced_at": None}
     report = db.get(WechatShippingReport, parent.id) if parent and parent.status == "paid" else None
     if report is not None:
         return {"status": report.status, "synced_at": report.synced_at}
-    enabled = get_settings().wechat_shipping_enabled
-    if enabled and parent and parent.status == "paid" and not has_wechat_cash_payment(parent):
-        return {"status": "not_applicable", "synced_at": None}
     return {"status": "waiting" if enabled and has_wechat_cash_payment(parent) else "disabled",
             "synced_at": None}
 

@@ -411,6 +411,13 @@ def create_subscription(payload: SubscribeIn, db: Db, user: Consumer):
             )
         )
         if existing_sub is not None:
+            if (
+                existing_sub.plan_id != payload.plan_id
+                or existing_sub.recipient_name != payload.recipient_name
+                or existing_sub.recipient_phone != payload.recipient_phone
+                or existing_sub.recipient_address != payload.recipient_address
+            ):
+                raise HTTPException(409, "相同请求编号对应的周期购套餐或收货信息不一致")
             return _serialize_sub(existing_sub)
     if acct.balance_cents < plan.price_cents:
         raise HTTPException(
@@ -664,6 +671,10 @@ def redeem_corporate_card(card_code: str, payload: RedeemCardIn, db: Db, user: C
         .order_by(ProductSpec.id)
         .with_for_update()
     ).all()
+    if product.is_presale and product.presale_limit is not None:
+        presale_rem = max(0, int(product.presale_limit) - int(product.presale_sold_count or 0))
+        if presale_rem < card.quantity:
+            raise HTTPException(409, "当前预售礼盒剩余配额不足，请联系平台客服优先调货")
     if card.product_spec_id:
         spec = next((s for s in active_specs if s.id == card.product_spec_id), None)
         if spec is None:
@@ -685,6 +696,8 @@ def redeem_corporate_card(card_code: str, payload: RedeemCardIn, db: Db, user: C
         if product.stock_quantity < card.quantity:
             raise HTTPException(409, "当前礼盒库存暂时不足，请联系平台客服优先调货")
         product.stock_quantity -= card.quantity
+    if product.is_presale and product.presale_limit is not None:
+        product.presale_sold_count = int(product.presale_sold_count or 0) + card.quantity
     db.add(
         InventoryMovement(
             product_id=product.id,

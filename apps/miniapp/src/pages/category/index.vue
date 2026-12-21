@@ -696,8 +696,15 @@ function openProduct(id: string) {
 }
 
 async function addItem(product: Product) {
+  const activeSpecs = (product.specs || []).filter(s => s.is_active)
+  if (activeSpecs.length > 1) {
+    uni.showToast({ title: '多规格商品请先选择规格', icon: 'none' })
+    openProduct(product.id)
+    return
+  }
+  const chosenSpecId = activeSpecs.length === 1 ? activeSpecs[0].id : undefined
   try {
-    if (!await addToCart(product)) return uni.showToast({ title: '该商品暂时无货', icon: 'none' })
+    if (!await addToCart(product, 1, chosenSpecId)) return uni.showToast({ title: '该商品暂时无货', icon: 'none' })
     refreshCart()
     uni.showToast({ title: '已加入购物车', icon: 'success' })
   } catch {

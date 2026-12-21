@@ -51,18 +51,20 @@ export function productStock(stock: number, quantity: number): ProductStock {
 
 export function purchaseLine(product: Product, quantity: number, specId?: string | null): CartItem {
   const spec = specId ? product.specs?.find(s => s.id === specId && s.is_active) : undefined
+  const missingRequestedSpec = Boolean(specId && !spec)
   const unit = spec ? spec.unit : product.unit
   const price = spec ? spec.price : product.price
   const listPrice = spec ? spec.list_price : product.list_price
-  const stock = spec ? spec.stock_quantity : product.stock_quantity
+  const stock = missingRequestedSpec ? 0 : (spec ? spec.stock_quantity : product.stock_quantity)
   return {
     productId: product.id,
-    specId: spec ? spec.id : null,
-    specLabel: spec ? spec.label : null,
+    specId: spec ? spec.id : (specId ?? null),
+    specLabel: spec ? spec.label : (missingRequestedSpec ? '原规格已失效' : null),
     storeId: product.store_id, categoryId: product.category_id, name: product.name,
     unit, price, listPrice,
     origin: product.origin_place, imageUrl: product.image_urls?.[0] || product.image_url,
-    stock, quantity, availability: productStock(stock, quantity),
+    stock, quantity,
+    availability: missingRequestedSpec ? 'unlisted' : productStock(stock, quantity),
   }
 }
 

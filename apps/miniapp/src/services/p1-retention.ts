@@ -120,6 +120,7 @@ export function fetchMySubscriptions() {
 
 export function createSubscription(payload: {
   plan_id: string
+  client_request_id?: string
   recipient_name: string
   recipient_phone: string
   recipient_address: string

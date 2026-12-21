@@ -55,11 +55,12 @@
                 <text class="code-copy">复制</text>
               </view>
               <text class="status-tag" :class="res.status">
-                {{ res.status === 'reserved' ? '待自提' : res.status === 'picked_up' ? '已核销' : '已取消' }}
+                {{ reservationStatusLabel(res.status) }}
               </text>
             </view>
             <text class="res-prod">{{ res.product_name }} × {{ res.quantity }}（到点付 ¥{{ res.total_yuan }} · 免运费）</text>
             <text class="res-meta">自提点：{{ res.pickup_point_name }} · 预计 {{ res.pickup_date }}</text>
+            <text v-if="res.expires_at" class="res-meta">预约有效至：{{ formatDeadline(res.expires_at) }}</text>
             <text class="res-meta">{{ res.pickup_point_address }}</text>
             <view v-if="res.status === 'reserved'" class="res-actions">
               <button class="ghost-btn" :disabled="busy" @tap="onCancelReservation(res)">取消预约</button>
@@ -101,24 +102,41 @@
             <scroll-view scroll-x class="prod-pills">
               <view class="prod-pills-row">
                 <button
-                  v-for="p in products"
+                  v-for="p in pointProducts"
                   :key="p.id"
                   class="choice-pill"
                   :class="{ picked: reserveForm.product_id === p.id }"
-                  @tap="reserveForm.product_id = p.id"
+                  @tap="selectReserveProduct(p)"
                 >
-                  {{ p.name }} ¥{{ p.price }}
+                  {{ p.name }} ¥{{ yuan(p.price) }}
+                </button>
+              </view>
+            </scroll-view>
+          </view>
+          <view v-if="activeReserveSpecs.length" class="field-group">
+            <text class="field-label">选择商品规格</text>
+            <scroll-view scroll-x class="prod-pills">
+              <view class="prod-pills-row">
+                <button
+                  v-for="sp in activeReserveSpecs"
+                  :key="sp.id"
+                  class="choice-pill"
+                  :class="{ picked: reserveForm.product_spec_id === sp.id }"
+                  :disabled="sp.stock_quantity <= 0"
+                  @tap="selectReserveSpec(sp.id)"
+                >
+                  {{ sp.label }} · ¥{{ yuan(sp.price) }}（余{{ sp.stock_quantity }}）
                 </button>
               </view>
             </scroll-view>
           </view>
           <view class="field-row">
             <view class="field-col">
-              <text class="field-label">预约份数</text>
-              <input v-model="reserveForm.quantity" type="number" class="field-input" placeholder="1" />
+              <text class="field-label">预约份数（到点预计 ¥{{ reserveEstimateYuan }}）</text>
+              <input v-model="reserveForm.quantity" type="number" class="field-input" placeholder="1" @input="resetReserveRequestId()" />
             </view>
             <view class="field-col">
-              <text class="field-label">预计取货日期</text>
+              <text class="field-label">自提日期（今明两日 · 48h内有效）</text>
               <input v-model="reserveForm.pickup_date" class="field-input" placeholder="YYYY-MM-DD" />
             </view>
           </view>
@@ -344,7 +362,7 @@
 
 <script setup lang="ts">
 import { onLoad, onShow } from '@dcloudio/uni-app'
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { isLoggedIn } from '../../services/consumer'
 import {
   cancelPickupReservation,
@@ -392,12 +410,81 @@ const reservePoint = ref<PickupPointItem | null>(null)
 const tomorrowDate = new Date(Date.now() + 86400000 + 28800000).toISOString().slice(0, 10)
 const reserveForm = reactive({
   product_id: '',
+  product_spec_id: '',
+  client_request_id: '',
   quantity: '1',
   pickup_date: tomorrowDate,
   contact_name: '',
   contact_phone: '',
   note: '',
 })
+
+function makeClientUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, ch => {
+    const r = (Math.random() * 16) | 0
+    return (ch === 'x' ? r : (r & 0x3) | 0x8).toString(16)
+  })
+}
+
+function resetReserveRequestId() {
+  reserveForm.client_request_id = makeClientUuid()
+}
+
+function yuan(v: string | number) {
+  const n = Number(v)
+  return Number.isFinite(n) ? n.toFixed(2) : '0.00'
+}
+
+function reservationStatusLabel(status: string) {
+  if (status === 'reserved') return '待自提'
+  if (status === 'picked_up') return '已核销'
+  if (status === 'expired') return '已过期'
+  if (status === 'cancelled') return '已取消'
+  return status || '未知状态'
+}
+
+function formatDeadline(iso: string) {
+  const ts = Date.parse(iso)
+  if (!Number.isFinite(ts)) return iso
+  return new Date(ts + 8 * 3600 * 1000).toISOString().slice(0, 16).replace('T', ' ')
+}
+
+const pointProducts = computed(() => {
+  if (!reservePoint.value?.store_id) return products.value
+  const matched = products.value.filter(p => !p.store_id || p.store_id === reservePoint.value?.store_id)
+  return matched.length ? matched : products.value
+})
+
+const selectedReserveProduct = computed(() =>
+  pointProducts.value.find(p => p.id === reserveForm.product_id) || null,
+)
+
+const activeReserveSpecs = computed(() =>
+  (selectedReserveProduct.value?.specs || []).filter(s => s.is_active),
+)
+
+const reserveEstimateYuan = computed(() => {
+  const qty = Math.max(1, Number(reserveForm.quantity) || 1)
+  const sp = activeReserveSpecs.value.find(s => s.id === reserveForm.product_spec_id)
+  const unitPrice = Number(sp ? sp.price : selectedReserveProduct.value?.price || 0)
+  return Number.isFinite(unitPrice) ? (unitPrice * qty).toFixed(2) : '0.00'
+})
+
+function selectReserveProduct(prod: SimpleCatalogProduct) {
+  reserveForm.product_id = prod.id
+  const active = (prod.specs || []).filter(s => s.is_active)
+  const firstAvail = active.find(s => s.stock_quantity > 0) || active[0]
+  reserveForm.product_spec_id = firstAvail ? firstAvail.id : ''
+  resetReserveRequestId()
+}
+
+function selectReserveSpec(specId: string) {
+  reserveForm.product_spec_id = specId
+  resetReserveRequestId()
+}
 
 const groupForm = reactive({
   org_name: '',
@@ -455,8 +542,12 @@ function openReserveModal(pt: PickupPointItem) {
     return
   }
   reservePoint.value = pt
-  if (!reserveForm.product_id && products.value.length) {
-    reserveForm.product_id = products.value[0].id
+  const list = pointProducts.value
+  if (list.length) {
+    const current = list.find(p => p.id === reserveForm.product_id) || list[0]
+    selectReserveProduct(current)
+  } else {
+    resetReserveRequestId()
   }
 }
 
@@ -466,9 +557,16 @@ async function submitReservation() {
     uni.showToast({ title: '请选择自提商品', icon: 'none' })
     return
   }
+  if (activeReserveSpecs.value.length > 0 && !reserveForm.product_spec_id) {
+    uni.showToast({ title: '请先选择商品规格', icon: 'none' })
+    return
+  }
   if (!reserveForm.contact_name.trim() || !reserveForm.contact_phone.trim()) {
     uni.showToast({ title: '请填写取货人姓名与电话', icon: 'none' })
     return
+  }
+  if (!reserveForm.client_request_id) {
+    resetReserveRequestId()
   }
   const qty = Math.max(1, Number(reserveForm.quantity) || 1)
   busy.value = true
@@ -476,6 +574,8 @@ async function submitReservation() {
     const created = await createPickupReservation({
       pickup_point_id: reservePoint.value.id,
       product_id: reserveForm.product_id,
+      product_spec_id: reserveForm.product_spec_id || undefined,
+      client_request_id: reserveForm.client_request_id,
       quantity: qty,
       pickup_date: reserveForm.pickup_date.trim() || undefined,
       contact_name: reserveForm.contact_name.trim(),
@@ -485,6 +585,7 @@ async function submitReservation() {
     uni.showToast({ title: `预约成功！自提码 ${created.pickup_code}`, icon: 'success' })
     reservePoint.value = null
     reserveForm.note = ''
+    resetReserveRequestId()
     await loadAll()
   } catch (e) {
     uni.showToast({ title: errMsg(e), icon: 'none' })

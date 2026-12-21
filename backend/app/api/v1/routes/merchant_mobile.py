@@ -332,14 +332,11 @@ def merchant_mobile_overview(db: Db, auth: MerchantAuth, response: Response):
     ) or 0
 
     after_sale_requested = db.scalar(
-        select(func.count(MerchantOrder.id)).where(
+        select(func.count(AfterSaleRequest.id))
+        .join(MerchantOrder, MerchantOrder.id == AfterSaleRequest.merchant_order_id)
+        .where(
             MerchantOrder.store_id.in_(store_ids),
-            exists(
-                select(AfterSaleRequest.id).where(
-                    AfterSaleRequest.merchant_order_id == MerchantOrder.id,
-                    AfterSaleRequest.status.in_(("requested", "return_in_transit", "return_received")),
-                )
-            ),
+            AfterSaleRequest.status.in_(("requested", "return_in_transit", "return_received")),
         )
     ) or 0
 
@@ -509,8 +506,12 @@ def quick_update_product(product_id: uuid.UUID, payload: ProductQuickUpdateIn, d
                 if patch.stock_quantity != spec.stock_quantity:
                     audit_notes.append(f"规格{spec.label}库存 {spec.stock_quantity}→{patch.stock_quantity}")
                     spec.stock_quantity = patch.stock_quantity
-            if patch.is_active is not None:
+            if patch.is_active is not None and patch.is_active != spec.is_active:
                 spec.is_active = patch.is_active
+                audit_notes.append(f"规格{spec.label}{'启用' if patch.is_active else '停用'}")
+                if product.review_status == "approved":
+                    from app.api.v1.routes.merchant import _invalidate_approval
+                    _invalidate_approval(db, product, auth.user.id, f"商家在手机端调整了已审核商品规格启停状态（{spec.label}）")
         before_stock = product.stock_quantity
         _sync_product_from_specs(db, product)
         if product.stock_quantity != before_stock:
@@ -679,7 +680,11 @@ def merchant_preview_pickup_by_code(payload: MerchantPreviewPickupIn, db: Db, au
             raise HTTPException(409, f"核销码 {code} 已完成提货核销，请勿重复核销")
         child_ids = [c.id for c in children]
         lines = db.scalars(select(OrderItem).where(OrderItem.merchant_order_id.in_(child_ids))).all()
-        items_summary = "、".join(f"{ln.product_name_snapshot}×{ln.quantity}" for ln in lines[:5])
+        items_summary = "、".join(
+            f"{ln.product_name_snapshot}{f'（{ln.spec_label_snapshot}）' if ln.spec_label_snapshot else ''}"
+            f"{f'[{ln.product_sku_snapshot}]' if ln.product_sku_snapshot else ''}×{ln.quantity}"
+            for ln in lines[:5]
+        )
         if len(lines) > 5:
             items_summary += f" 等 {len(lines)} 项"
         return {

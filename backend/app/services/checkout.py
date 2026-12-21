@@ -59,7 +59,7 @@ def fingerprint(payload: CreateOrderIn) -> str:
     data = {
         "address_id": str(payload.address_id) if payload.address_id else None,
         "buyer_note": payload.buyer_note or "",
-        "items": sorted((str(row.product_id), str(row.spec_id) if row.spec_id else None, row.quantity) for row in payload.items),
+        "items": sorted((str(row.product_id), str(row.spec_id or ""), row.quantity) for row in payload.items),
     }
     if payload.delivery_slots:
         data["delivery_slots"] = sorted((str(store), str(slot)) for store, slot in payload.delivery_slots.items())

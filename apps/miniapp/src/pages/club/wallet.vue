@@ -395,22 +395,36 @@ async function openSubscribeSheet(plan: SubscriptionPlan) {
   }
 }
 
+const subRequestId = ref('')
+function nextSubRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, ch => {
+    const r = (Math.random() * 16) | 0
+    return (ch === 'x' ? r : (r & 0x3) | 0x8).toString(16)
+  })
+}
+
 async function confirmSubscribe() {
   if (!subscribingPlan.value || busy.value) return
   if (!subAddr.value.recipient_name.trim() || !subAddr.value.recipient_phone.trim() || !subAddr.value.recipient_address.trim()) {
     uni.showToast({ title: '请完整填写收货信息', icon: 'none' })
     return
   }
+  if (!subRequestId.value) subRequestId.value = nextSubRequestId()
   busy.value = true
   try {
     await createSubscription({
       plan_id: subscribingPlan.value.id,
+      client_request_id: subRequestId.value,
       recipient_name: subAddr.value.recipient_name.trim(),
       recipient_phone: subAddr.value.recipient_phone.trim(),
       recipient_address: subAddr.value.recipient_address.trim(),
       use_wallet: true,
     })
     subscribingPlan.value = null
+    subRequestId.value = ''
     uni.showToast({ title: '周期购已开通！', icon: 'success' })
     await loadAll()
   } catch (err) {

@@ -1,4 +1,5 @@
 import type { CheckoutQuote, StoreQuote } from './consumer'
+import { cartLineKey } from './cart'
 
 export interface CouponClaimLike {
   id: string
@@ -79,11 +80,13 @@ export function compareCheckoutQuotes(previous: CheckoutQuote, current: Checkout
   const stores = current.stores.flatMap(store => {
     const old = oldStores.get(store.store_id)
     if (!old) return []
-    const oldLines = new Map(old.lines?.map(line => [line.product_id, line]))
+    const oldLines = new Map(old.lines?.map(line => [cartLineKey(line.product_id, line.spec_id), line]))
     const lineChanges = (store.lines || []).flatMap(line => {
-      const before = oldLines.get(line.product_id)
+      const key = cartLineKey(line.product_id, line.spec_id)
+      const before = oldLines.get(key)
+      const title = line.spec_label ? `${line.name}（${line.spec_label} · 单价）` : `${line.name}（单价）`
       return before && Number(before.unit_price) !== Number(line.unit_price)
-        ? [{ id:line.product_id, label:line.name + '（单价）', before:before.unit_price, after:line.unit_price }]
+        ? [{ id: key, label: title, before: before.unit_price, after: line.unit_price }]
         : []
     })
     const repeatsLine = store.lines?.length === 1 && lineChanges.some(line =>

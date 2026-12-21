@@ -124,7 +124,8 @@ export function deliveryWindowLabel(slot: DeliveryWindow): string {
 
 export interface MerchantOrderLine {
   id: string; available_batches?: TraceBatch[]; trace_batches?: (TraceBatch & { quantity: number })[]
-  product_id: string; name: string; image_url?: string | null; quantity: number; unit: string
+  product_id: string; spec_id?: string | null; spec_label?: string | null; sku?: string | null
+  name: string; image_url?: string | null; quantity: number; unit: string
   fulfillment_quantity: number
   unit_price: string; line_total: string; live_session_id?: string | null
 }

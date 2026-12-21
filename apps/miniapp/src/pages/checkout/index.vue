@@ -1018,10 +1018,15 @@ function runPrimaryAction() {
     case 'placed': return showPlacedOrder()
     case 'addAddress': return addNewAddress()
     case 'choosePickup':
-      if (pickupPoints.value.length) {
+      if (eligiblePickupPoints.value.length) {
         pickupPickerOpen.value = true
         return scrollTo('#checkout-address')
       }
+      uni.showToast({
+        title: pickupRestrictionNote.value || '当前门店暂未开放自提，已为您切换为送货上门',
+        icon: 'none',
+        duration: 2400,
+      })
       return switchFulfillmentMode('delivery')
     case 'changeAddress': return openAddressPicker()
     case 'browse': return backToShopping()

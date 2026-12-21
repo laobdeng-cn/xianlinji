@@ -163,8 +163,12 @@
 
         <view class="items-box">
           <view v-for="line in ord.items" :key="line.id" class="item-row">
-            <text class="item-name">{{ line.name }}（{{ line.unit }}）</text>
-            <text class="item-qty">×{{ line.quantity }} · ¥{{ yuan(line.line_total) }}</text>
+            <text class="item-name">
+              {{ line.name }}{{ line.spec_label ? ` · ${line.spec_label}` : '' }}（{{ line.unit }}{{ line.sku ? ` · ${line.sku}` : '' }}）
+            </text>
+            <text class="item-qty">
+              ×{{ line.quantity }}{{ line.fulfillment_quantity !== undefined && line.fulfillment_quantity !== line.quantity ? `（待发 ${line.fulfillment_quantity}）` : '' }} · ¥{{ yuan(line.line_total) }}
+            </text>
           </view>
         </view>
 

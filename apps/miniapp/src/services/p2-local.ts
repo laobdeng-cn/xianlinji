@@ -24,16 +24,18 @@ export interface PickupReservationItem {
   pickup_point_address: string
   pickup_hours: string
   product_id: string
+  product_spec_id?: string | null
   product_name: string
   product_image: string | null
   unit_price_yuan: string
   quantity: number
   total_yuan: string
   pickup_date: string
+  expires_at?: string | null
   contact_name: string
   contact_phone: string
   note: string
-  status: 'reserved' | 'picked_up' | 'cancelled'
+  status: 'reserved' | 'picked_up' | 'cancelled' | 'expired'
   picked_up_at: string | null
   created_at: string
 }
@@ -82,12 +84,24 @@ export interface ConsumerReferralSummary {
   leaderboard: ReferralLeaderboardRow[]
 }
 
+export interface SimpleCatalogProductSpec {
+  id: string
+  label: string
+  sku: string
+  unit: string
+  price: string
+  stock_quantity: number
+  is_active: boolean
+}
+
 export interface SimpleCatalogProduct {
   id: string
+  store_id?: string
   name: string
   price: string
   unit: string
   stock_quantity: number
+  specs?: SimpleCatalogProductSpec[]
 }
 
 export function fetchPublicPickupPoints() {
@@ -106,6 +120,8 @@ export function fetchMyPickupReservations() {
 export function createPickupReservation(payload: {
   pickup_point_id: string
   product_id: string
+  product_spec_id?: string
+  client_request_id?: string
   quantity: number
   pickup_date?: string
   contact_name: string

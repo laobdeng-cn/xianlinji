@@ -244,9 +244,13 @@ export interface MerchantProductItem {
 export interface MerchantOrderItemRow {
   id: string
   product_id: string
+  spec_id?: string | null
+  spec_label?: string | null
+  sku?: string | null
   name: string
   image_url?: string | null
   quantity: number
+  fulfillment_quantity?: number
   unit: string
   unit_price: string
   line_total: string

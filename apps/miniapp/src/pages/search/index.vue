@@ -710,10 +710,17 @@ function openProduct(id: string) {
 }
 
 async function quickAdd(product: Product) {
+  const activeSpecs = (product.specs || []).filter(s => s.is_active)
+  if (activeSpecs.length > 1) {
+    uni.showToast({ title: '多规格商品请先选择规格', icon: 'none' })
+    openProduct(product.id)
+    return
+  }
+  const chosenSpecId = activeSpecs.length === 1 ? activeSpecs[0].id : undefined
   if (addingIds.value.includes(product.id)) return
   addingIds.value = [...addingIds.value, product.id]
   try {
-    if (!(await addToCart(product))) {
+    if (!(await addToCart(product, 1, chosenSpecId))) {
       uni.showToast({ title: '该商品暂时无货', icon: 'none' })
       return
     }

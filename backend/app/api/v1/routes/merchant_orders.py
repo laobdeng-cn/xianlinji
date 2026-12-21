@@ -145,7 +145,9 @@ def detail(
             if parent else None
         ),
         "recipient": _recipient_for_role(parent, paid=paid, role=role),
-        "items": [{"id": item.id, "product_id": item.product_id, "name": item.product_name_snapshot,
+        "items": [{"id": item.id, "product_id": item.product_id, "spec_id": item.spec_id,
+                   "spec_label": item.spec_label_snapshot, "sku": item.product_sku_snapshot,
+                   "name": item.product_name_snapshot,
                    "image_url": product_image_map.get(item.product_id),
                    "quantity": item.quantity, "unit": item.unit_snapshot,
                    "fulfillment_quantity": quantities[item.id],

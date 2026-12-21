@@ -246,10 +246,13 @@ onMounted(load)
       <div class="detail-layout" :class="{ 'sale-first': order.after_sale?.status === 'requested' }">
       <section class="panel detail-panel order-overview">
         <header class="detail-panel-heading"><AppIcon name="bag" :size="19" /><h2>商品清单</h2><span class="overview-store">{{ order.store_name }}</span></header>
-        <div v-for="item in order.items" :key="item.product_id" class="item">
-          <div><strong>{{ item.name }}</strong><small>{{ item.unit }} × {{ item.quantity }}</small>
+        <div v-for="item in order.items" :key="item.id" class="item">
+          <div>
+            <strong>{{ item.name }}<template v-if="item.spec_label"> · {{ item.spec_label }}</template></strong>
+            <small>{{ item.unit }} × {{ item.quantity }}<template v-if="item.sku"> · SKU {{ item.sku }}</template></small>
             <small v-if="item.fulfillment_quantity !== item.quantity">实际{{ order.status === 'awaiting_fulfillment' ? '待发' : '已发' }} {{ item.fulfillment_quantity }} {{ item.unit }}</small>
-            <small v-for="batch in item.trace_batches" :key="batch.id">发货批次 {{ batch.code }} · {{ batch.quantity }} 件 · {{ batch.origin }}</small></div>
+            <small v-for="batch in item.trace_batches" :key="batch.id">发货批次 {{ batch.code }} · {{ batch.quantity }} 件 · {{ batch.origin }}</small>
+          </div>
           <strong>{{ money(item.line_total) }}</strong>
         </div>
         <section v-if="reconciliation" class="reconciliation" aria-label="本店收退款核对摘要">

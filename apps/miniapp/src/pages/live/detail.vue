@@ -733,7 +733,15 @@ function connectRoomWs() {
       }, 20000)
     }
     sock.onmessage = ev => { if (typeof ev.data === 'string') applyWsMessage(ev.data) }
-    sock.onclose = () => {
+    sock.onclose = ev => {
+      if (ev?.code === 4403) {
+        closeRoomWs()
+        destroyHls()
+        memberLocked.value = true
+        streamOnline.value = false
+        uni.showToast({ title: '观看权限已变更，请重新验证会员资格', icon: 'none', duration: 2800 })
+        return
+      }
       if (pageActive && !memberLocked.value && detail.value?.status !== 'ended') {
         wsReconnectTimer = setTimeout(connectRoomWs, 3000)
       }
@@ -749,7 +757,15 @@ function connectRoomWs() {
     }, 20000)
   })
   task.onMessage(res => { if (typeof res.data === 'string') applyWsMessage(res.data) })
-  task.onClose(() => {
+  task.onClose(res => {
+    if (res?.code === 4403) {
+      closeRoomWs()
+      destroyHls()
+      memberLocked.value = true
+      streamOnline.value = false
+      uni.showToast({ title: '观看权限已变更，请重新验证会员资格', icon: 'none', duration: 2800 })
+      return
+    }
     if (pageActive && !memberLocked.value && detail.value?.status !== 'ended') {
       wsReconnectTimer = setTimeout(connectRoomWs, 3000)
     }
