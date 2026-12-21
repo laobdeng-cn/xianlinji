@@ -10,16 +10,20 @@
       @load="onLoad"
       @error="onError"
     />
-    <!-- Show a real placeholder until native image reports successful decode. -->
-    <text v-if="!loaded" class="fallback" :style="{fontSize: emojiSize + 'rpx'}">
-      {{ produceEmoji(name) }}
-    </text>
+    <!-- Unified brand placeholder shown while loading or when image is absent/failed. -->
+    <image
+      v-if="!loaded"
+      src="/static/storefront/product-placeholder.png"
+      class="fallback-image"
+      mode="aspectFill"
+      :aria-label="name || '商品默认图'"
+    />
   </view>
 </template>
 
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { produceEmoji, imageUrl } from '@/services/api'
+import { imageUrl } from '@/services/api'
 import { productImageSource } from '@/services/product-image'
 
 const props = withDefaults(defineProps<{
@@ -69,8 +73,8 @@ function onError(event: Event) {
 
 <style scoped>
 /* The WeChat custom-component host is separately sized by each parent. */
-.product-cover{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#f5f5f7}
-.product-image{width:100%;height:100%;display:block;opacity:0;transition:opacity 0.22s ease}
+.product-cover{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#faf6ef}
+.product-image{width:100%;height:100%;display:block;opacity:0;transition:opacity 0.22s ease;position:relative;z-index:1}
 .product-image--ready{opacity:1}
-.fallback{position:absolute;left:0;top:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;line-height:1}
+.fallback-image{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:0}
 </style>

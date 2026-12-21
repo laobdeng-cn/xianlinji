@@ -18,7 +18,12 @@ from app.models.after_sales import AfterSaleRequest
 from app.models.order import ConsumerOrder, MerchantOrder
 from app.models.refund import RefundEvent, RefundRecord
 from app.models.user import User
-from app.services.after_sales import MAX_REFUNDS_PER_PAYMENT, record_total_refund_cents_expr
+from app.services.after_sales import (
+    MAX_REFUNDS_PER_PAYMENT,
+    record_total_refund_cents_expr,
+    record_wallet_refund_cents,
+    record_wechat_refund_cents,
+)
 from app.services.affiliate import reverse_refunded_commission
 from app.services.affiliate_settlement import lock_child_promoters
 from app.services.consumer_inbox import sale_message
@@ -101,6 +106,49 @@ def _accepted_response(record: RefundRecord, parent: ConsumerOrder, result: dict
     )
 
 
+def _payment_method_tag(parent: ConsumerOrder) -> str | None:
+    if parent.wx_transaction_id and int(parent.wallet_applied_cents or 0) > 0:
+        return "wallet_wechat"
+    if parent.wx_transaction_id:
+        return "wechat"
+    if int(parent.wallet_applied_cents or 0) > 0:
+        return "wallet"
+    return None
+
+
+def _estimate_refund_channels(
+    db: Session,
+    parent: ConsumerOrder,
+    ticket: AfterSaleRequest,
+    existing: RefundRecord | None,
+) -> tuple[int, int]:
+    """Return exact (wechat_cents, wallet_cents) for an existing refund or estimated split before submission."""
+    if existing is not None:
+        return record_wechat_refund_cents(existing), record_wallet_refund_cents(existing)
+    try:
+        req_cents = amount_cents(ticket.requested_amount)
+    except ValueError:
+        return 0, 0
+    wallet_rem = max(0, int(parent.wallet_applied_cents or 0) - int(parent.wallet_refunded_cents or 0))
+    wx_total = cash_payable_cents(parent)
+    wx_reserved = db.scalar(
+        select(func.coalesce(func.sum(RefundRecord.refund_cents), 0)).where(
+            RefundRecord.consumer_order_id == parent.id,
+            RefundRecord.state != "closed",
+            RefundRecord.original_transaction_id == parent.wx_transaction_id,
+        )
+    ) if parent.wx_transaction_id else 0
+    wx_rem = max(0, wx_total - int(wx_reserved or 0))
+    wallet_only = (int(parent.wallet_applied_cents or 0) > 0 and wx_total == 0 and not parent.wx_transaction_id) or (
+        int(parent.wallet_applied_cents or 0) > 0 and wx_rem == 0 and wallet_rem > 0
+    )
+    if wallet_only:
+        return 0, min(req_cents, wallet_rem)
+    wx_part = min(req_cents, wx_rem)
+    wallet_part = min(max(0, req_cents - wx_part), wallet_rem)
+    return wx_part, wallet_part
+
+
 @platform_router.get("")
 def refund_queue(db: Db, admin: Admin, limit: int = Query(default=50, ge=1, le=100),
                  offset: int = Query(default=0, ge=0)):
@@ -113,33 +161,47 @@ def refund_queue(db: Db, admin: Admin, limit: int = Query(default=50, ge=1, le=1
         AfterSaleRequest.created_at.desc(), AfterSaleRequest.id.desc(),
     ).offset(offset).limit(limit)).all()
     count = db.scalar(select(func.count(AfterSaleRequest.id)).where(where)) or 0
-    return {
-        "items": [{
+    items = []
+    for ticket, child, parent in rows:
+        record = db.scalar(select(RefundRecord).where(
+            RefundRecord.after_sale_request_id == ticket.id,
+        ))
+        est_wx, est_wal = _estimate_refund_channels(db, parent, ticket, record)
+        items.append({
             "request_id": ticket.id,
             "merchant_order_id": ticket.merchant_order_id,
             "store_name": child.store_name_snapshot,
             "requested_amount": str(ticket.requested_amount),
-            "payment_method": (
-                "wallet_wechat" if (parent.wx_transaction_id and parent.wallet_applied_cents > 0)
-                else ("wechat" if parent.wx_transaction_id else ("wallet" if parent.wallet_applied_cents > 0 else None))
-            ),
+            "payment_method": _payment_method_tag(parent),
             "wallet_applied_cents": int(parent.wallet_applied_cents or 0),
+            "estimated_wechat_refund_cents": est_wx,
+            "estimated_wallet_refund_cents": est_wal,
             "items": after_sale_items(db, ticket.id),
             "reviewed_at": ticket.reviewed_at,
-            "refund": refund_snapshot(db, db.scalar(select(RefundRecord).where(
-                RefundRecord.after_sale_request_id == ticket.id,
-            ))),
-        } for ticket, child, parent in rows],
+            "refund": refund_snapshot(db, record),
+        })
+    return {
+        "items": items,
         "total": count, "limit": limit, "offset": offset,
     }
 
 
 @platform_router.get("/{request_id}")
 def refund_detail(request_id: uuid.UUID, db: Db, admin: Admin):
-    _, child_id = _ids_for_case(db, request_id)
+    parent_id, child_id = _ids_for_case(db, request_id)
+    parent = db.get(ConsumerOrder, parent_id)
     ticket = db.get(AfterSaleRequest, request_id)
     child = db.get(MerchantOrder, child_id)
-    return {**after_sale_snapshot(db, ticket), "store_name": child.store_name_snapshot}
+    record = db.scalar(select(RefundRecord).where(RefundRecord.after_sale_request_id == ticket.id))
+    est_wx, est_wal = _estimate_refund_channels(db, parent, ticket, record)
+    return {
+        **after_sale_snapshot(db, ticket),
+        "store_name": child.store_name_snapshot,
+        "payment_method": _payment_method_tag(parent),
+        "wallet_applied_cents": int(parent.wallet_applied_cents or 0),
+        "estimated_wechat_refund_cents": est_wx,
+        "estimated_wallet_refund_cents": est_wal,
+    }
 
 
 @platform_router.post("/{request_id}/submit")

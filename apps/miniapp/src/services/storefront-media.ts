@@ -41,6 +41,8 @@ export function orderPreviewProducts(products: Product[]): Product[] {
   return [...products].sort((a, b) => (ranks.get(a.id) ?? featured.length) - (ranks.get(b.id) ?? featured.length))
 }
 
-export function displayPrice(value: string): string {
-  return value.replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')
+export function displayPrice(value: string | number): string {
+  const num = Number(value)
+  if (Number.isFinite(num)) return num.toFixed(2)
+  return String(value ?? '0.00')
 }

@@ -7,6 +7,13 @@ import type { AfterSaleItem, AfterSaleRequest, MerchantProduct, ProductReviewEve
 
 export interface RefundView {
   id:string;out_refund_no:string;amount:string
+  total_refund_cents?: number
+  wechat_refund_cents?: number
+  wallet_refund_cents?: number
+  wallet_principal_refund_cents?: number
+  wallet_bonus_refund_cents?: number
+  wechat_refund_amount?: string
+  wallet_refund_amount?: string
   status:'submitting'|'processing'|'succeeded'|'closed'|'abnormal'|'verification_required'
   exception_code:string|null;requested_at:string|null;verified_at:string|null;funds_settled:boolean
   wechat_accepted_at?: string | null
@@ -18,6 +25,8 @@ export interface RefundQueueRow {
   items: AfterSaleItem[]
   payment_method?: 'wechat' | 'wallet' | 'wallet_wechat' | null
   wallet_applied_cents?: number
+  estimated_wechat_refund_cents?: number
+  estimated_wallet_refund_cents?: number
 }
 export interface RefundQueue {items:RefundQueueRow[];total:number;limit:number;offset:number}
 export interface RefundSubmit {refund:RefundView;note:string}
@@ -156,7 +165,13 @@ export const platformApi = {
   recheckShipping: (id: string) =>
     request<ShippingReport>(`/wechat-shipping/${id}/recheck`, 'platform', { method: 'POST' }),
   refundQueue: (offset = 0) => request<RefundQueue>(`/refunds?limit=25&offset=${offset}`,'platform'),
-  refundDetail: (id:string) => request<AfterSaleRequest & {store_name:string}>('/refunds/'+encodeURIComponent(id),'platform'),
+  refundDetail: (id:string) => request<AfterSaleRequest & {
+    store_name:string
+    payment_method?: 'wechat' | 'wallet' | 'wallet_wechat' | null
+    wallet_applied_cents?: number
+    estimated_wechat_refund_cents?: number
+    estimated_wallet_refund_cents?: number
+  }>('/refunds/'+encodeURIComponent(id),'platform'),
   submitRefund: (id:string) => request<RefundSubmit>('/refunds/'+id+'/submit','platform',{method:'POST'}),
   queryRefund: (id:string) => request<RefundView>('/refunds/'+id+'/recheck','platform',{method:'POST'}),
   paymentAnomalies:() => request<PaymentAnomalyList>('/payment-anomalies','platform'),

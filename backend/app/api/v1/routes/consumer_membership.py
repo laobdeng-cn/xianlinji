@@ -1,9 +1,11 @@
 """Consumer private-domain membership, limited invitation redemption, points wallet, and platform governance."""
 
+import base64
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 from uuid import UUID
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from redis.exceptions import RedisError
@@ -20,6 +22,7 @@ from app.models.consumer_points import PointEvent, PointGrant
 from app.models.coupon import CouponCampaign
 from app.models.user import User
 from app.services.consumer_points import POINTS_PER_YUAN, expire_points, lock_wallet, point_balance
+from app.services.wechat_subscribe import _fetch_access_token, _invalidate_access_token
 from app.services.private_membership import (
     ensure_personal_invite_code,
     generate_invite_code,
@@ -232,6 +235,98 @@ def my_invites(db: Db, user: Auth, response: Response):
     data = member_invite_stats(db, user.id, utc_now())
     db.commit()
     return data
+
+
+def _fetch_official_invite_wxacode(appid: str, secret: str, *, scene: str, page: str) -> tuple[bytes, str]:
+    """Fetch official WeChat unlimited mini-program code PNG/JPEG via getwxacodeunlimit."""
+    cache_key = f"xianlinji:wxacode:invite:{appid}:{scene}"
+    try:
+        cached = redis_client.get(cache_key)
+        if cached:
+            raw = base64.b64decode(str(cached))
+            if raw.startswith(b"\x89PNG"):
+                return raw, "image/png"
+            if raw.startswith(b"\xff\xd8\xff"):
+                return raw, "image/jpeg"
+    except (RedisError, ValueError):
+        pass
+
+    payload = {
+        "scene": scene,
+        "page": page,
+        "width": 430,
+        "check_path": False,
+        "env_version": "release",
+    }
+    for attempt in range(2):
+        try:
+            access_token = _fetch_access_token(appid, secret, force_refresh=(attempt == 1))
+            resp = httpx.post(
+                "https://api.weixin.qq.com/wxa/getwxacodeunlimit",
+                params={"access_token": access_token},
+                json=payload,
+                timeout=8.0,
+            )
+            resp.raise_for_status()
+        except Exception as exc:
+            raise HTTPException(503, "微信小程序码生成暂不可用，请改用邀请码或转发微信好友") from exc
+
+        content = resp.content
+        if content.startswith(b"\x89PNG") or content.startswith(b"\xff\xd8\xff"):
+            media_type = "image/png" if content.startswith(b"\x89PNG") else "image/jpeg"
+            try:
+                redis_client.set(cache_key, base64.b64encode(content).decode("ascii"), ex=3600)
+            except RedisError:
+                pass
+            return content, media_type
+
+        errcode = None
+        try:
+            body = resp.json()
+            if isinstance(body, dict):
+                errcode = body.get("errcode")
+        except ValueError:
+            body = None
+        if attempt == 0 and errcode in (40001, 40014, 42001):
+            _invalidate_access_token(appid)
+            continue
+        raise HTTPException(503, "微信小程序码生成暂不可用，请改用邀请码或转发微信好友")
+
+    raise HTTPException(503, "微信小程序码生成暂不可用，请改用邀请码或转发微信好友")
+
+
+@router.get("/invites/wxacode")
+def my_invite_wxacode(db: Db, user: Auth):
+    """Return official WeChat mini-program code embedding scene=i=<INVITE_CODE>."""
+    now = utc_now()
+    row = db.get(ConsumerMembership, user.id)
+    if membership_status(row, now) != "active":
+        raise HTTPException(403, "仅有效私域会员可生成专属小程序邀请码")
+    personal = ensure_personal_invite_code(db, user.id, now)
+    if personal is None:
+        raise HTTPException(403, "当前暂无法获取专属邀请码")
+    db.commit()
+
+    settings = get_settings()
+    secret = settings.wechat_appsecret.get_secret_value().strip() if settings.wechat_appsecret else ""
+    if not settings.wechat_appid or not secret:
+        raise HTTPException(503, "当前环境暂未配置微信小程序码服务")
+
+    scene = f"i={personal.code}"[:32]
+    image_bytes, media_type = _fetch_official_invite_wxacode(
+        settings.wechat_appid.strip(),
+        secret,
+        scene=scene,
+        page="pages/mine/membership",
+    )
+    return Response(
+        content=image_bytes,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "private, max-age=1800",
+            "X-Wxacode-Scene": scene,
+        },
+    )
 
 
 class PointEventOut(BaseModel):

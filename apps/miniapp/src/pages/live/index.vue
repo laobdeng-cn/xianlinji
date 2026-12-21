@@ -93,7 +93,7 @@
                   <view class="mini-foot">
                     <view class="mini-price-wrap">
                       <text class="mini-yen">¥</text>
-                      <text class="mini-price">{{ item.price }}</text>
+                      <text class="mini-price">{{ yuan(item.price) }}</text>
                     </view>
                     <button class="mini-grab-btn" @tap.stop="openCuratedProduct(item)">抢</button>
                   </view>
@@ -139,8 +139,8 @@
               <text class="goods3-name">{{ item.name }}</text>
               <view class="goods3-prices">
                 <text class="goods3-yen">¥</text>
-                <text class="goods3-price">{{ item.price }}</text>
-                <text v-if="showListPrice(item)" class="goods3-old">¥{{ item.listPrice }}</text>
+                <text class="goods3-price">{{ yuan(item.price) }}</text>
+                <text v-if="showListPrice(item)" class="goods3-old">¥{{ yuan(item.listPrice || '') }}</text>
               </view>
             </view>
           </view>
@@ -590,9 +590,9 @@ const featuredListRooms = computed(() => {
 })
 
 function roomSpotlightPrice(room: HallRoom, idx: number) {
-  if (room.sample?.product?.price) return room.sample.product.price
+  if (room.sample?.product?.price) return yuan(room.sample.product.price)
   const fallback = curatedPool.value[idx % Math.max(1, curatedPool.value.length)]
-  return fallback ? fallback.price : '29.90'
+  return fallback ? yuan(fallback.price) : '29.90'
 }
 
 function openAllGoods() {

@@ -483,10 +483,30 @@ async function activate() {
   }
 }
 
+function parseInviteFromScene(raw?: string): string {
+  if (!raw) return ''
+  let decoded = raw
+  try {
+    decoded = decodeURIComponent(raw)
+  } catch { /* keep raw */ }
+  const cleaned = decoded.trim()
+  if (!cleaned) return ''
+  for (const part of cleaned.split('&')) {
+    const [k, v] = part.split('=')
+    if (v && (k === 'i' || k === 'invite' || k === 'code')) {
+      return v.trim()
+    }
+  }
+  return /^[A-Za-z0-9-]{4,24}$/.test(cleaned) ? cleaned : ''
+}
+
 onLoad(params => {
   focusPoints = params?.focus === 'points'
-  if (typeof params?.invite === 'string' && params.invite.trim()) {
-    incomingInvite.value = capturePendingInvite(params.invite)
+  const direct = typeof params?.invite === 'string' && params.invite.trim() ? params.invite.trim() : ''
+  const fromScene = typeof params?.scene === 'string' ? parseInviteFromScene(params.scene) : ''
+  const seed = direct || fromScene
+  if (seed) {
+    incomingInvite.value = capturePendingInvite(seed)
   } else {
     incomingInvite.value = readPendingInvite()
   }

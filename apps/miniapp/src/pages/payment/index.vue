@@ -49,8 +49,8 @@
                 <image
                   v-else
                   class="goods-placeholder"
-                  src="/static/storefront/icons/pay-store.png"
-                  mode="aspectFit"
+                  src="/static/storefront/product-placeholder.png"
+                  mode="aspectFill"
                   aria-hidden="true"
                 />
               </view>
@@ -248,7 +248,15 @@
             </view>
             <view v-if="status === 'success'" class="meta-row">
               <text class="meta-label">支付方式</text>
-              <text class="meta-val">{{ demo ? '微信支付（演示）' : '微信支付' }}</text>
+              <text class="meta-val">{{ paymentMethodLabel }}</text>
+            </view>
+            <view v-if="status === 'success' && !demo && walletPaidCents > 0" class="meta-row">
+              <text class="meta-label">储值余额实付</text>
+              <text class="meta-val">¥{{ yuan(walletPaidCents / 100) }}</text>
+            </view>
+            <view v-if="status === 'success' && !demo && walletPaidCents > 0 && cashPaidCents > 0" class="meta-row">
+              <text class="meta-label">微信支付实付</text>
+              <text class="meta-val">¥{{ yuan(cashPaidCents / 100) }}</text>
             </view>
             <view v-if="status === 'success' && paidAtLabel" class="meta-row">
               <text class="meta-label">付款时间</text>
@@ -430,6 +438,20 @@ const couponAmount = computed(() => {
   return ((order.value?.coupon_discount || 0) + extraDiscount) / 100
 })
 const pointsAmount = computed(() => (order.value?.points_applied || 0) / 100)
+const walletPaidCents = computed(() => Math.max(0, Math.round(Number(order.value?.wallet_applied_cents || 0))))
+const cashPaidCents = computed(() => {
+  if (!order.value) return 0
+  if (order.value.cash_payable_amount != null) {
+    return Math.max(0, cents(order.value.cash_payable_amount))
+  }
+  return Math.max(0, totalCents.value - walletPaidCents.value)
+})
+const paymentMethodLabel = computed(() => {
+  if (demo.value) return '微信支付（演示）'
+  if (walletPaidCents.value > 0 && cashPaidCents.value <= 0) return '储值余额支付'
+  if (walletPaidCents.value > 0 && cashPaidCents.value > 0) return '储值余额 + 微信支付'
+  return '微信支付'
+})
 
 interface DisplayItem { id: string; product_id: string; name: string; unit: string; unit_price: string; quantity: number }
 interface DisplayStore { id: string; store_id: string; store_name: string; items: DisplayItem[] }
@@ -526,7 +548,16 @@ const paymentBlockedReason = computed(() => {
 const resultCopy = computed(() => {
   switch (status.value) {
     case 'success':
-      return { label: '支付成功', note: demo.value ? '已呈现一次成功支付的演示结果。' : '订单已支付，可在订单详情查看后续进度。' }
+      if (demo.value) {
+        return { label: '支付成功', note: '已呈现一次成功支付的演示结果。' }
+      }
+      if (walletPaidCents.value > 0 && cashPaidCents.value <= 0) {
+        return { label: '支付成功', note: '已使用储值余额全额支付，可在订单详情查看后续进度。' }
+      }
+      if (walletPaidCents.value > 0 && cashPaidCents.value > 0) {
+        return { label: '支付成功', note: '已通过储值余额与微信混合支付完成，可在订单详情查看后续进度。' }
+      }
+      return { label: '支付成功', note: '订单已支付，可在订单详情查看后续进度。' }
     case 'failure':
       return { label: '支付失败', note: demo.value ? '已呈现一次失败支付的演示结果。' : '微信支付未完成，系统当前仍显示未支付。' }
     case 'unconfirmed':

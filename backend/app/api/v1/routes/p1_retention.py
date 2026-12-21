@@ -268,7 +268,7 @@ def consumer_wallet_topup(payload: WalletTopupIn, db: Db, user: Consumer):
         )
     )
     if not demo_allowed:
-        raise HTTPException(409, "正式环境已关闭免支付储值入账，请联系专属管家或通过微信支付充值")
+        raise HTTPException(409, "正式环境已关闭免支付储值入账，请联系平台客服或通过微信支付充值")
 
     tier = db.scalar(select(StoredValueTier).where(StoredValueTier.id == payload.tier_id, StoredValueTier.is_active.is_(True)))
     if tier is None:

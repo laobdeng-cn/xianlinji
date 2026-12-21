@@ -6,9 +6,17 @@
         <button class="poster-close" aria-label="关闭海报" @tap="emit('close')">×</button>
       </view>
 
-      <!-- H5 渲染高清 PNG 预览图，长按或点击即可保存 -->
+      <!-- 渲染高清 PNG 预览图，长按或点击即可保存；失败时提供重试与复制邀请码 -->
       <view class="poster-stage">
         <image v-if="posterDataUrl" class="poster-preview-img" :src="posterDataUrl" mode="widthFix" show-menu-by-longpress />
+        <view v-else-if="renderError" class="poster-error">
+          <text class="poster-error-title">海报绘制暂未完成</text>
+          <text class="poster-error-desc">{{ renderError }}</text>
+          <view class="poster-error-actions">
+            <button class="poster-retry-btn" @tap="retryRender">重新生成海报</button>
+            <button class="poster-copy-code-btn" @tap="copyInviteCode">复制邀请码 {{ inviteCode }}</button>
+          </view>
+        </view>
         <view v-else class="poster-loading">正在绘制黑金邀请海报…</view>
       </view>
 
@@ -17,7 +25,7 @@
       <canvas canvas-id="zrggInvitePoster" class="poster-offscreen" />
       <!-- #endif -->
 
-      <text class="poster-tip">好友微信扫码直达开通页，自动填入您的专属邀请码</text>
+      <text class="poster-tip">{{ posterTipText }}</text>
 
       <view class="poster-actions">
         <!-- #ifdef MP-WEIXIN -->
@@ -26,16 +34,22 @@
         <!-- #ifndef MP-WEIXIN -->
         <button class="poster-btn poster-btn--outline" @tap="copyLink">复制邀请链接</button>
         <!-- #endif -->
-        <button class="poster-btn poster-btn--primary" :disabled="!posterDataUrl" @tap="savePoster">
+        <button v-if="renderError" class="poster-btn poster-btn--primary" @tap="retryRender">
+          重新生成
+        </button>
+        <button v-else class="poster-btn poster-btn--primary" :disabled="!posterDataUrl" @tap="savePoster">
           保存海报图片
         </button>
       </view>
+      <button class="poster-code-fallback" @tap="copyInviteCode">复制专属邀请码：{{ inviteCode }}</button>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { getCurrentInstance, ref, watch } from 'vue'
+import { computed, getCurrentInstance, ref, watch } from 'vue'
+import { API_BASE } from '@/services/api'
+import { token } from '@/services/consumer'
 import { generateQrMatrix } from '@/utils/qrcode'
 
 const props = defineProps<{
@@ -53,7 +67,43 @@ const emit = defineEmits<{
 }>()
 
 const posterDataUrl = ref('')
+const renderError = ref('')
+const codeVisualMode = ref<'h5_qr' | 'official_wxacode' | 'code_card'>('h5_qr')
 const instance = getCurrentInstance()
+let renderSeq = 0
+
+const posterTipText = computed(() => {
+  if (codeVisualMode.value === 'official_wxacode') {
+    return '好友微信扫码直达自戎贡耕小程序，自动填入您的专属邀请码'
+  }
+  if (codeVisualMode.value === 'code_card') {
+    return '小程序码服务未就绪，海报已附专属邀请码，可转发微信好友或输入开通'
+  }
+  return '扫码直达开通页并自动填入邀请码，也可直接复制邀请码发给好友'
+})
+
+function fetchOfficialWxacodePath(): Promise<string> {
+  return new Promise(resolve => {
+    const auth = token()
+    if (!auth) {
+      resolve('')
+      return
+    }
+    const base = API_BASE || ''
+    uni.downloadFile({
+      url: `${base}/api/v1/consumer/membership/invites/wxacode`,
+      header: { Authorization: `Bearer ${auth}` },
+      success: res => {
+        if (res.statusCode === 200 && res.tempFilePath) {
+          resolve(res.tempFilePath)
+        } else {
+          resolve('')
+        }
+      },
+      fail: () => resolve(''),
+    })
+  })
+}
 
 function buildShareUrl() {
   const path = `/pages/mine/membership?invite=${encodeURIComponent(props.inviteCode)}`
@@ -227,17 +277,29 @@ function renderPosterH5() {
   ctx.font = '400 21px "PingFang SC", sans-serif'
   ctx.fillText('自戎贡耕 · 一物一档产地溯源 · 同城鲜配与全国冷链直达', W / 2, 1088)
 
-  posterDataUrl.value = canvas.toDataURL('image/png')
+  try {
+    posterDataUrl.value = canvas.toDataURL('image/png')
+    codeVisualMode.value = 'h5_qr'
+    renderError.value = ''
+  } catch {
+    renderError.value = '当前浏览器暂不支持导出海报，请复制邀请码或链接分享给好友。'
+  }
   // #endif
 }
 
-function renderPosterMp() {
+async function renderPosterMp(seq: number) {
   // #ifndef H5
   if (!props.inviteCode) return
+  const wxacodePath = await fetchOfficialWxacodePath()
+  if (seq !== renderSeq || !props.open) return
+
   const W = 750
   const H = 1160
   const ctx = uni.createCanvasContext('zrggInvitePoster', instance?.proxy)
-  if (!ctx) return
+  if (!ctx) {
+    renderError.value = '画布初始化失败，请点击下方重新生成或直接复制邀请码。'
+    return
+  }
 
   const bg = ctx.createLinearGradient(0, 0, W, H)
   bg.addColorStop(0, '#16120f')
@@ -295,64 +357,98 @@ function renderPosterMp() {
   const qrBoxSize = 336
   const qrX = (W - qrBoxSize) / 2
   const qrY = 648
-  ctx.setFillStyle('#ffffff')
-  ctx.fillRect(qrX, qrY, qrBoxSize, qrBoxSize)
 
-  try {
-    const matrix = generateQrMatrix(`/pages/mine/membership?invite=${encodeURIComponent(props.inviteCode)}`)
-    const count = matrix.length
-    const quiet = 28
-    const cell = (qrBoxSize - quiet * 2) / count
-    ctx.setFillStyle('#16120f')
-    for (let r = 0; r < count; r++) {
-      for (let c = 0; c < count; c++) {
-        if (matrix[r]![c]) {
-          ctx.fillRect(qrX + quiet + c * cell, qrY + quiet + r * cell, Math.ceil(cell), Math.ceil(cell))
-        }
-      }
-    }
-  } catch {
-    ctx.setFillStyle('#16120f')
+  if (wxacodePath) {
+    codeVisualMode.value = 'official_wxacode'
+    ctx.setFillStyle('#ffffff')
+    ctx.fillRect(qrX, qrY, qrBoxSize, qrBoxSize)
+    ctx.drawImage(wxacodePath, qrX + 18, qrY + 18, qrBoxSize - 36, qrBoxSize - 36)
+    ctx.setFillStyle('#f5d8a2')
     ctx.setFontSize(26)
-    ctx.fillText(props.inviteCode, W / 2, qrY + qrBoxSize / 2)
+    ctx.fillText('微信扫码或长按识别 · 直达小程序自动填码', W / 2, 1044)
+  } else {
+    codeVisualMode.value = 'code_card'
+    ctx.setFillStyle('#faf6ef')
+    ctx.fillRect(84, qrY + 24, W - 168, 286)
+    ctx.setStrokeStyle('#c9a25b')
+    ctx.setLineWidth(2)
+    ctx.strokeRect(98, qrY + 38, W - 196, 258)
+
+    ctx.setFillStyle('#7a5a26')
+    ctx.setFontSize(24)
+    ctx.fillText('微信搜索「自戎贡耕」小程序', W / 2, qrY + 106)
+    ctx.setFillStyle('#1c1714')
+    ctx.setFontSize(22)
+    ctx.fillText('进入「我的 → 会员与积分」输入以下邀请码', W / 2, qrY + 150)
+
+    ctx.setFillStyle('#dc2430')
+    ctx.setFontSize(48)
+    ctx.fillText(props.inviteCode, W / 2, qrY + 228)
+
+    ctx.setFillStyle('#6b5e50')
+    ctx.setFontSize(20)
+    ctx.fillText('校验通过即刻开通 · 立享积分与无门槛礼券', W / 2, qrY + 276)
+
+    ctx.setFillStyle('#f5d8a2')
+    ctx.setFontSize(25)
+    ctx.fillText('转发给微信好友，凭邀请码免审核开通', W / 2, 1044)
   }
 
-  ctx.setFillStyle('#f5d8a2')
-  ctx.setFontSize(26)
-  ctx.fillText('打开「自戎贡耕」小程序输入邀请码即刻开通', W / 2, 1044)
   ctx.setFillStyle('rgba(248, 241, 229, 0.56)')
   ctx.setFontSize(21)
   ctx.fillText('自戎贡耕 · 一物一档产地溯源 · 同城鲜配与全国冷链直达', W / 2, 1088)
 
   ctx.draw(false, () => {
-    uni.canvasToTempFilePath(
-      {
-        canvasId: 'zrggInvitePoster',
-        width: W,
-        height: H,
-        destWidth: W,
-        destHeight: H,
-        fileType: 'png',
-        success: (res) => {
-          posterDataUrl.value = res.tempFilePath
+    setTimeout(() => {
+      if (seq !== renderSeq || !props.open) return
+      uni.canvasToTempFilePath(
+        {
+          canvasId: 'zrggInvitePoster',
+          width: W,
+          height: H,
+          destWidth: W,
+          destHeight: H,
+          fileType: 'png',
+          success: (res) => {
+            if (seq !== renderSeq) return
+            posterDataUrl.value = res.tempFilePath
+            renderError.value = ''
+          },
+          fail: () => {
+            if (seq !== renderSeq) return
+            renderError.value = '海报生成失败，可点击下方重试或直接复制邀请码分享给好友。'
+          },
         },
-        fail: () => {
-          uni.showToast({ title: '海报生成失败，请改用转发微信好友', icon: 'none' })
-        },
-      },
-      instance?.proxy,
-    )
+        instance?.proxy,
+      )
+    }, 60)
   })
   // #endif
 }
 
 function renderPoster() {
+  const seq = ++renderSeq
+  renderError.value = ''
   // #ifdef H5
   renderPosterH5()
   // #endif
   // #ifndef H5
-  renderPosterMp()
+  void renderPosterMp(seq)
   // #endif
+}
+
+function retryRender() {
+  posterDataUrl.value = ''
+  renderError.value = ''
+  setTimeout(renderPoster, 30)
+}
+
+function copyInviteCode() {
+  if (!props.inviteCode) return
+  uni.setClipboardData({
+    data: props.inviteCode,
+    success: () => uni.showToast({ title: '邀请码已复制', icon: 'success' }),
+  })
 }
 
 function savePoster() {
@@ -461,6 +557,66 @@ watch(
 .poster-loading {
   font-size: 13px;
   color: rgba(245, 216, 162, 0.75);
+}
+.poster-error {
+  padding: 24px 18px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.poster-error-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #f8dfa8;
+}
+.poster-error-desc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: rgba(248, 241, 229, 0.72);
+}
+.poster-error-actions {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.poster-retry-btn,
+.poster-copy-code-btn,
+.poster-code-fallback {
+  margin: 0;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.poster-retry-btn::after,
+.poster-copy-code-btn::after,
+.poster-code-fallback::after {
+  border: 0;
+}
+.poster-retry-btn {
+  height: 38px;
+  line-height: 38px;
+  background: linear-gradient(135deg, #f3d499 0%, #dfb062 100%);
+  color: #211810;
+}
+.poster-copy-code-btn {
+  height: 38px;
+  line-height: 38px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(232, 195, 130, 0.42);
+  color: #f5d8a2;
+}
+.poster-code-fallback {
+  margin-top: 8px;
+  width: 100%;
+  height: 34px;
+  line-height: 34px;
+  background: transparent;
+  color: rgba(245, 216, 162, 0.85);
+  font-size: 12px;
 }
 .poster-offscreen {
   position: fixed;

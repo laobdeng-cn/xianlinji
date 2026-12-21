@@ -86,7 +86,7 @@ def require_private_member_access(db: Session, user: User | None, *, action_labe
             status_code=403,
             detail={
                 "code": "membership_suspended",
-                "message": "您的会员资格当前已被暂停，请联系专属管家或平台处理",
+                "message": "您的会员资格当前已被暂停，请联系平台客服处理",
             },
         )
     raise HTTPException(
@@ -288,7 +288,7 @@ def redeem_invite_code(db: Session, user: User, raw_code: str, now: datetime | N
         select(MemberInviteRedemption).where(MemberInviteRedemption.invitee_user_id == user.id)
     )
     if prior_redemption is not None:
-        raise HTTPException(409, "您的账号已使用过邀请资格，如需续期请联系专属管家")
+        raise HTTPException(409, "您的账号已使用过邀请资格，如需续期请联系平台客服")
 
     if not invite.is_active:
         raise HTTPException(409, "该邀请码已停用")

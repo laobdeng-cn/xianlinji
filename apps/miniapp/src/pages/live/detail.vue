@@ -116,6 +116,11 @@ const studioTopStyle = computed(() =>
 )
 const studioNoticesTopPx = ref(58)
 const keyboardHeight = ref(0)
+const memberGateStyle = computed(() =>
+  keyboardHeight.value > 0
+    ? { paddingBottom: `${keyboardHeight.value + 12}px` }
+    : undefined,
+)
 
 // #ifdef MP-WEIXIN
 function measureStudioCapsule() {
@@ -215,9 +220,9 @@ function onVideoStageTap() {
 }
 
 function splitPriceParts(price: number | string): { int: string; dec: string } {
-  const full = formatShortPrice(price)
+  const full = yuan(price)
   const dot = full.indexOf('.')
-  if (dot < 0) return { int: full, dec: '' }
+  if (dot < 0) return { int: full, dec: '.00' }
   return { int: full.slice(0, dot), dec: full.slice(dot) }
 }
 
@@ -1216,7 +1221,7 @@ onShareTimeline(() => ({
     </view>
 
     <!-- 私域会员专享门禁遮罩（未登录或非会员拦截直播观看） -->
-    <view v-if="memberLocked" class="studio-member-gate" @tap.stop>
+    <view v-if="memberLocked" class="studio-member-gate" :style="memberGateStyle" @tap.stop>
       <InviteGateCard
         ref="inviteGateRef"
         mode="live"
@@ -2153,10 +2158,14 @@ onShareTimeline(() => ({
   position: fixed;
   inset: 0;
   z-index: 60;
+  height: 100vh;
+  height: 100dvh;
+  box-sizing: border-box;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px 18px calc(24px + env(safe-area-inset-bottom));
+  padding: max(12px, env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
   background: rgba(10, 9, 8, 0.78);
   backdrop-filter: blur(12px);
 }
