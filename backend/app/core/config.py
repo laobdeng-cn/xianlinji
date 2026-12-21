@@ -1,5 +1,6 @@
 """Typed application settings loaded from backend/.env."""
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -13,6 +14,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
 class Settings(BaseSettings):
+    app_env: Literal["development", "staging", "production"] = "development"
     postgres_user: str = "xianlinji"
     postgres_password: str
     postgres_db: str = "xianlinji"
@@ -96,3 +98,46 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def is_wallet_demo_topup_allowed(settings: Settings | None = None) -> bool:
+    """Single source of truth shared by /storefront/features and POST /consumer/wallet/topup."""
+    s = settings or get_settings()
+    if s.app_env == "production" or s.wechat_pay_enabled:
+        return False
+    return bool(s.wallet_demo_topup_enabled)
+
+
+def production_safety_violations(settings: Settings | None = None) -> list[str]:
+    """Return all production safety redline violations (contains zero secret values)."""
+    s = settings or get_settings()
+    violations: list[str] = []
+    if not s.private_membership_gate_enabled:
+        violations.append("PRIVATE_MEMBERSHIP_GATE_ENABLED 必须显式设为 true")
+    if s.consumer_dev_auth_enabled:
+        violations.append("CONSUMER_DEV_AUTH_ENABLED 必须为 false")
+    if s.wallet_demo_topup_enabled:
+        violations.append("WALLET_DEMO_TOPUP_ENABLED 必须为 false")
+    if s.social_gift_enabled:
+        violations.append("SOCIAL_GIFT_ENABLED 必须为 false")
+    if s.subscription_box_enabled:
+        violations.append("SUBSCRIPTION_BOX_ENABLED 必须为 false")
+    if s.affiliate_manual_payout_enabled:
+        violations.append("AFFILIATE_MANUAL_PAYOUT_ENABLED 必须为 false")
+    if s.affiliate_sandbox_payout_enabled:
+        violations.append("AFFILIATE_SANDBOX_PAYOUT_ENABLED 必须为 false")
+    if os.environ.get("XIANLINJI_PREPROD_SIMULATED") == "1":
+        violations.append("XIANLINJI_PREPROD_SIMULATED 在生产环境不得为 1")
+    return violations
+
+
+def enforce_production_safety(settings: Settings | None = None) -> None:
+    """Fail-closed startup guard for API and background workers in production / live-pay mode."""
+    s = settings or get_settings()
+    if s.app_env != "production" and not s.wechat_pay_enabled:
+        return
+    violations = production_safety_violations(s)
+    if violations:
+        raise RuntimeError(
+            "生产安全配置校验未通过，拒绝启动：" + "；".join(violations)
+        )

@@ -146,6 +146,7 @@ def _setup_fixture():
 def test_p1_wallet_tier_topup_and_non_member_gate(monkeypatch):
     monkeypatch.setenv("PRIVATE_MEMBERSHIP_GATE_ENABLED", "true")
     monkeypatch.setenv("WECHAT_PAY_ENABLED", "false")
+    monkeypatch.setenv("WALLET_DEMO_TOPUP_ENABLED", "true")
     get_settings.cache_clear()
     try:
         fx = _setup_fixture()
@@ -221,6 +222,7 @@ def test_p1_wallet_tier_topup_and_non_member_gate(monkeypatch):
 def test_p1_subscription_wallet_deduct_skip_and_toggle_pause(monkeypatch):
     monkeypatch.setenv("PRIVATE_MEMBERSHIP_GATE_ENABLED", "true")
     monkeypatch.setenv("WECHAT_PAY_ENABLED", "false")
+    monkeypatch.setenv("WALLET_DEMO_TOPUP_ENABLED", "true")
     get_settings.cache_clear()
     try:
         fx = _setup_fixture()

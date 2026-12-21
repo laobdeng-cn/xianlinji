@@ -46,7 +46,7 @@ export interface PickupPointPatchPayload {
   is_active?: boolean
 }
 
-export type PickupReservationStatus = 'reserved' | 'picked_up' | 'cancelled'
+export type PickupReservationStatus = 'reserved' | 'picked_up' | 'cancelled' | 'expired'
 
 export interface PickupReservation {
   id: string
@@ -95,6 +95,23 @@ export interface PlatformPickupOrder {
   payment_method?: 'wechat' | 'wallet' | 'wallet_wechat' | null
   items?: { name: string; unit?: string; quantity: number }[]
   created_at: string
+}
+
+export interface PickupCodePreviewResponse {
+  kind: 'reservation' | 'order'
+  pickup_code: string
+  status: string
+  is_paid_online: boolean
+  requires_offline_payment_confirm: boolean
+  pickup_point_name: string
+  recipient_name: string
+  recipient_phone: string
+  total_amount: string
+  items_summary: string
+  expires_at?: string | null
+  payment_notice: string
+  order_id?: string
+  reservation_id?: string
 }
 
 export interface PickupVerifyCodeResponse {
@@ -193,16 +210,25 @@ export const p2LocalApi = {
       body: JSON.stringify(payload),
     }),
   listPickupReservations: () => request<{ items: PickupReservation[] }>('/pickup-reservations', 'platform'),
-  verifyPickupReservation: (resId: string) =>
+  verifyPickupReservation: (resId: string, confirmOfflinePayment = true) =>
     request<PickupReservation>(`/pickup-reservations/${encodeURIComponent(resId)}/verify`, 'platform', {
       method: 'POST',
+      body: JSON.stringify({ confirm_offline_payment: confirmOfflinePayment }),
     }),
   listPlatformPickupOrders: () =>
     request<{ items: PlatformPickupOrder[] }>('/pickup-orders', 'platform'),
-  verifyPickupByCode: (pickupCode: string) =>
-    request<PickupVerifyCodeResponse>('/pickup-verify-code', 'platform', {
+  previewPickupByCode: (pickupCode: string) =>
+    request<PickupCodePreviewResponse>('/pickup-preview-code', 'platform', {
       method: 'POST',
       body: JSON.stringify({ pickup_code: pickupCode.trim().toUpperCase() }),
+    }),
+  verifyPickupByCode: (pickupCode: string, confirmOfflinePayment = false) =>
+    request<PickupVerifyCodeResponse>('/pickup-verify-code', 'platform', {
+      method: 'POST',
+      body: JSON.stringify({
+        pickup_code: pickupCode.trim().toUpperCase(),
+        confirm_offline_payment: confirmOfflinePayment,
+      }),
     }),
 
   // P2-2: Group procurement inquiries & 1-click card issuance

@@ -98,10 +98,14 @@ const issuingInquiry = ref<{
 
 const lastIssuedBatch = ref<{ org_name: string; batch_name: string; codes: string[] } | null>(null)
 
-const resStatusMeta: Record<PickupReservationStatus, { label: string; cls: string }> = {
+const resStatusMeta: Record<string, { label: string; cls: string }> = {
   reserved: { label: '待自提', cls: 'warn' },
   picked_up: { label: '已核销', cls: 'ok' },
   cancelled: { label: '已取消', cls: 'muted' },
+  expired: { label: '已过期', cls: 'muted' },
+}
+function getResStatusMeta(status: string) {
+  return resStatusMeta[status] || { label: status || '未知状态', cls: 'muted' }
 }
 
 const deliveryModeLabel: Record<GroupDeliveryMode, string> = {
@@ -412,15 +416,15 @@ async function togglePointActive(row: PickupPoint) {
 
 async function verifyReservation(row: PickupReservation) {
   const accepted = await confirmDialog.value?.ask({
-    title: '确认自提核销',
-    description: `请核对核销码 ${row.pickup_code}（${row.contact_name} · ${row.product_name} × ${row.quantity}）。确认已完成现场交付？`,
-    action: '确认核销',
-    destructive: false,
+    title: '⚠️ 线下未付款预约 · 确认现场收款并核销',
+    description: `核销码：${row.pickup_code} ｜ 取货人：${row.contact_name}（${row.contact_phone}） ｜ 商品：${row.product_name} × ${row.quantity} ｜ 现场应收金额：¥${row.total_yuan}。该单尚未线上付款，请确认已在现场足额收款后再交付！`,
+    action: `确认已收 ¥${row.total_yuan} 并核销`,
+    destructive: true,
   })
   if (!accepted) return
   try {
-    await p2LocalApi.verifyPickupReservation(row.id)
-    pushToast(`核销成功：${row.pickup_code}`, 'success')
+    await p2LocalApi.verifyPickupReservation(row.id, true)
+    pushToast(`已确认现场收款并核销：${row.pickup_code}`, 'success')
     await loadAll()
   } catch (err) {
     pushToast(err instanceof Error ? err.message : '自提核销失败', 'error')
@@ -432,14 +436,26 @@ async function submitQuickVerify() {
   if (!code || verifyingCode.value) return
   verifyingCode.value = true
   try {
-    const res = await p2LocalApi.verifyPickupByCode(code)
+    const preview = await p2LocalApi.previewPickupByCode(code)
+    const isOffline = preview.requires_offline_payment_confirm
+    const accepted = await confirmDialog.value?.ask({
+      title: isOffline ? '⚠️ 线下未付款自提 · 现场收款确认' : '确认线上已付自提交付',
+      description: [
+        `核销码：${preview.pickup_code}`,
+        `取货人：${preview.recipient_name}（${preview.recipient_phone}）`,
+        `自提点：${preview.pickup_point_name}`,
+        `商品明细：${preview.items_summary}`,
+        isOffline ? `现场应收：¥${preview.total_amount}（尚未线上付款）` : `已线上实付：¥${preview.total_amount}`,
+        preview.payment_notice,
+      ].join(' ｜ '),
+      action: isOffline ? `确认已现场收款 ¥${preview.total_amount} 并交付` : '确认已完成交付',
+      destructive: isOffline,
+    })
+    if (!accepted) return
+    const res = await p2LocalApi.verifyPickupByCode(code, isOffline)
     quickVerifyCode.value = ''
     const kindHint = res.kind === 'reservation' ? '自提预约单' : res.kind === 'order' ? '结算自提订单' : '核销码'
-    if (res.payment_notice) {
-      pushToast(`⚠️ ${res.payment_notice}（${res.pickup_code || code}）`, 'info')
-    } else {
-      pushToast(res.message || `${kindHint}核销成功：${res.pickup_code || code}`, 'success')
-    }
+    pushToast(res.payment_notice || res.message || `${kindHint}核销成功：${res.pickup_code || code}`, 'success')
     await loadAll()
   } catch (err) {
     pushToast(err instanceof Error ? err.message : '核销码核销失败，请确认核销码是否正确', 'error')
@@ -858,8 +874,8 @@ onMounted(loadAll)
                   <div v-if="row.note" class="cell-sub">{{ row.note }}</div>
                 </td>
                 <td class="center">
-                  <span class="status-pill" :class="resStatusMeta[row.status].cls">
-                    {{ resStatusMeta[row.status].label }}
+                  <span class="status-pill" :class="getResStatusMeta(row.status).cls">
+                    {{ getResStatusMeta(row.status).label }}
                   </span>
                   <div v-if="row.picked_up_at" class="cell-sub">{{ fmtTime(row.picked_up_at) }}</div>
                 </td>

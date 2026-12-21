@@ -264,10 +264,15 @@ def test_p2_local_pickup_reserve_cancel_verify_and_gate(monkeypatch):
             row1 = db.get(PickupReservation, uuid.UUID(res1["id"]))
             assert row1 is not None and row1.status == "cancelled"
 
-        # 5. Platform verifies second reservation -> picked_up; repeat verify -> 409
+        # 5. Platform verifies second reservation -> requires confirm_offline_payment=True; repeat verify -> 409
+        assert client.post(
+            f"/api/v1/platform/pickup-reservations/{res2['id']}/verify",
+            headers=fx["admin_headers"],
+        ).status_code == 409
         r_verify = client.post(
             f"/api/v1/platform/pickup-reservations/{res2['id']}/verify",
             headers=fx["admin_headers"],
+            json={"confirm_offline_payment": True},
         )
         assert r_verify.status_code == 200, r_verify.text
         verified = r_verify.json()
@@ -277,6 +282,7 @@ def test_p2_local_pickup_reserve_cancel_verify_and_gate(monkeypatch):
         r_verify_dup = client.post(
             f"/api/v1/platform/pickup-reservations/{res2['id']}/verify",
             headers=fx["admin_headers"],
+            json={"confirm_offline_payment": True},
         )
         assert r_verify_dup.status_code == 409, r_verify_dup.text
     finally:

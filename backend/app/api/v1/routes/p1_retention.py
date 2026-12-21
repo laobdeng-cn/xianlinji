@@ -256,18 +256,11 @@ def get_my_wallet(db: Db, user: Consumer, response: Response):
 
 @router.post("/consumer/wallet/topup", status_code=201)
 def consumer_wallet_topup(payload: WalletTopupIn, db: Db, user: Consumer):
+    from app.core.config import is_wallet_demo_topup_allowed
+
     require_private_member_access(db, user, action_label="储值充值")
     settings = get_settings()
-    demo_allowed = (
-        not settings.wechat_pay_enabled
-        and (
-            settings.wallet_demo_topup_enabled
-            or settings.consumer_dev_auth_enabled
-            or os.environ.get("XIANLINJI_PREPROD_SIMULATED") == "1"
-            or os.environ.get("XIANLINJI_RUN_DB_TESTS") == "1"
-        )
-    )
-    if not demo_allowed:
+    if not is_wallet_demo_topup_allowed(settings):
         raise HTTPException(409, "正式环境已关闭免支付储值入账，请联系平台客服或通过微信支付充值")
 
     tier = db.scalar(select(StoredValueTier).where(StoredValueTier.id == payload.tier_id, StoredValueTier.is_active.is_(True)))

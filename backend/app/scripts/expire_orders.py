@@ -236,6 +236,8 @@ def main() -> None:
     if args.interval < 10:
         parser.error("--interval must be >= 10")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    from app.core.config import enforce_production_safety
+    enforce_production_safety()
     if not args.apply:
         counts = pending_counts()
         print(f"待释放超时订单: {counts['not_initiated']}；已发起支付需核查: {counts['payment_initiated']}；未修改数据库。")

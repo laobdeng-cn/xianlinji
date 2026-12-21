@@ -452,7 +452,11 @@ def quick_update_product(product_id: uuid.UUID, payload: ProductQuickUpdateIn, d
 
     # 1. Spec-level updates (locked in ascending spec_id order after Product lock)
     if payload.specs:
+        seen_spec_ids: set[uuid.UUID] = set()
         for patch in sorted(payload.specs, key=lambda item: item.spec_id.int):
+            if patch.spec_id in seen_spec_ids:
+                raise HTTPException(422, "同一批次内不允许重复提交相同规格")
+            seen_spec_ids.add(patch.spec_id)
             spec = db.scalar(
                 select(ProductSpec)
                 .where(ProductSpec.id == patch.spec_id, ProductSpec.product_id == product.id)
@@ -478,6 +482,7 @@ def quick_update_product(product_id: uuid.UUID, payload: ProductQuickUpdateIn, d
                         price_after=patch.price,
                     )
                 )
+                db.flush()
             if patch.stock_delta is not None:
                 if patch.expected_stock_quantity is not None and spec.stock_quantity != patch.expected_stock_quantity:
                     raise HTTPException(
@@ -491,7 +496,12 @@ def quick_update_product(product_id: uuid.UUID, payload: ProductQuickUpdateIn, d
                     audit_notes.append(f"规格{spec.label}库存 {spec.stock_quantity}→{next_stock}")
                     spec.stock_quantity = next_stock
             elif patch.stock_quantity is not None:
-                if patch.expected_stock_quantity is not None and spec.stock_quantity != patch.expected_stock_quantity:
+                if patch.expected_stock_quantity is None:
+                    raise HTTPException(
+                        422,
+                        f"规格【{spec.label}】绝对库存调整必须提供编辑前库存版本（expected_stock_quantity），或改用增量调整（stock_delta）",
+                    )
+                if spec.stock_quantity != patch.expected_stock_quantity:
                     raise HTTPException(
                         409,
                         f"规格【{spec.label}】库存已变动（当前 {spec.stock_quantity}，编辑前 {patch.expected_stock_quantity}），为防止覆盖新订单扣减，请刷新最新库存后重新确认",
@@ -558,7 +568,12 @@ def quick_update_product(product_id: uuid.UUID, payload: ProductQuickUpdateIn, d
                 raise HTTPException(409, f"库存调整后超出有效范围（当前 {product.stock_quantity}）")
             target_stock = next_stock
         elif payload.stock_quantity is not None:
-            if payload.expected_stock_quantity is not None and product.stock_quantity != payload.expected_stock_quantity:
+            if payload.expected_stock_quantity is None:
+                raise HTTPException(
+                    422,
+                    "绝对库存调整必须提供编辑前库存版本（expected_stock_quantity），或改用增量调整（stock_delta）",
+                )
+            if product.stock_quantity != payload.expected_stock_quantity:
                 raise HTTPException(
                     409,
                     f"商品库存已变动（当前 {product.stock_quantity}，编辑前 {payload.expected_stock_quantity}），为防止覆盖新订单扣减，请刷新最新库存后重新确认",
@@ -691,6 +706,8 @@ def merchant_preview_pickup_by_code(payload: MerchantPreviewPickupIn, db: Db, au
         raise HTTPException(404, f"未找到自提核销码 {code} 对应的订单或预约记录")
     if res.status != "reserved":
         raise HTTPException(409, f"预约核销码 {code} 当前状态不可核销（{res.status}）")
+    if res.expires_at is not None and res.expires_at <= datetime.now(timezone.utc):
+        raise HTTPException(409, f"预约核销码 {code} 已超过自提截止时间，无法核销")
     point = db.get(PickupPoint, res.pickup_point_id)
     prod = db.get(Product, res.product_id)
     amount_str = f"{res.total_cents / 100:.2f}"
@@ -705,7 +722,8 @@ def merchant_preview_pickup_by_code(payload: MerchantPreviewPickupIn, db: Db, au
         "recipient_name": res.contact_name,
         "recipient_phone": res.contact_phone,
         "total_amount": amount_str,
-        "items_summary": f"{prod.name if prod else '预约商品'}×{res.quantity}",
+        "items_summary": f"{res.product_name_snapshot or (prod.name if prod else '预约商品')}×{res.quantity}",
+        "expires_at": res.expires_at.isoformat() if res.expires_at else None,
         "payment_notice": f"该单为线下预约自提（未线上付款），请先现场收取 ¥{amount_str} 后再确认交付！",
     }
 
@@ -733,6 +751,8 @@ def merchant_verify_pickup_by_code(payload: MerchantScanPickupIn, db: Db, auth: 
         raise HTTPException(404, f"未找到自提核销码 {code} 对应的订单或预约记录")
     if res.status != "reserved":
         raise HTTPException(409, f"预约核销码 {code} 当前状态不可核销（{res.status}）")
+    if res.expires_at is not None and res.expires_at <= datetime.now(timezone.utc):
+        raise HTTPException(409, f"预约核销码 {code} 已超过自提截止时间，无法核销")
     if not payload.confirm_offline_payment:
         raise HTTPException(
             409,

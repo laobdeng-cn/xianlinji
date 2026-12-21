@@ -835,24 +835,47 @@ def close_unpaid_order(db: Session, order: ConsumerOrder, *, expired: bool) -> b
             if line.spec_id is not None:
                 spec_quantities[line.spec_id] += line.quantity
     # Lock Product BEFORE ProductSpec (identical to checkout_cart) to prevent ABBA deadlocks.
-    for product_id in sorted(quantities, key=lambda value: value.int):
+    product_ids_sorted = sorted(quantities, key=lambda value: value.int)
+    locked_products: dict[uuid.UUID, Product] = {}
+    for product_id in product_ids_sorted:
         product = db.scalar(select(Product).where(Product.id == product_id).with_for_update())
         if product is None:
             raise RuntimeError("预占库存关联商品不存在，订单无法安全关闭")
+        locked_products[product_id] = product
+
+    # Lock all ProductSpec rows for affected products in deterministic ID order so parent sellable
+    # stock is always recomputed strictly from active specs (disabled specs recover ledger stock
+    # without inflating sellable storefront stock).
+    all_specs_by_product: dict[uuid.UUID, list[ProductSpec]] = defaultdict(list)
+    if product_ids_sorted:
+        locked_specs = db.scalars(
+            select(ProductSpec)
+            .where(ProductSpec.product_id.in_(product_ids_sorted))
+            .order_by(ProductSpec.id)
+            .with_for_update()
+        ).all()
+        for spec in locked_specs:
+            all_specs_by_product[spec.product_id].append(spec)
+            if spec.id in spec_quantities:
+                spec.stock_quantity += spec_quantities[spec.id]
+
+    for product_id in product_ids_sorted:
+        product = locked_products[product_id]
         before = product.stock_quantity
-        after = before + quantities[product_id]
+        specs_for_prod = all_specs_by_product.get(product_id, [])
+        if specs_for_prod:
+            after = sum(max(0, s.stock_quantity) for s in specs_for_prod if s.is_active)
+        else:
+            after = before + quantities[product_id]
         product.stock_quantity = after
         if product.is_presale and product.presale_limit is not None:
             product.presale_sold_count = max(0, int(product.presale_sold_count or 0) - quantities[product_id])
-        db.add(InventoryMovement(
-            product_id=product.id, actor_user_id=order.user_id, request_id=uuid.uuid4(),
-            delta=quantities[product_id], quantity_before=before, quantity_after=after,
-            reason=f"订单{'超时' if expired else '取消'}释放 {order.id}",
-        ))
-    for spec_id in sorted(spec_quantities, key=lambda value: value.int):
-        spec = db.scalar(select(ProductSpec).where(ProductSpec.id == spec_id).with_for_update())
-        if spec is not None:
-            spec.stock_quantity += spec_quantities[spec_id]
+        if after != before or not specs_for_prod:
+            db.add(InventoryMovement(
+                product_id=product.id, actor_user_id=order.user_id, request_id=uuid.uuid4(),
+                delta=after - before, quantity_before=before, quantity_after=after,
+                reason=f"订单{'超时' if expired else '取消'}释放 {order.id}",
+            ))
     order.status = "expired" if expired else "cancelled"
     order.closed_at = datetime.now(timezone.utc)
     for child in children:

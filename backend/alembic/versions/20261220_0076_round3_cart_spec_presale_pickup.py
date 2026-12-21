@@ -94,6 +94,42 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    bind = op.get_bind()
+    dup_order_items = bind.execute(
+        sa.text(
+            """
+            SELECT COUNT(*) FROM (
+                SELECT merchant_order_id, product_id
+                FROM order_items
+                GROUP BY merchant_order_id, product_id
+                HAVING COUNT(*) > 1
+            ) t
+            """
+        )
+    ).scalar() or 0
+    if dup_order_items > 0:
+        raise RuntimeError(
+            f"检测到 {dup_order_items} 组同商品多规格订单明细，禁止执行 0076 破坏性降级；"
+            "请先归档数据或采用保留新库结构的兼容应用回退策略。"
+        )
+    dup_cart_lines = bind.execute(
+        sa.text(
+            """
+            SELECT COUNT(*) FROM (
+                SELECT user_id, product_id
+                FROM consumer_cart_lines
+                GROUP BY user_id, product_id
+                HAVING COUNT(*) > 1
+            ) t
+            """
+        )
+    ).scalar() or 0
+    if dup_cart_lines > 0:
+        raise RuntimeError(
+            f"检测到 {dup_cart_lines} 组同商品多规格购物车记录，禁止静默删除降级；"
+            "请先导出或人工清理多规格购物车行后再执行降级。"
+        )
+
     op.execute("DROP INDEX IF EXISTS uq_order_item_product_spec")
     op.create_unique_constraint("uq_order_item_product", "order_items", ["merchant_order_id", "product_id"])
 
@@ -113,16 +149,6 @@ def downgrade() -> None:
     op.drop_column("pickup_reservations", "expires_at")
     op.drop_column("pickup_reservations", "product_spec_id")
 
-    # Collapse duplicate product_ids per user before restoring 2-column PK
-    op.execute(
-        """
-        DELETE FROM consumer_cart_lines a
-        USING consumer_cart_lines b
-        WHERE a.user_id = b.user_id
-          AND a.product_id = b.product_id
-          AND a.spec_key > b.spec_key
-        """
-    )
     op.drop_constraint("consumer_cart_lines_pkey", "consumer_cart_lines", type_="primary")
     op.create_primary_key(
         "consumer_cart_lines_pkey",

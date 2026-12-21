@@ -1,5 +1,6 @@
 """Fresh produce marketplace API."""
 
+from contextlib import asynccontextmanager
 import logging
 import os
 import re
@@ -13,6 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.v1.router import api_router
 from app.core.cache import redis_client
+from app.core.config import enforce_production_safety
 from app.db.session import engine
 from app.services.checkout_errors import CheckoutError, checkout_error_response
 
@@ -21,11 +23,18 @@ _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 SLOW_REQUEST_MS = 500.0
 
 
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    enforce_production_safety()
+    yield
+
+
 _hide_docs = os.environ.get("DISABLE_OPENAPI_DOCS", "").strip().lower() in ("1", "true", "yes")
 app = FastAPI(
     title="自戎贡耕 API",
     description="自戎贡耕 - 本地农产品多商家销售平台",
     version="0.1.0",
+    lifespan=_lifespan,
     docs_url=None if _hide_docs else "/docs",
     redoc_url=None if _hide_docs else "/redoc",
     openapi_url=None if _hide_docs else "/openapi.json",

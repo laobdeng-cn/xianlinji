@@ -188,11 +188,15 @@ class PickupReservationCreateIn(BaseModel):
     note: str = Field(default="", max_length=200)
 
 
-def _restore_reservation_stock(db: Session, res: PickupReservation) -> Product | None:
-    """Restore reserved inventory back to the exact original SKU (or single-SKU product) safely."""
+def _restore_reservation_stock(db: Session, res: PickupReservation) -> tuple[Product | None, bool]:
+    """Restore reserved inventory strictly back to the original SKU (or single-SKU product).
+
+    Returns (product, restored_ok). Never guesses another SKU when a multi-spec product has no
+    recorded product_spec_id; disabled SKUs recover ledger stock without inflating sellable stock.
+    """
     product = db.scalar(select(Product).where(Product.id == res.product_id).with_for_update())
     if product is None:
-        return None
+        return None, False
     all_specs = db.scalars(
         select(ProductSpec)
         .where(ProductSpec.product_id == product.id)
@@ -201,17 +205,20 @@ def _restore_reservation_stock(db: Session, res: PickupReservation) -> Product |
     ).all()
     if res.product_spec_id is not None:
         target_spec = next((s for s in all_specs if s.id == res.product_spec_id), None)
-        if target_spec is not None:
-            target_spec.stock_quantity += res.quantity
-            product.stock_quantity = sum(max(0, s.stock_quantity) for s in all_specs if s.is_active)
-            return product
-    active_specs = [s for s in all_specs if s.is_active]
-    if len(active_specs) == 1:
-        active_specs[0].stock_quantity += res.quantity
-        product.stock_quantity = active_specs[0].stock_quantity
-    elif not all_specs:
+        if target_spec is None:
+            return product, False
+        target_spec.stock_quantity += res.quantity
+        product.stock_quantity = sum(max(0, s.stock_quantity) for s in all_specs if s.is_active)
+        return product, True
+    if not all_specs:
         product.stock_quantity += res.quantity
-    return product
+        return product, True
+    if len(all_specs) == 1:
+        all_specs[0].stock_quantity += res.quantity
+        product.stock_quantity = max(0, all_specs[0].stock_quantity) if all_specs[0].is_active else 0
+        return product, True
+    # Ambiguous legacy multi-spec reservation without product_spec_id: never guess an arbitrary SKU.
+    return product, False
 
 
 def expire_overdue_pickup_reservations(db: Session, *, now: datetime | None = None, limit: int = 100) -> int:
@@ -230,7 +237,9 @@ def expire_overdue_pickup_reservations(db: Session, *, now: datetime | None = No
     ).all()
     expired = 0
     for res in rows:
-        _restore_reservation_stock(db, res)
+        _prod, restored = _restore_reservation_stock(db, res)
+        if not restored:
+            continue
         res.status = "expired"
         expired += 1
     return expired
@@ -363,7 +372,9 @@ def cancel_pickup_reservation(res_id: UUID, db: Db, user: Consumer):
     if res.status != "reserved":
         raise HTTPException(409, "仅待自提状态的预约可取消")
 
-    product = _restore_reservation_stock(db, res)
+    product, restored = _restore_reservation_stock(db, res)
+    if not restored:
+        raise HTTPException(409, "预约关联的原商品规格无法唯一确定，请联系平台客服核对库存后取消")
     res.status = "cancelled"
     db.commit()
     db.refresh(res)
@@ -412,23 +423,131 @@ def platform_list_pickup_reservations(db: Db, _admin: Admin):
     return {"items": [_serialize_reservation(r, points.get(r.pickup_point_id), prods.get(r.product_id)) for r in rows]}
 
 
-@router.post("/platform/pickup-reservations/{res_id}/verify")
-def platform_verify_pickup_reservation(res_id: UUID, db: Db, _admin: Admin):
-    res = db.scalar(select(PickupReservation).where(PickupReservation.id == res_id).with_for_update())
-    if res is None:
-        raise HTTPException(404, "自提预约记录不存在")
-    if res.status != "reserved":
-        raise HTTPException(409, "仅待自提记录可执行核销")
-    res.status = "picked_up"
-    res.picked_up_at = _utc_now()
-    db.commit()
-    db.refresh(res)
-    return _serialize_reservation(res, db.get(PickupPoint, res.pickup_point_id), db.get(Product, res.product_id))
+class PickupReservationVerifyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirm_offline_payment: bool = False
+
+
+class PickupCodePreviewIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    pickup_code: str = Field(min_length=4, max_length=24)
 
 
 class PickupCodeVerifyIn(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     pickup_code: str = Field(min_length=4, max_length=24)
+    confirm_offline_payment: bool = False
+
+
+def _verify_offline_reservation_tx(
+    db: Session,
+    res: PickupReservation,
+    *,
+    confirm_offline_payment: bool,
+) -> dict:
+    """Canonical transaction guard for offline pickup reservation handoff (shared across platform entries)."""
+    if res.status != "reserved":
+        raise HTTPException(409, f"核销码 {res.pickup_code} 当前状态不可核销（{res.status}）")
+    now = _utc_now()
+    if res.expires_at is not None and res.expires_at <= now:
+        raise HTTPException(409, f"核销码 {res.pickup_code} 已超过自提截止时间，无法核销")
+    if not confirm_offline_payment:
+        raise HTTPException(
+            409,
+            f"该单为线下预约自提单（未线上付款），应收 ¥{res.total_cents / 100:.2f}，请先核对现场收款并二次确认后再完成核销",
+        )
+    res.status = "picked_up"
+    res.picked_up_at = now
+    return {
+        "kind": "reservation",
+        "paid": False,
+        "offline_payment_confirmed": True,
+        "pickup_code": res.pickup_code,
+        "total_amount": f"{res.total_cents / 100:.2f}",
+        "payment_notice": "该单为线下预约自提单（未线上付款），已确认现场收款并完成交付",
+        "reservation": _serialize_reservation(res, db.get(PickupPoint, res.pickup_point_id), db.get(Product, res.product_id)),
+    }
+
+
+@router.post("/platform/pickup-reservations/{res_id}/verify")
+def platform_verify_pickup_reservation(
+    res_id: UUID,
+    db: Db,
+    _admin: Admin,
+    payload: PickupReservationVerifyIn | None = None,
+):
+    res = db.scalar(select(PickupReservation).where(PickupReservation.id == res_id).with_for_update())
+    if res is None:
+        raise HTTPException(404, "自提预约记录不存在")
+    confirmed = bool(payload.confirm_offline_payment) if payload is not None else False
+    _verify_offline_reservation_tx(db, res, confirm_offline_payment=confirmed)
+    db.commit()
+    db.refresh(res)
+    return _serialize_reservation(res, db.get(PickupPoint, res.pickup_point_id), db.get(Product, res.product_id))
+
+
+@router.post("/platform/pickup-preview-code")
+def platform_preview_pickup_by_code(payload: PickupCodePreviewIn, db: Db, _admin: Admin):
+    """Step 1 of platform pickup verification: inspect code without mutating status."""
+    from app.models.order import OrderItem
+
+    code = payload.pickup_code.upper()
+    now = _utc_now()
+    res = db.scalar(select(PickupReservation).where(PickupReservation.pickup_code == code))
+    if res is not None:
+        if res.status != "reserved":
+            raise HTTPException(409, f"核销码 {code} 当前状态不可核销（{res.status}）")
+        if res.expires_at is not None and res.expires_at <= now:
+            raise HTTPException(409, f"核销码 {code} 已超过自提截止时间，无法核销")
+        point = db.get(PickupPoint, res.pickup_point_id)
+        prod = db.get(Product, res.product_id)
+        amount_str = f"{res.total_cents / 100:.2f}"
+        return {
+            "kind": "reservation",
+            "reservation_id": str(res.id),
+            "pickup_code": res.pickup_code,
+            "status": res.status,
+            "is_paid_online": False,
+            "requires_offline_payment_confirm": True,
+            "pickup_point_name": point.name if point else "本地自提点",
+            "recipient_name": res.contact_name,
+            "recipient_phone": res.contact_phone,
+            "total_amount": amount_str,
+            "items_summary": f"{res.product_name_snapshot or (prod.name if prod else '预约商品')}×{res.quantity}",
+            "expires_at": res.expires_at.isoformat() if res.expires_at else None,
+            "payment_notice": f"该单为线下预约自提（未线上付款），请先现场收取 ¥{amount_str} 后再确认交付！",
+        }
+
+    order = db.scalar(select(ConsumerOrder).where(ConsumerOrder.pickup_code == code))
+    if order is None:
+        raise HTTPException(404, f"未找到自提核销码 {code} 对应的自提单或预约记录")
+    if order.status != "paid":
+        raise HTTPException(409, "该自提订单尚未完成付款，无法核销提货")
+    if order.pickup_verified_at is not None:
+        raise HTTPException(409, f"核销码 {code} 已完成提货核销，请勿重复核销")
+    children = db.scalars(select(MerchantOrder).where(MerchantOrder.consumer_order_id == order.id)).all()
+    child_ids = [c.id for c in children]
+    lines = db.scalars(select(OrderItem).where(OrderItem.merchant_order_id.in_(child_ids))).all() if child_ids else []
+    items_summary = "、".join(
+        f"{ln.product_name_snapshot}{f'（{ln.spec_label_snapshot}）' if ln.spec_label_snapshot else ''}×{ln.quantity}"
+        for ln in lines[:5]
+    )
+    if len(lines) > 5:
+        items_summary += f" 等 {len(lines)} 项"
+    return {
+        "kind": "order",
+        "order_id": str(order.id),
+        "pickup_code": order.pickup_code,
+        "status": order.status,
+        "is_paid_online": True,
+        "requires_offline_payment_confirm": False,
+        "pickup_point_name": order.pickup_point_name_snapshot or "本地自提点",
+        "recipient_name": order.recipient_name,
+        "recipient_phone": order.recipient_phone,
+        "total_amount": f"{order.total_amount:.2f}",
+        "items_summary": items_summary or "自提订单商品",
+        "payment_notice": "该单已完成线上实付，核对商品规格与数量后可直接交付。",
+    }
 
 
 @router.get("/platform/pickup-orders")
@@ -470,18 +589,17 @@ def platform_verify_pickup_by_code(payload: PickupCodeVerifyIn, db: Db, admin: A
     code = payload.pickup_code.upper()
     res = db.scalar(select(PickupReservation).where(PickupReservation.pickup_code == code).with_for_update())
     if res is not None:
-        if res.status != "reserved":
-            raise HTTPException(409, f"核销码 {code} 当前状态不可核销（{res.status}）")
-        res.status = "picked_up"
-        res.picked_up_at = _utc_now()
+        result = _verify_offline_reservation_tx(
+            db,
+            res,
+            confirm_offline_payment=payload.confirm_offline_payment,
+        )
         db.commit()
         db.refresh(res)
-        return {
-            "kind": "reservation",
-            "paid": False,
-            "payment_notice": "该单为线下预约自提单（未线上付款），请现场核对收款后再交付商品",
-            "reservation": _serialize_reservation(res, db.get(PickupPoint, res.pickup_point_id), db.get(Product, res.product_id)),
-        }
+        result["reservation"] = _serialize_reservation(
+            res, db.get(PickupPoint, res.pickup_point_id), db.get(Product, res.product_id)
+        )
+        return result
 
     order = db.scalar(select(ConsumerOrder).where(ConsumerOrder.pickup_code == code).with_for_update())
     if order is None:

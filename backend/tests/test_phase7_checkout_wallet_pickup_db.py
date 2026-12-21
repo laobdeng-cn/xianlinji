@@ -162,11 +162,21 @@ def _topup_wallet(client: TestClient, fx: dict, *, pay_cents: int, bonus_cents: 
         },
     )
     assert r_tier.status_code == 201, r_tier.text
-    r_topup = client.post(
-        "/api/v1/consumer/wallet/topup",
-        headers=fx["member_headers"],
-        json={"tier_id": r_tier.json()["id"]},
-    )
+    prev_topup = os.environ.get("WALLET_DEMO_TOPUP_ENABLED")
+    os.environ["WALLET_DEMO_TOPUP_ENABLED"] = "true"
+    get_settings.cache_clear()
+    try:
+        r_topup = client.post(
+            "/api/v1/consumer/wallet/topup",
+            headers=fx["member_headers"],
+            json={"tier_id": r_tier.json()["id"]},
+        )
+    finally:
+        if prev_topup is None:
+            os.environ.pop("WALLET_DEMO_TOPUP_ENABLED", None)
+        else:
+            os.environ["WALLET_DEMO_TOPUP_ENABLED"] = prev_topup
+        get_settings.cache_clear()
     assert r_topup.status_code == 201, r_topup.text
     return r_topup.json()
 

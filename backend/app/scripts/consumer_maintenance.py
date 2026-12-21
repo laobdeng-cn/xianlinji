@@ -150,6 +150,8 @@ def main() -> None:
         parser.error("--retention-days must be >= 1")
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    from app.core.config import enforce_production_safety
+    enforce_production_safety()
     while True:
         try:
             stats = run_once(

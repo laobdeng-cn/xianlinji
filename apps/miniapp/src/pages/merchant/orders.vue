@@ -179,7 +179,7 @@
               扫码核销自提
             </button>
             <button
-              v-else-if="ord.status === 'awaiting_fulfillment' && ord.delivery_slot && !ord.shipment_blocked"
+              v-else-if="canShipOrders && ord.status === 'awaiting_fulfillment' && ord.delivery_slot && !ord.shipment_blocked"
               class="act-btn primary"
               :disabled="busyId === ord.id"
               @tap="dispatchLocal(ord)"
@@ -187,7 +187,7 @@
               {{ busyId === ord.id ? '处理中…' : '开始本地配送' }}
             </button>
             <button
-              v-else-if="ord.status === 'awaiting_fulfillment' && !ord.shipment_blocked"
+              v-else-if="canShipOrders && ord.status === 'awaiting_fulfillment' && !ord.shipment_blocked"
               class="act-btn primary"
               :disabled="busyId === ord.id"
               @tap="openShipSheet(ord)"
@@ -338,6 +338,7 @@ const loading = ref(false)
 const loadingMore = ref(false)
 const busyId = ref('')
 const canReviewAfterSales = ref(false)
+const canShipOrders = ref(false)
 const orders = ref<MerchantOrderRow[]>([])
 const orderTotal = ref(0)
 const afterSales = ref<MerchantAfterSaleTicket[]>([])
@@ -412,6 +413,7 @@ async function load() {
     const ov = await fetchMerchantOverview().catch(() => null)
     if (ov) {
       canReviewAfterSales.value = Boolean(ov.capabilities?.review_after_sales ?? ov.role === 'owner')
+      canShipOrders.value = Boolean(ov.capabilities?.ship_orders ?? ov.role === 'owner')
     }
     if (activeStatus.value === 'after_sale_requested') {
       const res = await fetchMerchantAfterSales(PAGE_SIZE, 0, 'open')

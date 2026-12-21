@@ -202,11 +202,21 @@ def _topup_wallet(client: TestClient, fx: dict, *, pay_cents: int, bonus_cents: 
         },
     )
     assert r_tier.status_code == 201, r_tier.text
-    r_topup = client.post(
-        "/api/v1/consumer/wallet/topup",
-        headers=fx["consumer_headers"],
-        json={"tier_id": r_tier.json()["id"]},
-    )
+    prev_topup = os.environ.get("WALLET_DEMO_TOPUP_ENABLED")
+    os.environ["WALLET_DEMO_TOPUP_ENABLED"] = "true"
+    get_settings.cache_clear()
+    try:
+        r_topup = client.post(
+            "/api/v1/consumer/wallet/topup",
+            headers=fx["consumer_headers"],
+            json={"tier_id": r_tier.json()["id"]},
+        )
+    finally:
+        if prev_topup is None:
+            os.environ.pop("WALLET_DEMO_TOPUP_ENABLED", None)
+        else:
+            os.environ["WALLET_DEMO_TOPUP_ENABLED"] = prev_topup
+        get_settings.cache_clear()
     assert r_topup.status_code == 201, r_topup.text
     return r_topup.json()
 
@@ -405,7 +415,7 @@ def test_quick_update_product_tiered_pricing_stock_and_status():
     r_down = client.patch(
         f"/api/v1/merchant/products/{pid}/quick-update",
         headers=fx["merchant_a_headers"],
-        json={"price": "85.00", "stock_quantity": 6},
+        json={"price": "85.00", "stock_quantity": 6, "expected_stock_quantity": 10},
     )
     assert r_down.status_code == 200, r_down.text
     d1 = r_down.json()
@@ -524,8 +534,8 @@ def test_quick_update_multi_spec_syncs_parent_price_and_stock():
         headers=fx["merchant_a_headers"],
         json={
             "specs": [
-                {"spec_id": str(spec_a_id), "price": "55.00", "stock_quantity": 8},
-                {"spec_id": str(spec_b_id), "price": "48.00", "stock_quantity": 12},
+                {"spec_id": str(spec_a_id), "price": "55.00", "stock_quantity": 8, "expected_stock_quantity": 10},
+                {"spec_id": str(spec_b_id), "price": "48.00", "stock_quantity": 12, "expected_stock_quantity": 5},
             ]
         },
     )

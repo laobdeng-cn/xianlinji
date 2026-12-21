@@ -52,6 +52,40 @@ def authorized_order(db: Session, identity: MerchantIdentity, order_id: uuid.UUI
     return child
 
 
+def _mask_phone(phone: str | None) -> str:
+    raw = (phone or "").strip()
+    if len(raw) >= 7:
+        return f"{raw[:3]}****{raw[-4:]}"
+    if len(raw) >= 4:
+        return f"***{raw[-2:]}"
+    return "****"
+
+
+def _recipient_for_role(parent: ConsumerOrder | None, *, paid: bool, role: str) -> dict | None:
+    if not (paid and parent):
+        return None
+    if role == "owner":
+        return {
+            "name": parent.recipient_name,
+            "phone": parent.recipient_phone,
+            "address": " ".join(p for p in [parent.province, parent.city, parent.district, parent.address_detail] if p),
+            "buyer_note": parent.buyer_note,
+        }
+    if role == "verifier":
+        # Least-privilege: verifiers handle pickup handoff only; hide full residential address and mask phone.
+        return {
+            "name": parent.recipient_name,
+            "phone": _mask_phone(parent.recipient_phone),
+            "address": (
+                f"自提点：{parent.pickup_point_name_snapshot or '本地自提点'}"
+                if parent.fulfillment_mode == "pickup"
+                else "仅店主可见完整收货地址"
+            ),
+            "buyer_note": parent.buyer_note if parent.fulfillment_mode == "pickup" else None,
+        }
+    return None
+
+
 def detail(
     db: Session,
     row: MerchantOrder,
@@ -110,11 +144,7 @@ def detail(
              else ("wechat" if parent.wx_transaction_id else ("wallet" if (paid and parent.wallet_applied_cents > 0) else None)))
             if parent else None
         ),
-        "recipient": ({
-            "name": parent.recipient_name, "phone": parent.recipient_phone,
-            "address": " ".join([parent.province,parent.city,parent.district,parent.address_detail]),
-            "buyer_note": parent.buyer_note,
-        } if (paid and role in ("owner", "verifier")) else None),
+        "recipient": _recipient_for_role(parent, paid=paid, role=role),
         "items": [{"id": item.id, "product_id": item.product_id, "name": item.product_name_snapshot,
                    "image_url": product_image_map.get(item.product_id),
                    "quantity": item.quantity, "unit": item.unit_snapshot,
@@ -216,7 +246,7 @@ def order_after_sales(merchant_order_id: uuid.UUID, db: Db, auth: Auth,
 
 @router.post("/{merchant_order_id}/ship")
 def ship_order(merchant_order_id: uuid.UUID, payload: ShipmentIn, db: Db, auth: Auth):
-    require_merchant_roles(auth, "owner", "verifier")
+    require_merchant_roles(auth, "owner")
     visible = authorized_order(db, auth, merchant_order_id)
     reporting = get_settings().wechat_shipping_enabled
     provider = None

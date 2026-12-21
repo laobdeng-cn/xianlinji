@@ -19,9 +19,12 @@ x-backend-app: &backend-app
   env_file:
     - ${PROD_ENV_FILE:-./.env.prod}
   environment:
+    APP_ENV: "production"
     XIANLINJI_PREPROD_SIMULATED: "0"
     CONSUMER_DEV_AUTH_ENABLED: "false"
     WALLET_DEMO_TOPUP_ENABLED: "false"
+    SOCIAL_GIFT_ENABLED: "false"
+    SUBSCRIPTION_BOX_ENABLED: "false"
     POSTGRES_USER: ${POSTGRES_USER:-zironggonggeng}
     POSTGRES_DB: ${POSTGRES_DB:-zironggonggeng}
     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in infra/.env.prod}

@@ -226,7 +226,7 @@ def test_staff_invite_rbac_isolation_and_revocation():
     r_h_upd = client.post(
         f"/api/v1/merchant/products/{pid}/quick-update",
         headers=host_headers,
-        json={"stock_quantity": 15},
+        json={"stock_quantity": 15, "expected_stock_quantity": 20},
     )
     assert r_h_upd.status_code == 200, r_h_upd.text
     assert r_h_upd.json()["stock_quantity"] == 15

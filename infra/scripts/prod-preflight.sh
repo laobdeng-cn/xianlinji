@@ -109,7 +109,7 @@ else
 fi
 
 # 4. Production safety flags
-for flag in CONSUMER_DEV_AUTH_ENABLED WALLET_DEMO_TOPUP_ENABLED SOCIAL_GIFT_ENABLED AFFILIATE_MANUAL_PAYOUT_ENABLED AFFILIATE_SANDBOX_PAYOUT_ENABLED; do
+for flag in CONSUMER_DEV_AUTH_ENABLED WALLET_DEMO_TOPUP_ENABLED SOCIAL_GIFT_ENABLED SUBSCRIPTION_BOX_ENABLED AFFILIATE_MANUAL_PAYOUT_ENABLED AFFILIATE_SANDBOX_PAYOUT_ENABLED; do
   val=$(get_env "$flag" | tr '[:upper:]' '[:lower:]')
   if [[ "$val" == "true" || "$val" == "1" ]]; then
     fail "生产安全红线违规：${flag} 必须为 false（当前：${val}）"

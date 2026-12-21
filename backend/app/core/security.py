@@ -184,10 +184,11 @@ def merchant_role_capabilities(role: str) -> dict[str, bool]:
         "manage_products": is_owner or is_host,
         "manage_live": is_owner or is_host,
         "verify_pickup": is_owner or is_verifier,
-        "ship_orders": is_owner or is_verifier,
+        "ship_orders": is_owner,
         "view_orders": is_owner or is_verifier,
         "review_after_sales": is_owner,
-        "view_buyer_pii": is_owner or is_verifier,
+        "view_buyer_pii": is_owner,
+        "view_buyer_full_address": is_owner,
         "view_analytics": is_owner,
         "manage_staff": is_owner,
     }

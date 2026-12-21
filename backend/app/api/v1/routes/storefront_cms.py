@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.core import object_storage, product_images
 from app.core.cache import redis_client
-from app.core.config import get_settings
+from app.core.config import get_settings, is_wallet_demo_topup_allowed, production_safety_violations
 from app.core.security import get_current_platform_admin
 from app.db.session import engine, get_db
 from app.models.storefront_cms import StorefrontBanner, StorefrontConfig
@@ -107,7 +107,7 @@ def _public_feature_flags() -> dict:
     s = get_settings()
     return {
         "private_membership_gate_enabled": bool(s.private_membership_gate_enabled),
-        "wallet_topup_enabled": bool(s.wallet_demo_topup_enabled),
+        "wallet_topup_enabled": is_wallet_demo_topup_allowed(s),
         "social_gift_enabled": bool(s.social_gift_enabled),
         "subscription_box_enabled": bool(s.subscription_box_enabled),
     }
@@ -291,31 +291,26 @@ def platform_production_readiness(_admin: Admin):
                     s.consumer_dev_auth_enabled
                     or s.wallet_demo_topup_enabled
                     or s.social_gift_enabled
+                    or s.subscription_box_enabled
+                    or s.affiliate_manual_payout_enabled
+                    or s.affiliate_sandbox_payout_enabled
                     or os.environ.get("XIANLINJI_PREPROD_SIMULATED") == "1"
                 )
                 else "ready"
             ),
             "detail": (
-                "检测到未关闭的测试或演示开关："
-                + "、".join(
-                    label
-                    for flag, label in (
-                        (s.consumer_dev_auth_enabled, "CONSUMER_DEV_AUTH_ENABLED"),
-                        (s.wallet_demo_topup_enabled, "WALLET_DEMO_TOPUP_ENABLED"),
-                        (s.social_gift_enabled, "SOCIAL_GIFT_ENABLED"),
-                        (os.environ.get("XIANLINJI_PREPROD_SIMULATED") == "1", "XIANLINJI_PREPROD_SIMULATED"),
-                    )
-                    if flag
+                "检测到未关闭的测试/演练/未闭环开关："
+                + "；".join(
+                    v for v in production_safety_violations(s)
+                    if not v.startswith("PRIVATE_MEMBERSHIP_GATE_ENABLED")
                 )
-                if (
-                    s.consumer_dev_auth_enabled
-                    or s.wallet_demo_topup_enabled
-                    or s.social_gift_enabled
-                    or os.environ.get("XIANLINJI_PREPROD_SIMULATED") == "1"
+                if any(
+                    not v.startswith("PRIVATE_MEMBERSHIP_GATE_ENABLED")
+                    for v in production_safety_violations(s)
                 )
-                else "开发登录、演示充值、未接入实付的社交赠礼及预发布模拟开关均已安全关闭"
+                else "开发登录、演示充值、未接入实付的社交赠礼、周期购及预发布模拟开关均已安全关闭"
             ),
-            "action": "生产环境确保上述测试/演示环境变量全部关闭",
+            "action": "生产环境确保上述测试/演示/未闭环环境变量全部关闭",
         },
         {
             "key": "object_storage",

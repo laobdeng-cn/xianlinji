@@ -552,6 +552,22 @@ def delete_product_spec(product_id: uuid.UUID, spec_id: uuid.UUID, db: DbSession
     )
     if spec is None:
         raise HTTPException(status_code=404, detail="商品规格不存在")
+    from app.models.order import OrderItem
+    from app.models.phase5_p1 import RedemptionCard
+    from app.models.phase6_p2 import PickupReservation
+
+    has_order_ref = db.scalar(select(OrderItem.id).where(OrderItem.spec_id == spec.id).limit(1)) is not None
+    has_pickup_ref = db.scalar(
+        select(PickupReservation.id).where(PickupReservation.product_spec_id == spec.id).limit(1)
+    ) is not None
+    has_card_ref = db.scalar(
+        select(RedemptionCard.id).where(RedemptionCard.product_spec_id == spec.id).limit(1)
+    ) is not None
+    if has_order_ref or has_pickup_ref or has_card_ref:
+        raise HTTPException(
+            status_code=409,
+            detail="该规格存在关联订单、自提预约或提货卡记录，禁止物理删除，请改为停用规格",
+        )
     deleted_label = spec.label
     db.delete(spec)
     db.flush()
