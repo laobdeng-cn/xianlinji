@@ -203,10 +203,12 @@ def create_gift_order(payload: GiftCreateIn, db: Db, user: Consumer):
         spec_label = None
         unit = product.unit
 
+    gift_presale_reserved = 0
     if product.is_presale:
         if product.presale_limit and (product.presale_sold_count + payload.quantity) > product.presale_limit:
             raise HTTPException(409, "节气预售限量份数已满")
         product.presale_sold_count += payload.quantity
+        gift_presale_reserved = payload.quantity
 
     now = _utc_now()
     gift = GiftOrder(
@@ -220,6 +222,7 @@ def create_gift_order(payload: GiftCreateIn, db: Db, user: Consumer):
         spec_label=spec_label,
         unit=unit,
         quantity=payload.quantity,
+        presale_reserved_qty=gift_presale_reserved,
         unit_price_cents=unit_price_cents,
         total_cents=unit_price_cents * payload.quantity,
         blessing_text=payload.blessing_text,
@@ -375,8 +378,10 @@ def _restore_gift_inventory(db: Session, gift: GiftOrder) -> Product | None:
             _sync_parent_stock(db, product)
         else:
             product.stock_quantity += gift.quantity
-        if product.is_presale:
-            product.presale_sold_count = max(0, product.presale_sold_count - gift.quantity)
+        reserved_ps = int(gift.presale_reserved_qty or 0)
+        if reserved_ps > 0:
+            product.presale_sold_count = max(0, int(product.presale_sold_count or 0) - reserved_ps)
+            gift.presale_reserved_qty = 0
     return product
 
 

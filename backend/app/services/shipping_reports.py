@@ -51,15 +51,55 @@ def has_wechat_cash_payment(order: ConsumerOrder | None) -> bool:
     return total_cents > int(order.wallet_applied_cents or 0)
 
 
+def _is_paid_cash_missing_wx_tx(order: ConsumerOrder | None) -> bool:
+    """Paid order with positive cash payable (>0) but missing wx_transaction_id."""
+    if order is None or order.status != "paid" or order.wx_transaction_id:
+        return False
+    total_cents = int((order.total_amount * Decimal("100")).quantize(Decimal("1")))
+    return total_cents > int(order.wallet_applied_cents or 0)
+
+
 def enqueue_shipping_report(db: Session, parent: ConsumerOrder) -> None:
-    """Called in the shipment/refund transaction with the parent row already locked."""
+    """Called in the shipment/refund transaction with the parent row already locked.
+
+    - Pure-wallet zero-cash orders are never enqueued (not_applicable).
+    - Paid positive-cash orders missing wx_transaction_id idempotently create/update a
+      needs_review record with last_code='missing_wx_transaction_id' on first dispatch so
+      operators immediately see and remediate them rather than silently showing 'disabled'.
+    - Once wx_transaction_id is restored, re-calling enqueue re-queues the needs_review row
+      without duplicating it or re-reporting already-synced orders.
+    """
     if not get_settings().wechat_shipping_enabled:
+        return
+    if parent is None or parent.status != "paid" or _is_pure_zero_cash_paid(parent):
+        return
+    db.flush()
+    if not dispatched_children(db, parent.id):
+        return
+    existing = db.get(WechatShippingReport, parent.id)
+    if _is_paid_cash_missing_wx_tx(parent):
+        if existing is None:
+            db.add(
+                WechatShippingReport(
+                    order_id=parent.id,
+                    status="needs_review",
+                    last_code="missing_wx_transaction_id",
+                    available_at=utc_now(),
+                )
+            )
+        elif existing.status not in ("synced", "needs_review"):
+            existing.status = "needs_review"
+            existing.last_code = "missing_wx_transaction_id"
+            existing.available_at = utc_now()
         return
     if not has_wechat_cash_payment(parent):
         return
-    db.flush()
-    if db.get(WechatShippingReport, parent.id) is None and dispatched_children(db, parent.id):
+    if existing is None:
         db.add(WechatShippingReport(order_id=parent.id))
+    elif existing.status == "needs_review" and existing.last_code == "missing_wx_transaction_id":
+        existing.status = "queued"
+        existing.last_code = None
+        existing.available_at = utc_now()
 
 
 def dispatched_children(db: Session, order_id: UUID) -> list[MerchantOrder]:
@@ -90,6 +130,8 @@ def sync_view(db: Session, parent: ConsumerOrder | None) -> dict:
     report = db.get(WechatShippingReport, parent.id) if parent and parent.status == "paid" else None
     if report is not None:
         return {"status": report.status, "synced_at": report.synced_at}
+    if enabled and _is_paid_cash_missing_wx_tx(parent):
+        return {"status": "needs_review", "synced_at": None}
     return {"status": "waiting" if enabled and has_wechat_cash_payment(parent) else "disabled",
             "synced_at": None}
 

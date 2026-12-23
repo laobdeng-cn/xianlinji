@@ -1,5 +1,6 @@
 import { requestCatalog } from './api'
 import { isLoggedIn, request } from './consumer'
+import { buildCatalogQueryString, buildReservationQueryString } from './pickup-reserve-helpers'
 
 export interface PickupPointItem {
   id: string
@@ -18,6 +19,7 @@ export interface PickupPointItem {
 
 export interface PickupReservationItem {
   id: string
+  client_request_id?: string | null
   pickup_code: string
   pickup_point_id: string
   pickup_point_name: string
@@ -36,6 +38,7 @@ export interface PickupReservationItem {
   contact_phone: string
   note: string
   status: 'reserved' | 'picked_up' | 'cancelled' | 'expired'
+  stock_release_status?: 'not_needed' | 'released' | 'manual_review'
   picked_up_at: string | null
   created_at: string
 }
@@ -109,16 +112,17 @@ export function fetchPublicPickupPoints() {
 }
 
 export function fetchSimpleCatalogProducts(storeId?: string, offset = 0, limit = 100) {
-  const params = new URLSearchParams()
-  params.set('limit', String(Math.min(100, Math.max(1, limit))))
-  if (offset > 0) params.set('offset', String(offset))
-  if (storeId) params.set('store_id', storeId)
-  return requestCatalog<{ items: SimpleCatalogProduct[]; total?: number }>(`/api/v1/products?${params.toString()}`)
+  const qs = buildCatalogQueryString(storeId, offset, limit)
+  return requestCatalog<{ items: SimpleCatalogProduct[]; total?: number }>(`/api/v1/products?${qs}`)
 }
 
-export function fetchMyPickupReservations() {
+export function fetchMyPickupReservations(clientRequestId?: string) {
   if (!isLoggedIn()) return Promise.resolve({ items: [] as PickupReservationItem[] })
-  return request<{ items: PickupReservationItem[] }>('GET', '/api/v1/consumer/pickup-reservations')
+  const qs = buildReservationQueryString(clientRequestId)
+  return request<{ items: PickupReservationItem[] }>(
+    'GET',
+    qs ? `/api/v1/consumer/pickup-reservations?${qs}` : '/api/v1/consumer/pickup-reservations',
+  )
 }
 
 export function createPickupReservation(payload: {

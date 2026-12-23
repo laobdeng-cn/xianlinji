@@ -370,7 +370,7 @@ def test_r3_p0_03_ambiguous_legacy_reservations_never_clog_expiry_queue_and_reso
     # Platform admin can filter manual_review rows and mark one resolved
     client = TestClient(app)
     r_list = client.get(
-        "/api/v1/platform/pickup-reservations?stock_release_status=manual_review",
+        f"/api/v1/platform/pickup-reservations?stock_release_status=manual_review&q=ZT-A{fx['suffix'][:3].upper()}&limit=100",
         headers=fx["admin_h"],
     )
     assert r_list.status_code == 200, r_list.text

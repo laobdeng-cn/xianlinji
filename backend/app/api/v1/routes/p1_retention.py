@@ -698,6 +698,7 @@ def redeem_corporate_card(card_code: str, payload: RedeemCardIn, db: Db, user: C
         product.stock_quantity -= card.quantity
     if product.is_presale and product.presale_limit is not None:
         product.presale_sold_count = int(product.presale_sold_count or 0) + card.quantity
+        card.presale_reserved_qty = card.quantity
     db.add(
         InventoryMovement(
             product_id=product.id,

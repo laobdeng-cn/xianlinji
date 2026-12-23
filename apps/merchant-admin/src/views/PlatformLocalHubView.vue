@@ -219,7 +219,7 @@ async function loadReservations(resetOffset = false) {
   resLoading.value = true
   try {
     const isManualReview = resStatusFilter.value === 'manual_review'
-    const rvRes = await p2LocalApi.listPickupReservations({
+    let rvRes = await p2LocalApi.listPickupReservations({
       status: isManualReview || resStatusFilter.value === 'all' ? undefined : resStatusFilter.value,
       stock_release_status: isManualReview ? 'manual_review' : undefined,
       q: resKeyword.value.trim() || undefined,
@@ -227,6 +227,22 @@ async function loadReservations(resetOffset = false) {
       offset: resOffset.value,
     })
     if (seq !== resQuerySeq) return
+    if (resOffset.value > 0 && rvRes.items.length === 0 && rvRes.total > 0) {
+      const lastValidOffset = Math.floor((rvRes.total - 1) / RES_PAGE_SIZE) * RES_PAGE_SIZE
+      if (lastValidOffset !== resOffset.value) {
+        resOffset.value = lastValidOffset
+        rvRes = await p2LocalApi.listPickupReservations({
+          status: isManualReview || resStatusFilter.value === 'all' ? undefined : resStatusFilter.value,
+          stock_release_status: isManualReview ? 'manual_review' : undefined,
+          q: resKeyword.value.trim() || undefined,
+          limit: RES_PAGE_SIZE,
+          offset: resOffset.value,
+        })
+        if (seq !== resQuerySeq) return
+      }
+    } else if (rvRes.total === 0 && resOffset.value > 0) {
+      resOffset.value = 0
+    }
     reservations.value = rvRes.items
     resTotal.value = rvRes.total
     resManualReviewCount.value = rvRes.manual_review_count
@@ -331,9 +347,25 @@ async function loadAll() {
       p2LocalApi.listProducts().catch(() => ({ items: [] as Product[], total: 0, limit: 100, offset: 0 })),
     ])
     pickupPoints.value = ptRes.items
-    reservations.value = rvRes.items
-    resTotal.value = rvRes.total
-    resManualReviewCount.value = rvRes.manual_review_count
+    let effectiveRvRes = rvRes
+    if (resOffset.value > 0 && effectiveRvRes.items.length === 0 && effectiveRvRes.total > 0) {
+      const lastValidOffset = Math.floor((effectiveRvRes.total - 1) / RES_PAGE_SIZE) * RES_PAGE_SIZE
+      if (lastValidOffset !== resOffset.value) {
+        resOffset.value = lastValidOffset
+        effectiveRvRes = await p2LocalApi.listPickupReservations({
+          status: isManualReview || resStatusFilter.value === 'all' ? undefined : resStatusFilter.value,
+          stock_release_status: isManualReview ? 'manual_review' : undefined,
+          q: resKeyword.value.trim() || undefined,
+          limit: RES_PAGE_SIZE,
+          offset: resOffset.value,
+        })
+      }
+    } else if (effectiveRvRes.total === 0 && resOffset.value > 0) {
+      resOffset.value = 0
+    }
+    reservations.value = effectiveRvRes.items
+    resTotal.value = effectiveRvRes.total
+    resManualReviewCount.value = effectiveRvRes.manual_review_count
     pickupOrders.value = poRes.items
     inquiries.value = inqRes.items
     referralOverview.value = refRes
@@ -785,11 +817,6 @@ onMounted(loadAll)
             </tbody>
           </table>
         </div>
-        <div v-if="resTotal > RES_PAGE_SIZE" class="row-actions" style="justify-content: flex-end; margin-top: 12px;">
-          <button type="button" class="btn-link" :disabled="resLoading || resOffset === 0" @click="goResPage(-1)">上一页</button>
-          <span class="muted">第 {{ resPage }} / {{ resTotalPages }} 页（共 {{ resTotal }} 条）</span>
-          <button type="button" class="btn-link" :disabled="resLoading || resOffset + RES_PAGE_SIZE >= resTotal" @click="goResPage(1)">下一页</button>
-        </div>
       </section>
 
       <section class="panel">
@@ -881,11 +908,6 @@ onMounted(loadAll)
               </tr>
             </tbody>
           </table>
-        </div>
-        <div v-if="resTotal > RES_PAGE_SIZE" class="row-actions" style="justify-content: flex-end; margin-top: 12px;">
-          <button type="button" class="btn-link" :disabled="resLoading || resOffset === 0" @click="goResPage(-1)">上一页</button>
-          <span class="muted">第 {{ resPage }} / {{ resTotalPages }} 页（共 {{ resTotal }} 条）</span>
-          <button type="button" class="btn-link" :disabled="resLoading || resOffset + RES_PAGE_SIZE >= resTotal" @click="goResPage(1)">下一页</button>
         </div>
       </section>
 
@@ -1070,11 +1092,6 @@ onMounted(loadAll)
             </tbody>
           </table>
         </div>
-        <div v-if="resTotal > RES_PAGE_SIZE" class="row-actions" style="justify-content: flex-end; margin-top: 12px;">
-          <button type="button" class="btn-link" :disabled="resLoading || resOffset === 0" @click="goResPage(-1)">上一页</button>
-          <span class="muted">第 {{ resPage }} / {{ resTotalPages }} 页（共 {{ resTotal }} 条）</span>
-          <button type="button" class="btn-link" :disabled="resLoading || resOffset + RES_PAGE_SIZE >= resTotal" @click="goResPage(1)">下一页</button>
-        </div>
       </section>
     </template>
 
@@ -1132,11 +1149,6 @@ onMounted(loadAll)
               </tr>
             </tbody>
           </table>
-        </div>
-        <div v-if="resTotal > RES_PAGE_SIZE" class="row-actions" style="justify-content: flex-end; margin-top: 12px;">
-          <button type="button" class="btn-link" :disabled="resLoading || resOffset === 0" @click="goResPage(-1)">上一页</button>
-          <span class="muted">第 {{ resPage }} / {{ resTotalPages }} 页（共 {{ resTotal }} 条）</span>
-          <button type="button" class="btn-link" :disabled="resLoading || resOffset + RES_PAGE_SIZE >= resTotal" @click="goResPage(1)">下一页</button>
         </div>
       </section>
     </template>

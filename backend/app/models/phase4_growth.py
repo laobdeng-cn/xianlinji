@@ -59,6 +59,7 @@ class GiftOrder(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     spec_label: Mapped[str | None] = mapped_column(String(80), nullable=True)
     unit: Mapped[str] = mapped_column(String(32), nullable=False)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    presale_reserved_qty: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     unit_price_cents: Mapped[int] = mapped_column(Integer, nullable=False)
     total_cents: Mapped[int] = mapped_column(Integer, nullable=False)
     blessing_text: Mapped[str] = mapped_column(String(200), nullable=False, server_default=text("'山野好味，与君同享'"))

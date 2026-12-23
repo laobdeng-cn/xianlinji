@@ -136,6 +136,7 @@ class RedemptionCard(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     product_name: Mapped[str] = mapped_column(String(150), nullable=False)
     spec_label: Mapped[str | None] = mapped_column(String(80), nullable=True)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    presale_reserved_qty: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     status: Mapped[str] = mapped_column(String(24), nullable=False, server_default=text("'unused'"))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     redeemed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(

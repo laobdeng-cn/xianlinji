@@ -186,24 +186,26 @@ def test_r4_p1_04_platform_reservations_server_side_filter_and_pagination_beyond
 
     client = TestClient(app)
 
-    # Server-side stock_release_status=manual_review finds earliest record despite 105 newer rows
+    # Server-side stock_release_status=manual_review + q finds earliest record despite 105 newer rows
     r_mr = client.get(
-        "/api/v1/platform/pickup-reservations?stock_release_status=manual_review&limit=20&offset=0",
+        f"/api/v1/platform/pickup-reservations?stock_release_status=manual_review&q={earliest_code}&limit=20&offset=0",
         headers=fx["admin_h"],
     )
     assert r_mr.status_code == 200, r_mr.text
     body = r_mr.json()
     assert body["manual_review_count"] >= 1
-    assert body["total"] >= 1
+    assert body["total"] == 1
     assert any(it["pickup_code"] == earliest_code for it in body["items"])
 
-    # Server-side pagination reaches past the first 100 rows cleanly
+    # Real server-side pagination reaches past the first 100 rows cleanly with non-zero offset=100
     r_p3 = client.get(
-        f"/api/v1/platform/pickup-reservations?q={earliest_code}&limit=20&offset=0",
+        f"/api/v1/platform/pickup-reservations?q=十一轮&limit=50&offset=100",
         headers=fx["admin_h"],
     )
-    assert r_p3.status_code == 200 and r_p3.json()["total"] == 1
-    assert r_p3.json()["items"][0]["pickup_code"] == earliest_code
+    assert r_p3.status_code == 200
+    assert r_p3.json()["total"] >= 106
+    assert len(r_p3.json()["items"]) >= 6
+    assert any(it["pickup_code"] == earliest_code for it in r_p3.json()["items"])
 
 
 def test_p0_02_legacy_no_spec_order_close_on_multi_spec_product_emits_audit_movement():

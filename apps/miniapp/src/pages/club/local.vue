@@ -167,8 +167,20 @@
             <text class="field-label">备注（选填）</text>
             <input v-model="reserveForm.note" class="field-input" placeholder="如 下班 18:30 左右顺路自提" />
           </view>
-          <button class="primary-btn" :disabled="busy || loadingStoreProducts || !!storeProductsError || !pointProducts.length" @tap="submitReservation">
-            {{ busy ? '提交中…' : storeProductsError ? '商品加载失败，请先重试' : !pointProducts.length && !loadingStoreProducts ? '该门店暂无可预约商品' : '确认预约并生成自提码' }}
+          <button class="primary-btn" :disabled="busy || loadingStoreProducts || !!storeProductsError || !pointProducts.length || !canSubmitReservation" @tap="submitReservation">
+            {{
+              busy
+                ? '提交中…'
+                : storeProductsError
+                  ? '商品加载失败，请先重试'
+                  : !pointProducts.length && !loadingStoreProducts
+                    ? '该门店暂无可预约商品'
+                    : allLoadedProductsSoldOut
+                      ? '当前已加载商品均已售罄'
+                      : !canSubmitReservation
+                        ? '请先选择有库存商品及规格'
+                        : '确认预约并生成自提码'
+            }}
           </button>
         </view>
       </template>
@@ -376,7 +388,19 @@
 <script setup lang="ts">
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import { computed, reactive, ref } from 'vue'
-import { isLoggedIn } from '../../services/consumer'
+import { isLoggedIn, token } from '../../services/consumer'
+import {
+  cancelReservationNotice,
+  clearPendingRequestByIntent,
+  deriveUserScopeFromToken,
+  getOrCreatePendingRequestId,
+  hasSellableStock,
+  hashReserveIntent,
+  LEGACY_PENDING_RESERVE_KEY,
+  listPendingEntriesForPoint,
+  pickSellableProductAndSpec,
+  type StorageAdapter,
+} from '../../services/pickup-reserve-helpers'
 import {
   cancelPickupReservation,
   createGroupInquiry,
@@ -465,32 +489,35 @@ function formatDeadline(iso: string) {
   return new Date(ts + 8 * 3600 * 1000).toISOString().slice(0, 16).replace('T', ' ')
 }
 
-const PENDING_RESERVE_STORAGE_KEY = 'zrgg:pending-pickup-reserve:v1'
-interface PendingReserveRecord {
-  intentSig: string
-  requestId: string
-  pointId: string
-}
-
-function readPendingReserve(): PendingReserveRecord | null {
-  try {
-    const raw = uni.getStorageSync(PENDING_RESERVE_STORAGE_KEY)
-    if (raw && typeof raw === 'object' && typeof raw.intentSig === 'string' && typeof raw.requestId === 'string') {
-      return raw as PendingReserveRecord
+const uniStorage: StorageAdapter = {
+  get(key: string) {
+    try {
+      return uni.getStorageSync(key)
+    } catch {
+      return null
     }
-  } catch {
-    // ignore storage failures
-  }
-  return null
+  },
+  set(key: string, value: unknown) {
+    try {
+      uni.setStorageSync(key, value)
+    } catch {
+      // ignore storage failures
+    }
+  },
+  remove(key: string) {
+    try {
+      uni.removeStorageSync(key)
+    } catch {
+      // ignore storage failures
+    }
+  },
 }
 
-function savePendingReserve(rec: PendingReserveRecord | null) {
-  try {
-    if (rec) uni.setStorageSync(PENDING_RESERVE_STORAGE_KEY, rec)
-    else uni.removeStorageSync(PENDING_RESERVE_STORAGE_KEY)
-  } catch {
-    // ignore storage failures
-  }
+// Clear legacy v1 single-slot key if present to ensure no plaintext phone/note lingers in storage.
+uniStorage.remove(LEGACY_PENDING_RESERVE_KEY)
+
+function currentUserScope(): string {
+  return deriveUserScopeFromToken(token())
 }
 
 const storeProducts = ref<SimpleCatalogProduct[]>([])
@@ -515,6 +542,20 @@ const activeReserveSpecs = computed(() =>
   (selectedReserveProduct.value?.specs || []).filter(s => s.is_active),
 )
 
+const allLoadedProductsSoldOut = computed(() =>
+  pointProducts.value.length > 0 && pointProducts.value.every(p => !hasSellableStock(p)),
+)
+
+const canSubmitReservation = computed(() => {
+  const prod = selectedReserveProduct.value
+  if (!prod || !hasSellableStock(prod)) return false
+  if (activeReserveSpecs.value.length > 0) {
+    const sp = activeReserveSpecs.value.find(s => s.id === reserveForm.product_spec_id)
+    return !!sp && sp.stock_quantity > 0
+  }
+  return prod.stock_quantity > 0
+})
+
 const reserveEstimateYuan = computed(() => {
   const qty = Math.max(1, Number(reserveForm.quantity) || 1)
   const sp = activeReserveSpecs.value.find(s => s.id === reserveForm.product_spec_id)
@@ -523,13 +564,16 @@ const reserveEstimateYuan = computed(() => {
 })
 
 function selectReserveProduct(prod: SimpleCatalogProduct) {
+  if (!hasSellableStock(prod)) return
   reserveForm.product_id = prod.id
   const active = (prod.specs || []).filter(s => s.is_active)
-  const firstAvail = active.find(s => s.stock_quantity > 0) || active[0]
+  const firstAvail = active.find(s => s.stock_quantity > 0)
   reserveForm.product_spec_id = firstAvail ? firstAvail.id : ''
 }
 
 function selectReserveSpec(specId: string) {
+  const sp = activeReserveSpecs.value.find(s => s.id === specId)
+  if (!sp || sp.stock_quantity <= 0) return
   reserveForm.product_spec_id = specId
 }
 
@@ -608,9 +652,36 @@ async function fetchStoreProductsPage(pt: PickupPointItem, append = false) {
   } finally {
     if (seq === storeProductsSeq) loadingStoreProducts.value = false
   }
-  if (!append && !reserveForm.product_id) {
-    const firstAvail = pointProducts.value.find(p => p.stock_quantity > 0) || pointProducts.value[0]
-    if (firstAvail) selectReserveProduct(firstAvail)
+  // Always recompute selection across all loaded products (including newly appended pages)
+  // and NEVER auto-select a sold-out product or spec.
+  const picked = pickSellableProductAndSpec(
+    pointProducts.value,
+    reserveForm.product_id,
+    reserveForm.product_spec_id,
+  )
+  reserveForm.product_id = picked.productId
+  reserveForm.product_spec_id = picked.specId
+}
+
+async function reconcilePendingPointReservations(pt: PickupPointItem) {
+  const scope = currentUserScope()
+  if (!scope) return
+  const entries = listPendingEntriesForPoint(uniStorage, scope, pt.id)
+  if (!entries.length) return
+  let anyMatched = false
+  for (const entry of entries.slice(0, 5)) {
+    try {
+      const check = await fetchMyPickupReservations(entry.requestId)
+      if ((check.items || []).some(item => item.client_request_id === entry.requestId)) {
+        clearPendingRequestByIntent(uniStorage, scope, entry.intentHash)
+        anyMatched = true
+      }
+    } catch {
+      // ignore network failure during passive reconciliation
+    }
+  }
+  if (anyMatched) {
+    void fetchMyPickupReservations().then(r => { reservations.value = r.items || [] }).catch(() => {})
   }
 }
 
@@ -626,11 +697,7 @@ async function openReserveModal(pt: PickupPointItem) {
     reserveForm.product_id = ''
     reserveForm.product_spec_id = ''
   }
-  // If an earlier submission had an unknown network outcome, refresh reservations first to inspect server state.
-  const pending = readPendingReserve()
-  if (pending && pending.pointId === pt.id) {
-    void fetchMyPickupReservations().then(r => { reservations.value = r.items || [] }).catch(() => {})
-  }
+  void reconcilePendingPointReservations(pt)
   await fetchStoreProductsPage(pt, false)
 }
 
@@ -644,23 +711,24 @@ function loadMoreStoreProducts() {
   }
 }
 
-function buildReserveIntentSig(pointId: string, qty: number): string {
-  return JSON.stringify([
+function currentReserveIntentHash(pointId: string, qty: number): string {
+  return hashReserveIntent({
     pointId,
-    reserveForm.product_id,
-    reserveForm.product_spec_id || '',
-    qty,
-    reserveForm.pickup_date.trim(),
-    reserveForm.contact_name.trim(),
-    reserveForm.contact_phone.trim(),
-    reserveForm.note.trim(),
-  ])
+    productId: reserveForm.product_id,
+    productSpecId: reserveForm.product_spec_id || '',
+    quantity: qty,
+    pickupDate: reserveForm.pickup_date.trim(),
+    contactName: reserveForm.contact_name.trim(),
+    contactPhone: reserveForm.contact_phone.trim(),
+    note: reserveForm.note.trim(),
+  })
 }
 
 async function submitReservation() {
   if (!reservePoint.value) return
-  if (!reserveForm.product_id) {
-    uni.showToast({ title: '请选择自提商品', icon: 'none' })
+  const pointId = reservePoint.value.id
+  if (!reserveForm.product_id || !canSubmitReservation.value) {
+    uni.showToast({ title: allLoadedProductsSoldOut.value ? '当前商品均已售罄' : '请选择有库存的自提商品', icon: 'none' })
     return
   }
   if (activeReserveSpecs.value.length > 0 && !reserveForm.product_spec_id) {
@@ -672,32 +740,48 @@ async function submitReservation() {
     return
   }
   const qty = Math.max(1, Number(reserveForm.quantity) || 1)
-  const intentSig = buildReserveIntentSig(reservePoint.value.id, qty)
-  const pending = readPendingReserve()
-  if (pending && pending.intentSig === intentSig) {
-    reserveForm.client_request_id = pending.requestId
-  } else {
-    resetReserveRequestId()
-    savePendingReserve({
-      intentSig,
-      requestId: reserveForm.client_request_id,
-      pointId: reservePoint.value.id,
-    })
-  }
+  const scope = currentUserScope()
+  const intentHash = currentReserveIntentHash(pointId, qty)
+  const { requestId, reused } = getOrCreatePendingRequestId(
+    uniStorage,
+    scope,
+    intentHash,
+    pointId,
+    makeClientUuid,
+  )
+  reserveForm.client_request_id = requestId
   busy.value = true
   try {
+    if (reused) {
+      // Check exact request_id on the server first before re-posting to confirm whether an earlier timed-out attempt succeeded.
+      try {
+        const found = await fetchMyPickupReservations(requestId)
+        const existing = (found.items || []).find(item => item.client_request_id === requestId)
+        if (existing) {
+          clearPendingRequestByIntent(uniStorage, scope, intentHash)
+          uni.showToast({ title: `预约已确认！自提码 ${existing.pickup_code}`, icon: 'success' })
+          reservePoint.value = null
+          reserveForm.note = ''
+          resetReserveRequestId()
+          await loadAll()
+          return
+        }
+      } catch {
+        // Proceed with idempotent POST using the same client_request_id
+      }
+    }
     const created = await createPickupReservation({
-      pickup_point_id: reservePoint.value.id,
+      pickup_point_id: pointId,
       product_id: reserveForm.product_id,
       product_spec_id: reserveForm.product_spec_id || undefined,
-      client_request_id: reserveForm.client_request_id,
+      client_request_id: requestId,
       quantity: qty,
       pickup_date: reserveForm.pickup_date.trim() || undefined,
       contact_name: reserveForm.contact_name.trim(),
       contact_phone: reserveForm.contact_phone.trim(),
       note: reserveForm.note.trim(),
     })
-    savePendingReserve(null)
+    clearPendingRequestByIntent(uniStorage, scope, intentHash)
     uni.showToast({ title: `预约成功！自提码 ${created.pickup_code}`, icon: 'success' })
     reservePoint.value = null
     reserveForm.note = ''
@@ -706,8 +790,8 @@ async function submitReservation() {
   } catch (e) {
     const status = (e as { status?: number })?.status
     if (status && status >= 400 && status < 500) {
-      // Deterministic client/business rejection: reservation was not created, safe to clear pending lock.
-      savePendingReserve(null)
+      // Deterministic rejection: clear ONLY this intent's pending entry so other pending intents stay intact.
+      clearPendingRequestByIntent(uniStorage, scope, intentHash)
     }
     uni.showToast({ title: errMsg(e), icon: 'none' })
   } finally {
@@ -718,8 +802,8 @@ async function submitReservation() {
 async function onCancelReservation(res: PickupReservationItem) {
   busy.value = true
   try {
-    await cancelPickupReservation(res.id)
-    uni.showToast({ title: '已取消预约并释放库存', icon: 'success' })
+    const updated = await cancelPickupReservation(res.id)
+    uni.showToast({ title: cancelReservationNotice(updated?.stock_release_status), icon: 'none', duration: 2400 })
     await loadAll()
   } catch (e) {
     uni.showToast({ title: errMsg(e), icon: 'none' })
@@ -766,12 +850,14 @@ async function loadAll() {
   signedIn.value = isLoggedIn()
   loading.value = true
   try {
+    const safe = <T>(fn: () => Promise<T>, fallback: T): Promise<T> =>
+      Promise.resolve().then(fn).catch(() => fallback)
     const [pts, prods, resList, inqList, refSum] = await Promise.all([
-      fetchPublicPickupPoints().catch(() => ({ items: [] })),
-      fetchSimpleCatalogProducts().catch(() => ({ items: [] })),
-      fetchMyPickupReservations().catch(() => ({ items: [] })),
-      fetchMyGroupInquiries().catch(() => ({ items: [] })),
-      fetchReferralSummary().catch(() => null),
+      safe(() => fetchPublicPickupPoints(), { items: [] }),
+      safe(() => fetchSimpleCatalogProducts(), { items: [] }),
+      safe(() => fetchMyPickupReservations(), { items: [] }),
+      safe(() => fetchMyGroupInquiries(), { items: [] }),
+      safe(() => fetchReferralSummary(), null),
     ])
     points.value = pts.items || []
     products.value = prods.items || []

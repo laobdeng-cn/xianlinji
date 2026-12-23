@@ -10,7 +10,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.v1.routes.p1_retention import _generate_card_code, _serialize_card
@@ -93,18 +93,22 @@ def _serialize_reservation(
     res: PickupReservation,
     point: PickupPoint | None = None,
     product: Product | None = None,
+    *,
+    now: datetime | None = None,
 ) -> dict:
     cover = None
     if product is not None:
         urls = product.image_urls
         cover = urls[0] if urls else product.image_url
+    current = now if now is not None else _utc_now()
     effective_status = (
         "expired"
-        if (res.status == "reserved" and res.expires_at is not None and res.expires_at <= _utc_now())
+        if (res.status == "reserved" and res.expires_at is not None and res.expires_at <= current)
         else res.status
     )
     return {
         "id": str(res.id),
+        "client_request_id": str(res.client_request_id) if res.client_request_id else None,
         "pickup_code": res.pickup_code,
         "pickup_point_id": str(res.pickup_point_id),
         "pickup_point_name": point.name if point else "本地自提点",
@@ -316,19 +320,25 @@ def list_public_pickup_points(db: Db, response: Response):
 
 
 @router.get("/consumer/pickup-reservations")
-def list_my_pickup_reservations(db: Db, user: Consumer, response: Response):
+def list_my_pickup_reservations(
+    db: Db,
+    user: Consumer,
+    response: Response,
+    client_request_id: UUID | None = Query(default=None),
+):
     response.headers["Cache-Control"] = "no-store"
+    now = _utc_now()
+    stmt = select(PickupReservation).where(PickupReservation.user_id == user.id)
+    if client_request_id is not None:
+        stmt = stmt.where(PickupReservation.client_request_id == client_request_id)
     rows = db.scalars(
-        select(PickupReservation)
-        .where(PickupReservation.user_id == user.id)
-        .order_by(PickupReservation.created_at.desc())
-        .limit(30)
+        stmt.order_by(PickupReservation.created_at.desc(), PickupReservation.id.desc()).limit(30)
     ).all()
     point_ids = {r.pickup_point_id for r in rows}
     prod_ids = {r.product_id for r in rows}
     points = {p.id: p for p in db.scalars(select(PickupPoint).where(PickupPoint.id.in_(point_ids))).all()} if point_ids else {}
     prods = {p.id: p for p in db.scalars(select(Product).where(Product.id.in_(prod_ids))).all()} if prod_ids else {}
-    return {"items": [_serialize_reservation(r, points.get(r.pickup_point_id), prods.get(r.product_id)) for r in rows]}
+    return {"items": [_serialize_reservation(r, points.get(r.pickup_point_id), prods.get(r.product_id), now=now) for r in rows]}
 
 
 @router.post("/consumer/pickup-reservations", status_code=201)
@@ -523,8 +533,32 @@ def platform_list_pickup_reservations(
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ):
+    # Use ONE shared timestamp & effective-status expression across SQL filtering, total count,
+    # and serialization so overdue-but-unexpired rows never appear under 'reserved' or vanish from 'expired'.
+    now = _utc_now()
     filters = []
-    if status in ("reserved", "picked_up", "cancelled", "expired"):
+    if status == "expired":
+        filters.append(
+            or_(
+                PickupReservation.status == "expired",
+                and_(
+                    PickupReservation.status == "reserved",
+                    PickupReservation.expires_at.is_not(None),
+                    PickupReservation.expires_at <= now,
+                ),
+            )
+        )
+    elif status == "reserved":
+        filters.append(
+            and_(
+                PickupReservation.status == "reserved",
+                or_(
+                    PickupReservation.expires_at.is_(None),
+                    PickupReservation.expires_at > now,
+                ),
+            )
+        )
+    elif status in ("picked_up", "cancelled"):
         filters.append(PickupReservation.status == status)
     if stock_release_status in ("not_needed", "released", "manual_review"):
         filters.append(PickupReservation.stock_release_status == stock_release_status)
@@ -555,7 +589,7 @@ def platform_list_pickup_reservations(
     points = {p.id: p for p in db.scalars(select(PickupPoint).where(PickupPoint.id.in_(point_ids))).all()} if point_ids else {}
     prods = {p.id: p for p in db.scalars(select(Product).where(Product.id.in_(prod_ids))).all()} if prod_ids else {}
     return {
-        "items": [_serialize_reservation(r, points.get(r.pickup_point_id), prods.get(r.product_id)) for r in rows],
+        "items": [_serialize_reservation(r, points.get(r.pickup_point_id), prods.get(r.product_id), now=now) for r in rows],
         "total": int(total),
         "manual_review_count": int(manual_review_count),
         "limit": limit,
