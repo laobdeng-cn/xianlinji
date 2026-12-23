@@ -1,5 +1,6 @@
 /**
  * Pure, zero-runtime-dependency helpers for pickup reservation idempotency,
+ * confirmed-lookup locking (preventing silent UUID rotation after reconcile),
  * WeChat-safe query string encoding (no URLSearchParams), and sellable catalog selection.
  */
 
@@ -14,10 +15,20 @@ export interface ReserveIntentInput {
   note: string
 }
 
+export interface ConfirmedReservationBrief {
+  id: string
+  pickupCode: string
+  status: 'reserved' | 'picked_up' | 'cancelled' | 'expired' | string
+  productName: string
+  quantity: number
+  pickupDate: string
+}
+
 export interface PendingReserveEntry {
   requestId: string
   pointId: string
   createdAt: number
+  confirmed?: ConfirmedReservationBrief | null
 }
 
 export interface StorageAdapter {
@@ -135,6 +146,20 @@ export function hashReserveIntent(input: ReserveIntentInput): string {
 
 type PendingReserveMap = Record<string, Record<string, PendingReserveEntry>>
 
+function sanitizeConfirmed(raw: unknown): ConfirmedReservationBrief | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Partial<ConfirmedReservationBrief>
+  if (typeof r.id !== 'string' || typeof r.pickupCode !== 'string' || !r.pickupCode) return null
+  return {
+    id: r.id,
+    pickupCode: r.pickupCode,
+    status: typeof r.status === 'string' ? r.status : 'reserved',
+    productName: typeof r.productName === 'string' ? r.productName : '',
+    quantity: typeof r.quantity === 'number' && Number.isFinite(r.quantity) ? r.quantity : 1,
+    pickupDate: typeof r.pickupDate === 'string' ? r.pickupDate : '',
+  }
+}
+
 function readPendingMap(storage: StorageAdapter, nowMs: number): PendingReserveMap {
   try {
     const raw = storage.get(PENDING_RESERVE_MAP_KEY)
@@ -154,10 +179,12 @@ function readPendingMap(storage: StorageAdapter, nowMs: number): PendingReserveM
           Number.isFinite(rec.createdAt) &&
           nowMs - rec.createdAt <= PENDING_RESERVE_TTL_MS
         ) {
+          const confirmed = sanitizeConfirmed(rec.confirmed)
           validBucket[hashKey] = {
             requestId: rec.requestId,
             pointId: rec.pointId,
             createdAt: rec.createdAt,
+            ...(confirmed ? { confirmed } : {}),
           }
         }
       }
@@ -183,33 +210,76 @@ function writePendingMap(storage: StorageAdapter, map: PendingReserveMap): void 
   }
 }
 
+export function getPendingEntryForIntent(
+  storage: StorageAdapter,
+  userScope: string,
+  intentHash: string,
+  nowMs = Date.now(),
+): PendingReserveEntry | null {
+  if (!userScope || !intentHash) return null
+  const map = readPendingMap(storage, nowMs)
+  return map[userScope]?.[intentHash] || null
+}
+
 export function getPendingRequestIdForIntent(
   storage: StorageAdapter,
   userScope: string,
   intentHash: string,
   nowMs = Date.now(),
 ): string | null {
-  if (!userScope || !intentHash) return null
-  const map = readPendingMap(storage, nowMs)
-  return map[userScope]?.[intentHash]?.requestId || null
+  return getPendingEntryForIntent(storage, userScope, intentHash, nowMs)?.requestId || null
 }
 
-export function getOrCreatePendingRequestId(
+export function markPendingEntryConfirmed(
+  storage: StorageAdapter,
+  userScope: string,
+  intentHash: string,
+  confirmed: ConfirmedReservationBrief,
+  nowMs = Date.now(),
+): void {
+  if (!userScope || !intentHash) return
+  const map = readPendingMap(storage, nowMs)
+  const entry = map[userScope]?.[intentHash]
+  if (!entry) return
+  entry.confirmed = sanitizeConfirmed(confirmed)
+  writePendingMap(storage, map)
+}
+
+export type ReserveSubmitResolution =
+  | { kind: 'already_confirmed'; requestId: string; confirmed: ConfirmedReservationBrief }
+  | { kind: 'proceed'; requestId: string; reused: boolean }
+
+/**
+ * Resolve what submitting a given intent should do:
+ * - If this intent already matched an existing server reservation (e.g. from reconcile after a lost response)
+ *   and the user has NOT explicitly asked to book another one, BLOCK creating a new UUID and return
+ *   'already_confirmed' so the UI displays the original reservation & status.
+ * - If an unresolved pending requestId exists for this intent, REUSE that exact requestId.
+ * - Otherwise allocate & persist a fresh requestId under (userScope, intentHash) without touching other intents.
+ */
+export function resolveSubmitReservationAction(
   storage: StorageAdapter,
   userScope: string,
   intentHash: string,
   pointId: string,
   uuidFactory: () => string,
   nowMs = Date.now(),
-): { requestId: string; reused: boolean } {
+): ReserveSubmitResolution {
   if (!userScope) {
-    return { requestId: uuidFactory(), reused: false }
+    return { kind: 'proceed', requestId: uuidFactory(), reused: false }
   }
   const map = readPendingMap(storage, nowMs)
   const bucket = map[userScope] || {}
   const existing = bucket[intentHash]
+  if (existing && existing.confirmed) {
+    return {
+      kind: 'already_confirmed',
+      requestId: existing.requestId,
+      confirmed: existing.confirmed,
+    }
+  }
   if (existing && existing.requestId) {
-    return { requestId: existing.requestId, reused: true }
+    return { kind: 'proceed', requestId: existing.requestId, reused: true }
   }
   const requestId = uuidFactory()
   bucket[intentHash] = { requestId, pointId, createdAt: nowMs }
@@ -224,7 +294,22 @@ export function getOrCreatePendingRequestId(
   }
   map[userScope] = bucket
   writePendingMap(storage, map)
-  return { requestId, reused: false }
+  return { kind: 'proceed', requestId, reused: false }
+}
+
+export function getOrCreatePendingRequestId(
+  storage: StorageAdapter,
+  userScope: string,
+  intentHash: string,
+  pointId: string,
+  uuidFactory: () => string,
+  nowMs = Date.now(),
+): { requestId: string; reused: boolean } {
+  const res = resolveSubmitReservationAction(storage, userScope, intentHash, pointId, uuidFactory, nowMs)
+  if (res.kind === 'already_confirmed') {
+    return { requestId: res.requestId, reused: true }
+  }
+  return { requestId: res.requestId, reused: res.reused }
 }
 
 export function clearPendingRequestByIntent(
@@ -251,7 +336,12 @@ export function listPendingEntriesForPoint(
   userScope: string,
   pointId: string,
   nowMs = Date.now(),
-): Array<{ intentHash: string; requestId: string; createdAt: number }> {
+): Array<{
+  intentHash: string
+  requestId: string
+  createdAt: number
+  confirmed?: ConfirmedReservationBrief | null
+}> {
   if (!userScope || !pointId) return []
   const map = readPendingMap(storage, nowMs)
   const bucket = map[userScope]
@@ -262,8 +352,26 @@ export function listPendingEntriesForPoint(
       intentHash,
       requestId: entry.requestId,
       createdAt: entry.createdAt,
+      confirmed: entry.confirmed || null,
     }))
     .sort((a, b) => b.createdAt - a.createdAt)
+}
+
+export function confirmedReservationStatusNotice(confirmed: ConfirmedReservationBrief): string {
+  const code = confirmed.pickupCode
+  if (confirmed.status === 'reserved') {
+    return `原预约已生效（待自提 · 自提码 ${code}），如需再约请点击「仍要再约一笔」`
+  }
+  if (confirmed.status === 'picked_up') {
+    return `原预约已核销（自提码 ${code}），如需再次预约请点击「再约一笔」`
+  }
+  if (confirmed.status === 'cancelled') {
+    return `原预约已取消（自提码 ${code}），如需重新预约请点击「再约一笔」`
+  }
+  if (confirmed.status === 'expired') {
+    return `原预约已过期（自提码 ${code}），如需重新预约请点击「再约一笔」`
+  }
+  return `已查回原预约（自提码 ${code} · 状态 ${confirmed.status}），如需再约请点击「再约一笔」`
 }
 
 export function hasSellableStock(prod: SellableProductLike | null | undefined): boolean {

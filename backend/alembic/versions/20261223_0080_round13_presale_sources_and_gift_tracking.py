@@ -154,6 +154,19 @@ def upgrade() -> None:
             {"pid": prod_id},
         ).scalar() or 0
 
+        untagged_pending_gift_qty = bind.execute(
+            sa.text(
+                """
+                SELECT COALESCE(SUM(quantity), 0)
+                FROM gift_orders
+                WHERE product_id = :pid
+                  AND status = 'pending_claim'
+                  AND presale_reserved_qty = 0
+                """
+            ),
+            {"pid": prod_id},
+        ).scalar() or 0
+
         known_committed = int(
             recorded_active_order_qty
             + recorded_active_pickup_qty
@@ -185,6 +198,7 @@ def upgrade() -> None:
         needs_audit = (
             unrec_order_qty > 0
             or unrec_pickup_qty > 0
+            or untagged_pending_gift_qty > 0
             or known_committed != int(sold_count)
         )
         if not needs_audit:

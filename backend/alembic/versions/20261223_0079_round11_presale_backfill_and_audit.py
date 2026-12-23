@@ -159,6 +159,18 @@ def upgrade() -> None:
             {"pid": prod_id},
         ).scalar() or 0
 
+        pending_gift_qty = bind.execute(
+            sa.text(
+                """
+                SELECT COALESCE(SUM(quantity), 0)
+                FROM gift_orders
+                WHERE product_id = :pid
+                  AND status = 'pending_claim'
+                """
+            ),
+            {"pid": prod_id},
+        ).scalar() or 0
+
         known_committed = int(
             recorded_active_order_qty
             + recorded_active_pickup_qty
@@ -168,8 +180,14 @@ def upgrade() -> None:
             + active_gift_qty
         )
 
-        # Clean post-0078 state: zero untagged active rows AND explicit committed sources match sold_count.
-        if unrec_order_qty == 0 and unrec_pickup_qty == 0 and known_committed == int(sold_count):
+        # Clean post-0078 state: zero untagged active rows, zero revocable untagged pending gifts,
+        # AND explicit committed sources match sold_count.
+        if (
+            unrec_order_qty == 0
+            and unrec_pickup_qty == 0
+            and pending_gift_qty == 0
+            and known_committed == int(sold_count)
+        ):
             continue
 
         presale_flag = "开启" if is_presale else "已暂停/关闭"

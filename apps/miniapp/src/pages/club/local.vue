@@ -97,6 +97,25 @@
             <text class="section-title">预约自提 · {{ reservePoint.name }}</text>
             <button class="text-btn" @tap="reservePoint = null">收起</button>
           </view>
+          <view v-if="confirmedMatchForCurrentIntent" class="recovered-banner">
+            <view class="recovered-head">
+              <text class="recovered-title">
+                已查回原预约 · {{ reservationStatusLabel(confirmedMatchForCurrentIntent.status) }}
+              </text>
+              <text class="recovered-code">自提码 {{ confirmedMatchForCurrentIntent.pickupCode }}</text>
+            </view>
+            <text class="recovered-meta">
+              {{ confirmedMatchForCurrentIntent.productName }} × {{ confirmedMatchForCurrentIntent.quantity }}（{{ confirmedMatchForCurrentIntent.pickupDate }}）
+            </text>
+            <view class="recovered-actions">
+              <button class="retry-inline-btn" @tap="copyText(confirmedMatchForCurrentIntent.pickupCode, '自提码')">
+                复制自提码
+              </button>
+              <button class="ghost-btn" @tap="confirmStartAnotherReservation">
+                {{ confirmedMatchForCurrentIntent.status === 'reserved' ? '仍要再约一笔' : '再约一笔' }}
+              </button>
+            </view>
+          </view>
           <view class="field-group">
             <text class="field-label">选择自提鲜货</text>
             <view v-if="loadingStoreProducts && !pointProducts.length" class="empty-hint">正在加载门店在售商品…</view>
@@ -392,13 +411,17 @@ import { isLoggedIn, token } from '../../services/consumer'
 import {
   cancelReservationNotice,
   clearPendingRequestByIntent,
+  confirmedReservationStatusNotice,
   deriveUserScopeFromToken,
-  getOrCreatePendingRequestId,
+  getPendingEntryForIntent,
   hasSellableStock,
   hashReserveIntent,
   LEGACY_PENDING_RESERVE_KEY,
   listPendingEntriesForPoint,
+  markPendingEntryConfirmed,
   pickSellableProductAndSpec,
+  resolveSubmitReservationAction,
+  type ConfirmedReservationBrief,
   type StorageAdapter,
 } from '../../services/pickup-reserve-helpers'
 import {
@@ -663,6 +686,30 @@ async function fetchStoreProductsPage(pt: PickupPointItem, append = false) {
   reserveForm.product_spec_id = picked.specId
 }
 
+const pendingMapVersion = ref(0)
+let reconcileInFlight: Promise<void> | null = null
+
+const confirmedMatchForCurrentIntent = computed<ConfirmedReservationBrief | null>(() => {
+  void pendingMapVersion.value
+  if (!reservePoint.value || !reserveForm.product_id) return null
+  const scope = currentUserScope()
+  if (!scope) return null
+  const qty = Math.max(1, Number(reserveForm.quantity) || 1)
+  const intentHash = currentReserveIntentHash(reservePoint.value.id, qty)
+  return getPendingEntryForIntent(uniStorage, scope, intentHash)?.confirmed || null
+})
+
+function confirmStartAnotherReservation() {
+  if (!reservePoint.value) return
+  const scope = currentUserScope()
+  const qty = Math.max(1, Number(reserveForm.quantity) || 1)
+  const intentHash = currentReserveIntentHash(reservePoint.value.id, qty)
+  clearPendingRequestByIntent(uniStorage, scope, intentHash)
+  pendingMapVersion.value += 1
+  resetReserveRequestId()
+  uni.showToast({ title: '已解锁，可继续提交新一笔预约', icon: 'none' })
+}
+
 async function reconcilePendingPointReservations(pt: PickupPointItem) {
   const scope = currentUserScope()
   if (!scope) return
@@ -670,10 +717,20 @@ async function reconcilePendingPointReservations(pt: PickupPointItem) {
   if (!entries.length) return
   let anyMatched = false
   for (const entry of entries.slice(0, 5)) {
+    if (entry.confirmed) continue
     try {
       const check = await fetchMyPickupReservations(entry.requestId)
-      if ((check.items || []).some(item => item.client_request_id === entry.requestId)) {
-        clearPendingRequestByIntent(uniStorage, scope, entry.intentHash)
+      const matched = (check.items || []).find(item => item.client_request_id === entry.requestId)
+      if (matched) {
+        // Keep the confirmed record in storage until user explicitly acknowledges / requests a new booking.
+        markPendingEntryConfirmed(uniStorage, scope, entry.intentHash, {
+          id: matched.id,
+          pickupCode: matched.pickup_code,
+          status: matched.status,
+          productName: matched.product_name,
+          quantity: matched.quantity,
+          pickupDate: matched.pickup_date,
+        })
         anyMatched = true
       }
     } catch {
@@ -681,6 +738,7 @@ async function reconcilePendingPointReservations(pt: PickupPointItem) {
     }
   }
   if (anyMatched) {
+    pendingMapVersion.value += 1
     void fetchMyPickupReservations().then(r => { reservations.value = r.items || [] }).catch(() => {})
   }
 }
@@ -697,7 +755,11 @@ async function openReserveModal(pt: PickupPointItem) {
     reserveForm.product_id = ''
     reserveForm.product_spec_id = ''
   }
-  void reconcilePendingPointReservations(pt)
+  pendingMapVersion.value += 1
+  const task = reconcilePendingPointReservations(pt).finally(() => {
+    if (reconcileInFlight === task) reconcileInFlight = null
+  })
+  reconcileInFlight = task
   await fetchStoreProductsPage(pt, false)
 }
 
@@ -739,30 +801,54 @@ async function submitReservation() {
     uni.showToast({ title: '请填写取货人姓名与电话', icon: 'none' })
     return
   }
-  const qty = Math.max(1, Number(reserveForm.quantity) || 1)
-  const scope = currentUserScope()
-  const intentHash = currentReserveIntentHash(pointId, qty)
-  const { requestId, reused } = getOrCreatePendingRequestId(
-    uniStorage,
-    scope,
-    intentHash,
-    pointId,
-    makeClientUuid,
-  )
-  reserveForm.client_request_id = requestId
   busy.value = true
   try {
-    if (reused) {
+    // Wait for any in-flight reconcile lookup for this modal before allocating/rotating request IDs.
+    if (reconcileInFlight) {
+      await reconcileInFlight
+    }
+    const qty = Math.max(1, Number(reserveForm.quantity) || 1)
+    const scope = currentUserScope()
+    const intentHash = currentReserveIntentHash(pointId, qty)
+    const action = resolveSubmitReservationAction(
+      uniStorage,
+      scope,
+      intentHash,
+      pointId,
+      makeClientUuid,
+    )
+    pendingMapVersion.value += 1
+    if (action.kind === 'already_confirmed') {
+      uni.showToast({
+        title: confirmedReservationStatusNotice(action.confirmed),
+        icon: 'none',
+        duration: 2800,
+      })
+      return
+    }
+    const requestId = action.requestId
+    reserveForm.client_request_id = requestId
+    if (action.reused) {
       // Check exact request_id on the server first before re-posting to confirm whether an earlier timed-out attempt succeeded.
       try {
         const found = await fetchMyPickupReservations(requestId)
         const existing = (found.items || []).find(item => item.client_request_id === requestId)
         if (existing) {
-          clearPendingRequestByIntent(uniStorage, scope, intentHash)
-          uni.showToast({ title: `预约已确认！自提码 ${existing.pickup_code}`, icon: 'success' })
-          reservePoint.value = null
-          reserveForm.note = ''
-          resetReserveRequestId()
+          const brief: ConfirmedReservationBrief = {
+            id: existing.id,
+            pickupCode: existing.pickup_code,
+            status: existing.status,
+            productName: existing.product_name,
+            quantity: existing.quantity,
+            pickupDate: existing.pickup_date,
+          }
+          markPendingEntryConfirmed(uniStorage, scope, intentHash, brief)
+          pendingMapVersion.value += 1
+          uni.showToast({
+            title: confirmedReservationStatusNotice(brief),
+            icon: 'none',
+            duration: 2800,
+          })
           await loadAll()
           return
         }
@@ -782,6 +868,7 @@ async function submitReservation() {
       note: reserveForm.note.trim(),
     })
     clearPendingRequestByIntent(uniStorage, scope, intentHash)
+    pendingMapVersion.value += 1
     uni.showToast({ title: `预约成功！自提码 ${created.pickup_code}`, icon: 'success' })
     reservePoint.value = null
     reserveForm.note = ''
@@ -790,8 +877,12 @@ async function submitReservation() {
   } catch (e) {
     const status = (e as { status?: number })?.status
     if (status && status >= 400 && status < 500) {
+      const qty = Math.max(1, Number(reserveForm.quantity) || 1)
+      const scope = currentUserScope()
+      const intentHash = currentReserveIntentHash(pointId, qty)
       // Deterministic rejection: clear ONLY this intent's pending entry so other pending intents stay intact.
       clearPendingRequestByIntent(uniStorage, scope, intentHash)
+      pendingMapVersion.value += 1
     }
     uni.showToast({ title: errMsg(e), icon: 'none' })
   } finally {
@@ -1203,6 +1294,45 @@ onShow(() => {
 }
 .retry-inline-btn::after { border: 0; }
 .retry-inline-btn[disabled] { opacity: 0.55; }
+.recovered-banner {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fffbeb;
+  border: 1px solid #f59e0b;
+}
+.recovered-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.recovered-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #92400e;
+}
+.recovered-code {
+  font-size: 12px;
+  font-weight: 700;
+  color: #dc2430;
+  font-family: monospace;
+}
+.recovered-meta {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #4b5563;
+}
+.recovered-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.recovered-actions .retry-inline-btn {
+  margin-top: 0;
+}
 
 .reply-box {
   margin-top: 8px;

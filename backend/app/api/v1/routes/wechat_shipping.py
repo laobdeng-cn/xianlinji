@@ -10,9 +10,10 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.security import MerchantIdentity, get_current_merchant, get_current_platform_admin
 from app.db.session import get_db
+from app.models.order import ConsumerOrder
 from app.models.user import User
 from app.models.wechat_shipping import REPORT_STATES, WechatShippingReport
-from app.services.shipping_reports import utc_now
+from app.services.shipping_reports import dispatched_children, has_wechat_cash_payment, utc_now
 from app.services.wechat_open_shipping import WechatShippingError, wechat_shipping_client
 
 router = APIRouter(tags=["微信发货同步"])
@@ -62,6 +63,13 @@ def recheck(order_id: UUID, db: Db, admin: PlatformAuth):
         raise HTTPException(404, "发货同步记录不存在")
     if report.status not in ("needs_review", "retry_wait", "queued"):
         raise HTTPException(409, "只有待处理或待核查的记录可以重新排队")
+    parent = db.get(ConsumerOrder, order_id)
+    if report.last_code == "missing_wx_transaction_id":
+        if not has_wechat_cash_payment(parent):
+            raise HTTPException(409, "订单仍缺少微信交易单号，请先补录交易单号后再重新排队")
+        if not dispatched_children(db, order_id):
+            raise HTTPException(409, "该多店订单尚有未发货子单，全部店铺发货后将自动入队上报")
+        report.last_code = None
     report.status = "queued"
     report.rechecked_by = admin.id
     report.rechecked_at = report.available_at = utc_now()

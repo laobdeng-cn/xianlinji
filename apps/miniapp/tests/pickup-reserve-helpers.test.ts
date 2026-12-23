@@ -6,13 +6,17 @@ import {
   buildReservationQueryString,
   cancelReservationNotice,
   clearPendingRequestByIntent,
+  confirmedReservationStatusNotice,
   deriveUserScopeFromToken,
   getOrCreatePendingRequestId,
+  getPendingEntryForIntent,
   getPendingRequestIdForIntent,
   hashReserveIntent,
   listPendingEntriesForPoint,
+  markPendingEntryConfirmed,
   PENDING_RESERVE_MAP_KEY,
   pickSellableProductAndSpec,
+  resolveSubmitReservationAction,
   type StorageAdapter,
 } from '../src/services/pickup-reserve-helpers.ts'
 
@@ -162,4 +166,81 @@ test('cancelReservationNotice distinguishes manual_review from released', () => 
   assert.equal(cancelReservationNotice('manual_review'), '已取消预约，库存变动已转平台人工核库')
   assert.equal(cancelReservationNotice('released'), '已取消预约并释放库存')
   assert.equal(cancelReservationNotice(undefined), '已取消预约并释放库存')
+})
+
+test('reconcile-confirmed A blocks silent new UUID rotation until user explicitly confirms another booking (same & cross store)', () => {
+  const storage = createMemoryStorage()
+  const scope = deriveUserScopeFromToken(makeFakeJwt('user-reconcile', 'tok-1'))
+  let seq = 0
+  const nextUuid = () => `00000000-0000-4000-8000-00000000010${++seq}`
+
+  const intentA = hashReserveIntent({
+    pointId: 'pt-1',
+    productId: 'prod-1',
+    productSpecId: 'spec-1',
+    quantity: 1,
+    pickupDate: '2026-12-24',
+    contactName: '赵大叔',
+    contactPhone: '13800001414',
+    note: '晚点取',
+  })
+  const intentB = hashReserveIntent({
+    pointId: 'pt-2',
+    productId: 'prod-2',
+    productSpecId: '',
+    quantity: 1,
+    pickupDate: '2026-12-24',
+    contactName: '赵大叔',
+    contactPhone: '13800001414',
+    note: '跨店预约',
+  })
+
+  // 1. Submit A (A1) -> server succeeds but response lost
+  const actA1 = resolveSubmitReservationAction(storage, scope, intentA, 'pt-1', nextUuid, 1000)
+  assert.equal(actA1.kind, 'proceed')
+  assert.equal(actA1.reused, false)
+  const reqA1 = actA1.requestId
+
+  // 2. Submit B on another store (pt-2) -> B succeeds & clears ONLY B
+  const actB = resolveSubmitReservationAction(storage, scope, intentB, 'pt-2', nextUuid, 2000)
+  assert.equal(actB.kind, 'proceed')
+  clearPendingRequestByIntent(storage, scope, intentB, 2500)
+
+  // 3. Reopen A -> passive reconcile finds A on server -> marks confirmed instead of silently clearing!
+  markPendingEntryConfirmed(
+    storage,
+    scope,
+    intentA,
+    {
+      id: 'res-a-id',
+      pickupCode: 'ZT-A001',
+      status: 'reserved',
+      productName: '鲜草莓',
+      quantity: 1,
+      pickupDate: '2026-12-24',
+    },
+    3000,
+  )
+  assert.equal(getPendingEntryForIntent(storage, scope, intentA, 3100)?.confirmed?.pickupCode, 'ZT-A001')
+
+  // 4. User taps submit again without explicitly confirming "仍要再约一笔" -> MUST block & NOT allocate a new UUID!
+  const actBlocked = resolveSubmitReservationAction(storage, scope, intentA, 'pt-1', nextUuid, 3200)
+  assert.equal(actBlocked.kind, 'already_confirmed')
+  assert.equal(actBlocked.requestId, reqA1)
+  assert.equal(seq, 2) // No 3rd UUID was generated!
+
+  // 5. User explicitly clicks "仍要再约一笔" -> clears confirmed lock -> next submit allocates fresh UUID
+  clearPendingRequestByIntent(storage, scope, intentA, 3300)
+  const actNew = resolveSubmitReservationAction(storage, scope, intentA, 'pt-1', nextUuid, 3400)
+  assert.equal(actNew.kind, 'proceed')
+  assert.equal(actNew.reused, false)
+  assert.notEqual(actNew.requestId, reqA1)
+})
+
+test('confirmedReservationStatusNotice reports exact status for reserved, cancelled, expired, and picked_up', () => {
+  const base = { id: 'r1', pickupCode: 'ZT-8888', productName: '生态蛋', quantity: 2, pickupDate: '2026-12-24' }
+  assert.match(confirmedReservationStatusNotice({ ...base, status: 'reserved' }), /待自提.*ZT-8888/)
+  assert.match(confirmedReservationStatusNotice({ ...base, status: 'cancelled' }), /已取消.*ZT-8888/)
+  assert.match(confirmedReservationStatusNotice({ ...base, status: 'expired' }), /已过期.*ZT-8888/)
+  assert.match(confirmedReservationStatusNotice({ ...base, status: 'picked_up' }), /已核销.*ZT-8888/)
 })
