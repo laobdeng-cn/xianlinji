@@ -359,7 +359,7 @@ class SubPlanPatchIn(BaseModel):
 class SubscribeIn(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     plan_id: UUID
-    client_request_id: UUID | None = None
+    client_request_id: UUID
     recipient_name: str = Field(min_length=1, max_length=64)
     recipient_phone: str = Field(min_length=7, max_length=32)
     recipient_address: str = Field(min_length=2, max_length=255)

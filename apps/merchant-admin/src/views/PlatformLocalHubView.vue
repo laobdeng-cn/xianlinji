@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import ActionConfirmDialog from '../components/ActionConfirmDialog.vue'
 import { money } from '../api/catalog'
 import {
@@ -45,6 +45,12 @@ const pickupOrderKeyword = ref('')
 const pickupOrderStatusFilter = ref<'all' | 'awaiting_fulfillment' | 'completed'>('all')
 const resKeyword = ref('')
 const resStatusFilter = ref<'all' | PickupReservationStatus | 'manual_review'>('all')
+const resTotal = ref(0)
+const resManualReviewCount = ref(0)
+const resOffset = ref(0)
+const RES_PAGE_SIZE = 50
+const resLoading = ref(false)
+let resQuerySeq = 0
 const inqKeyword = ref('')
 const inqStatusFilter = ref<'all' | GroupInquiryStatus>('all')
 
@@ -203,23 +209,44 @@ const filteredPickupOrders = computed(() => {
   })
 })
 
-const filteredReservations = computed(() => {
-  const q = resKeyword.value.trim().toUpperCase()
-  return reservations.value.filter(row => {
-    if (resStatusFilter.value === 'manual_review') {
-      if (row.stock_release_status !== 'manual_review') return false
-    } else if (resStatusFilter.value !== 'all' && row.status !== resStatusFilter.value) {
-      return false
-    }
-    if (!q) return true
-    return (
-      row.pickup_code.toUpperCase().includes(q) ||
-      row.contact_phone.toUpperCase().includes(q) ||
-      row.contact_name.toUpperCase().includes(q) ||
-      row.product_name.toUpperCase().includes(q) ||
-      row.pickup_point_name.toUpperCase().includes(q)
-    )
-  })
+const filteredReservations = computed(() => reservations.value)
+const resPage = computed(() => Math.floor(resOffset.value / RES_PAGE_SIZE) + 1)
+const resTotalPages = computed(() => Math.max(1, Math.ceil(resTotal.value / RES_PAGE_SIZE)))
+
+async function loadReservations(resetOffset = false) {
+  if (resetOffset) resOffset.value = 0
+  const seq = ++resQuerySeq
+  resLoading.value = true
+  try {
+    const isManualReview = resStatusFilter.value === 'manual_review'
+    const rvRes = await p2LocalApi.listPickupReservations({
+      status: isManualReview || resStatusFilter.value === 'all' ? undefined : resStatusFilter.value,
+      stock_release_status: isManualReview ? 'manual_review' : undefined,
+      q: resKeyword.value.trim() || undefined,
+      limit: RES_PAGE_SIZE,
+      offset: resOffset.value,
+    })
+    if (seq !== resQuerySeq) return
+    reservations.value = rvRes.items
+    resTotal.value = rvRes.total
+    resManualReviewCount.value = rvRes.manual_review_count
+  } catch (err) {
+    if (seq !== resQuerySeq) return
+    pushToast(err instanceof Error ? err.message : '加载自提预约失败', 'error')
+  } finally {
+    if (seq === resQuerySeq) resLoading.value = false
+  }
+}
+
+function goResPage(delta: number) {
+  const next = resOffset.value + delta * RES_PAGE_SIZE
+  if (next < 0 || next >= resTotal.value) return
+  resOffset.value = next
+  void loadReservations(false)
+}
+
+watch(resStatusFilter, () => {
+  void loadReservations(true)
 })
 
 const filteredInquiries = computed(() => {
@@ -287,9 +314,16 @@ async function copyText(text: string, label = '卡号') {
 async function loadAll() {
   loading.value = true
   try {
+    const isManualReview = resStatusFilter.value === 'manual_review'
     const [ptRes, rvRes, poRes, inqRes, refRes, storeRes, prodRes] = await Promise.all([
       p2LocalApi.listPickupPoints(),
-      p2LocalApi.listPickupReservations(),
+      p2LocalApi.listPickupReservations({
+        status: isManualReview || resStatusFilter.value === 'all' ? undefined : resStatusFilter.value,
+        stock_release_status: isManualReview ? 'manual_review' : undefined,
+        q: resKeyword.value.trim() || undefined,
+        limit: RES_PAGE_SIZE,
+        offset: resOffset.value,
+      }),
       p2LocalApi.listPlatformPickupOrders().catch(() => ({ items: [] as PlatformPickupOrder[] })),
       p2LocalApi.listGroupInquiries(),
       p2LocalApi.getReferralOverview(),
@@ -298,6 +332,8 @@ async function loadAll() {
     ])
     pickupPoints.value = ptRes.items
     reservations.value = rvRes.items
+    resTotal.value = rvRes.total
+    resManualReviewCount.value = rvRes.manual_review_count
     pickupOrders.value = poRes.items
     inquiries.value = inqRes.items
     referralOverview.value = refRes
@@ -749,6 +785,11 @@ onMounted(loadAll)
             </tbody>
           </table>
         </div>
+        <div v-if="resTotal > RES_PAGE_SIZE" class="row-actions" style="justify-content: flex-end; margin-top: 12px;">
+          <button type="button" class="btn-link" :disabled="resLoading || resOffset === 0" @click="goResPage(-1)">上一页</button>
+          <span class="muted">第 {{ resPage }} / {{ resTotalPages }} 页（共 {{ resTotal }} 条）</span>
+          <button type="button" class="btn-link" :disabled="resLoading || resOffset + RES_PAGE_SIZE >= resTotal" @click="goResPage(1)">下一页</button>
+        </div>
       </section>
 
       <section class="panel">
@@ -841,20 +882,31 @@ onMounted(loadAll)
             </tbody>
           </table>
         </div>
+        <div v-if="resTotal > RES_PAGE_SIZE" class="row-actions" style="justify-content: flex-end; margin-top: 12px;">
+          <button type="button" class="btn-link" :disabled="resLoading || resOffset === 0" @click="goResPage(-1)">上一页</button>
+          <span class="muted">第 {{ resPage }} / {{ resTotalPages }} 页（共 {{ resTotal }} 条）</span>
+          <button type="button" class="btn-link" :disabled="resLoading || resOffset + RES_PAGE_SIZE >= resTotal" @click="goResPage(1)">下一页</button>
+        </div>
       </section>
 
       <section class="panel">
         <div class="panel-head">
-          <h2>自提预约核销台账（最近 100 笔）</h2>
+          <h2>自提预约核销台账（共 {{ resTotal }} 笔{{ resManualReviewCount ? ` · 待人工核库 ${resManualReviewCount} 笔` : '' }}）</h2>
           <div class="filter-bar">
-            <input v-model="resKeyword" class="filter-input" placeholder="搜核销码 ZT- / 手机号 / 联系人 / 商品" />
+            <input
+              v-model="resKeyword"
+              class="filter-input"
+              placeholder="搜核销码 ZT- / 手机号 / 联系人 / 商品"
+              @keyup.enter="loadReservations(true)"
+            />
+            <button type="button" class="btn-link" :disabled="resLoading" @click="loadReservations(true)">查询</button>
             <select v-model="resStatusFilter" class="filter-select" aria-label="筛选自提状态">
               <option value="all">全部状态</option>
               <option value="reserved">待自提</option>
               <option value="picked_up">已核销</option>
               <option value="cancelled">已取消</option>
               <option value="expired">已过期</option>
-              <option value="manual_review">待人工核库</option>
+              <option value="manual_review">待人工核库 ({{ resManualReviewCount }})</option>
             </select>
           </div>
         </div>
@@ -922,6 +974,11 @@ onMounted(loadAll)
               </tr>
             </tbody>
           </table>
+        </div>
+        <div v-if="resTotal > RES_PAGE_SIZE" class="row-actions" style="justify-content: flex-end; margin-top: 12px;">
+          <button type="button" class="btn-link" :disabled="resLoading || resOffset === 0" @click="goResPage(-1)">上一页</button>
+          <span class="muted">第 {{ resPage }} / {{ resTotalPages }} 页（共 {{ resTotal }} 条）</span>
+          <button type="button" class="btn-link" :disabled="resLoading || resOffset + RES_PAGE_SIZE >= resTotal" @click="goResPage(1)">下一页</button>
         </div>
       </section>
     </template>
@@ -1013,6 +1070,11 @@ onMounted(loadAll)
             </tbody>
           </table>
         </div>
+        <div v-if="resTotal > RES_PAGE_SIZE" class="row-actions" style="justify-content: flex-end; margin-top: 12px;">
+          <button type="button" class="btn-link" :disabled="resLoading || resOffset === 0" @click="goResPage(-1)">上一页</button>
+          <span class="muted">第 {{ resPage }} / {{ resTotalPages }} 页（共 {{ resTotal }} 条）</span>
+          <button type="button" class="btn-link" :disabled="resLoading || resOffset + RES_PAGE_SIZE >= resTotal" @click="goResPage(1)">下一页</button>
+        </div>
       </section>
     </template>
 
@@ -1070,6 +1132,11 @@ onMounted(loadAll)
               </tr>
             </tbody>
           </table>
+        </div>
+        <div v-if="resTotal > RES_PAGE_SIZE" class="row-actions" style="justify-content: flex-end; margin-top: 12px;">
+          <button type="button" class="btn-link" :disabled="resLoading || resOffset === 0" @click="goResPage(-1)">上一页</button>
+          <span class="muted">第 {{ resPage }} / {{ resTotalPages }} 页（共 {{ resTotal }} 条）</span>
+          <button type="button" class="btn-link" :disabled="resLoading || resOffset + RES_PAGE_SIZE >= resTotal" @click="goResPage(1)">下一页</button>
         </div>
       </section>
     </template>

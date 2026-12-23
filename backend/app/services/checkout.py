@@ -856,12 +856,15 @@ def close_unpaid_order(db: Session, order: ConsumerOrder, *, expired: bool) -> b
     children = db.scalars(select(MerchantOrder).where(MerchantOrder.consumer_order_id == order.id)).all()
     quantities: dict[uuid.UUID, int] = defaultdict(int)
     spec_quantities: dict[uuid.UUID, int] = defaultdict(int)
+    unmapped_no_spec_quantities: dict[uuid.UUID, int] = defaultdict(int)
     presale_releases: dict[uuid.UUID, int] = defaultdict(int)
     for child in children:
         for line in db.scalars(select(OrderItem).where(OrderItem.merchant_order_id == child.id)):
             quantities[line.product_id] += line.quantity
             if line.spec_id is not None:
                 spec_quantities[line.spec_id] += line.quantity
+            else:
+                unmapped_no_spec_quantities[line.product_id] += line.quantity
             reserved_ps = int(line.presale_reserved_qty or 0)
             if reserved_ps > 0:
                 presale_releases[line.product_id] += reserved_ps
@@ -895,7 +898,16 @@ def close_unpaid_order(db: Session, order: ConsumerOrder, *, expired: bool) -> b
         product = locked_products[product_id]
         before = product.stock_quantity
         specs_for_prod = all_specs_by_product.get(product_id, [])
+        unmapped_qty = unmapped_no_spec_quantities.get(product_id, 0)
+        unmapped_needs_manual_review = False
         if specs_for_prod:
+            if unmapped_qty > 0:
+                if len(specs_for_prod) == 1:
+                    specs_for_prod[0].stock_quantity += unmapped_qty
+                else:
+                    # Legacy no-spec order item on a product that later gained multiple specs:
+                    # never guess an arbitrary SKU, emit an explicit audit InventoryMovement instead.
+                    unmapped_needs_manual_review = True
             after = sum(max(0, s.stock_quantity) for s in specs_for_prod if s.is_active)
         else:
             after = before + quantities[product_id]
@@ -908,6 +920,12 @@ def close_unpaid_order(db: Session, order: ConsumerOrder, *, expired: bool) -> b
                 product_id=product.id, actor_user_id=order.user_id, request_id=uuid.uuid4(),
                 delta=after - before, quantity_before=before, quantity_after=after,
                 reason=f"订单{'超时' if expired else '取消'}释放 {order.id}",
+            ))
+        if unmapped_needs_manual_review:
+            db.add(InventoryMovement(
+                product_id=product.id, actor_user_id=order.user_id, request_id=uuid.uuid4(),
+                delta=0, quantity_before=after, quantity_after=after,
+                reason=f"订单{'超时' if expired else '取消'}历史无规格行需人工核库（未自动回库 {unmapped_qty} 件） {order.id}",
             ))
     order.status = "expired" if expired else "cancelled"
     order.closed_at = datetime.now(timezone.utc)

@@ -144,6 +144,7 @@ def test_p0_subscription_rejects_zero_yuan_bypass_and_wallet_demo_topup_fail_clo
         headers=ctx["buyer_h"],
         json={
             "plan_id": ctx["plan_id"],
+            "client_request_id": str(uuid.uuid4()),
             "recipient_name": "张三",
             "recipient_phone": "13800138000",
             "recipient_address": "宜宾市翠屏区1号",

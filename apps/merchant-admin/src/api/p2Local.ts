@@ -214,7 +214,28 @@ export const p2LocalApi = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
-  listPickupReservations: () => request<{ items: PickupReservation[] }>('/pickup-reservations', 'platform'),
+  listPickupReservations: (params?: {
+    status?: string
+    stock_release_status?: string
+    q?: string
+    limit?: number
+    offset?: number
+  }) => {
+    const qs = new URLSearchParams()
+    if (params?.status && params.status !== 'all') qs.set('status', params.status)
+    if (params?.stock_release_status) qs.set('stock_release_status', params.stock_release_status)
+    if (params?.q?.trim()) qs.set('q', params.q.trim())
+    if (params?.limit != null) qs.set('limit', String(params.limit))
+    if (params?.offset != null) qs.set('offset', String(params.offset))
+    const suffix = qs.toString() ? `?${qs.toString()}` : ''
+    return request<{
+      items: PickupReservation[]
+      total: number
+      manual_review_count: number
+      limit: number
+      offset: number
+    }>(`/pickup-reservations${suffix}`, 'platform')
+  },
   verifyPickupReservation: (resId: string, confirmOfflinePayment = true) =>
     request<PickupReservation>(`/pickup-reservations/${encodeURIComponent(resId)}/verify`, 'platform', {
       method: 'POST',

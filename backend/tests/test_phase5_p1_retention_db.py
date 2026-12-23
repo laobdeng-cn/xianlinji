@@ -273,6 +273,7 @@ def test_p1_subscription_wallet_deduct_skip_and_toggle_pause(monkeypatch):
             headers=fx["member_headers"],
             json={
                 "plan_id": plan["id"],
+                "client_request_id": str(uuid.uuid4()),
                 "recipient_name": "林先生",
                 "recipient_phone": "13800138001",
                 "recipient_address": "四川省成都市高新区天府大道 100 号",

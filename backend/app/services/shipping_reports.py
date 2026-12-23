@@ -76,9 +76,16 @@ def dispatched_children(db: Session, order_id: UUID) -> list[MerchantOrder]:
     return dispatched
 
 
+def _is_pure_zero_cash_paid(order: ConsumerOrder | None) -> bool:
+    if order is None or order.status != "paid":
+        return False
+    total_cents = int((order.total_amount * Decimal("100")).quantize(Decimal("1")))
+    return total_cents <= int(order.wallet_applied_cents or 0)
+
+
 def sync_view(db: Session, parent: ConsumerOrder | None) -> dict:
     enabled = get_settings().wechat_shipping_enabled
-    if parent and parent.status == "paid" and not has_wechat_cash_payment(parent):
+    if _is_pure_zero_cash_paid(parent):
         return {"status": "not_applicable", "synced_at": None}
     report = db.get(WechatShippingReport, parent.id) if parent and parent.status == "paid" else None
     if report is not None:

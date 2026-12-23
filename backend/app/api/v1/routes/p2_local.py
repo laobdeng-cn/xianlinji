@@ -8,9 +8,9 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.v1.routes.p1_retention import _generate_card_code, _serialize_card
@@ -517,17 +517,50 @@ def platform_patch_pickup_point(point_id: UUID, payload: PickupPointPatchIn, db:
 def platform_list_pickup_reservations(
     db: Db,
     _admin: Admin,
+    status: str | None = None,
     stock_release_status: str | None = None,
+    q: str | None = Query(default=None, max_length=80),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
 ):
-    stmt = select(PickupReservation).order_by(PickupReservation.created_at.desc()).limit(100)
+    filters = []
+    if status in ("reserved", "picked_up", "cancelled", "expired"):
+        filters.append(PickupReservation.status == status)
     if stock_release_status in ("not_needed", "released", "manual_review"):
-        stmt = stmt.where(PickupReservation.stock_release_status == stock_release_status)
-    rows = db.scalars(stmt).all()
+        filters.append(PickupReservation.stock_release_status == stock_release_status)
+    kw = (q or "").strip()
+    if kw:
+        like = f"%{kw}%"
+        filters.append(
+            or_(
+                PickupReservation.pickup_code.ilike(like),
+                PickupReservation.contact_name.ilike(like),
+                PickupReservation.contact_phone.ilike(like),
+                PickupReservation.product_name_snapshot.ilike(like),
+            )
+        )
+    total = db.scalar(select(func.count(PickupReservation.id)).where(*filters)) or 0
+    manual_review_count = db.scalar(
+        select(func.count(PickupReservation.id)).where(PickupReservation.stock_release_status == "manual_review")
+    ) or 0
+    rows = db.scalars(
+        select(PickupReservation)
+        .where(*filters)
+        .order_by(PickupReservation.created_at.desc(), PickupReservation.id.desc())
+        .offset(offset)
+        .limit(limit)
+    ).all()
     point_ids = {r.pickup_point_id for r in rows}
     prod_ids = {r.product_id for r in rows}
     points = {p.id: p for p in db.scalars(select(PickupPoint).where(PickupPoint.id.in_(point_ids))).all()} if point_ids else {}
     prods = {p.id: p for p in db.scalars(select(Product).where(Product.id.in_(prod_ids))).all()} if prod_ids else {}
-    return {"items": [_serialize_reservation(r, points.get(r.pickup_point_id), prods.get(r.product_id)) for r in rows]}
+    return {
+        "items": [_serialize_reservation(r, points.get(r.pickup_point_id), prods.get(r.product_id)) for r in rows],
+        "total": int(total),
+        "manual_review_count": int(manual_review_count),
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 class StockReviewResolveIn(BaseModel):

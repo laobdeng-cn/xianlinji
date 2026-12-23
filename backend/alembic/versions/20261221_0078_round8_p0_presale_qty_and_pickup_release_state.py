@@ -118,6 +118,47 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    bind = op.get_bind()
+    in_flight_order_presale = bind.execute(
+        sa.text(
+            """
+            SELECT COUNT(*)
+            FROM order_items oi
+            JOIN merchant_orders mo ON mo.id = oi.merchant_order_id
+            JOIN consumer_orders co ON co.id = mo.consumer_order_id
+            WHERE oi.presale_reserved_qty > 0
+              AND co.status = 'pending_payment'
+            """
+        )
+    ).scalar() or 0
+    in_flight_pickup_presale = bind.execute(
+        sa.text(
+            """
+            SELECT COUNT(*)
+            FROM pickup_reservations
+            WHERE presale_reserved_qty > 0
+              AND status = 'reserved'
+            """
+        )
+    ).scalar() or 0
+    unresolved_manual_review = bind.execute(
+        sa.text(
+            """
+            SELECT COUNT(*)
+            FROM pickup_reservations
+            WHERE stock_release_status = 'manual_review'
+            """
+        )
+    ).scalar() or 0
+    if in_flight_order_presale or in_flight_pickup_presale or unresolved_manual_review:
+        raise RuntimeError(
+            "Refusing destructive downgrade of 20261221_0078: active presale reservations or "
+            "unresolved manual stock-review records exist "
+            f"(pending_order_presale={in_flight_order_presale}, "
+            f"active_pickup_presale={in_flight_pickup_presale}, "
+            f"manual_review={unresolved_manual_review}). "
+            "Resolve or settle them before rolling back."
+        )
     _replace_spec_fk(
         "redemption_cards",
         "product_spec_id",
