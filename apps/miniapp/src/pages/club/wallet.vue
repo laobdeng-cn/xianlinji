@@ -385,9 +385,9 @@ async function openSubscribeSheet(plan: SubscriptionPlan) {
       const list = await fetchAddresses()
       const preferred = list.find(a => a.is_default) || list[0]
       if (preferred) {
-        subAddr.value.recipient_name = preferred.recipient_name
-        subAddr.value.recipient_phone = preferred.phone
-        subAddr.value.recipient_address = [preferred.province, preferred.city, preferred.district, preferred.address_detail].filter(Boolean).join(' ')
+        subAddr.value.recipient_name = preferred.recipient_name || ''
+        subAddr.value.recipient_phone = preferred.recipient_phone || ''
+        subAddr.value.recipient_address = [preferred.province, preferred.city, preferred.district, preferred.detail].filter(Boolean).join(' ')
       }
     } catch {
       // keep empty and let user enter manually
@@ -410,15 +410,18 @@ function nextSubRequestId(): string {
 function buildSubIntentSig(planId: string): string {
   return JSON.stringify([
     planId,
-    subAddr.value.recipient_name.trim(),
-    subAddr.value.recipient_phone.trim(),
-    subAddr.value.recipient_address.trim(),
+    (subAddr.value.recipient_name || '').trim(),
+    (subAddr.value.recipient_phone || '').trim(),
+    (subAddr.value.recipient_address || '').trim(),
   ])
 }
 
 async function confirmSubscribe() {
   if (!subscribingPlan.value || busy.value) return
-  if (!subAddr.value.recipient_name.trim() || !subAddr.value.recipient_phone.trim() || !subAddr.value.recipient_address.trim()) {
+  const recName = (subAddr.value.recipient_name || '').trim()
+  const recPhone = (subAddr.value.recipient_phone || '').trim()
+  const recAddress = (subAddr.value.recipient_address || '').trim()
+  if (!recName || !recPhone || !recAddress) {
     uni.showToast({ title: '请完整填写收货信息', icon: 'none' })
     return
   }
@@ -432,9 +435,9 @@ async function confirmSubscribe() {
     await createSubscription({
       plan_id: subscribingPlan.value.id,
       client_request_id: subRequestId.value,
-      recipient_name: subAddr.value.recipient_name.trim(),
-      recipient_phone: subAddr.value.recipient_phone.trim(),
-      recipient_address: subAddr.value.recipient_address.trim(),
+      recipient_name: recName,
+      recipient_phone: recPhone,
+      recipient_address: recAddress,
       use_wallet: true,
     })
     subscribingPlan.value = null

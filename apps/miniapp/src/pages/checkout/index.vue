@@ -548,7 +548,6 @@ const pickupRestrictionNote = computed(() =>
   resolvePickupRestrictionNote({
     storeIds: chosenStoreIds.value,
     eligiblePointsCount: eligiblePickupPoints.value.length,
-    storeDeliveryPaused: Boolean(quote.value?.stores.some(store => store.delivery_issue === 'delivery_paused')),
   }),
 )
 const selectedPickupPoint = computed(() => {

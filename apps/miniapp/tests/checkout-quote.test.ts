@@ -178,17 +178,17 @@ describe('Round 10 multi-spec quote comparison and pickup restriction fallback',
     assert.equal(specRow.after, '55.00')
   })
 
-  it('produces accurate pickup restriction fallback notes for cross-store, paused, and empty pickup stores (R3-P1-02)', () => {
+  it('produces accurate pickup restriction fallback notes for cross-store, paused pickup, and empty pickup stores (R3-P1-02 / R4-P2-02)', () => {
     assert.match(
       resolvePickupRestrictionNote({ storeIds: ['s1', 's2'], eligiblePointsCount: 0 }),
       /跨店/,
     )
     assert.match(
-      resolvePickupRestrictionNote({ storeIds: ['s1'], eligiblePointsCount: 0, storeDeliveryPaused: true }),
+      resolvePickupRestrictionNote({ storeIds: ['s1'], eligiblePointsCount: 0, pickupServicePaused: true }),
       /暂停自提/,
     )
     assert.match(
-      resolvePickupRestrictionNote({ storeIds: ['s1'], eligiblePointsCount: 0, storeDeliveryPaused: false }),
+      resolvePickupRestrictionNote({ storeIds: ['s1'], eligiblePointsCount: 0, pickupServicePaused: false }),
       /暂无可用自提点/,
     )
     assert.equal(

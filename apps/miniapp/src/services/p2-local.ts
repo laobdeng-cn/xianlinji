@@ -108,9 +108,12 @@ export function fetchPublicPickupPoints() {
   return requestCatalog<{ items: PickupPointItem[] }>('/api/v1/storefront/pickup-points')
 }
 
-export function fetchSimpleCatalogProducts(storeId?: string) {
-  const qs = storeId ? `?store_id=${encodeURIComponent(storeId)}&limit=100` : '?limit=50'
-  return requestCatalog<{ items: SimpleCatalogProduct[] }>(`/api/v1/products${qs}`)
+export function fetchSimpleCatalogProducts(storeId?: string, offset = 0, limit = 100) {
+  const params = new URLSearchParams()
+  params.set('limit', String(Math.min(100, Math.max(1, limit))))
+  if (offset > 0) params.set('offset', String(offset))
+  if (storeId) params.set('store_id', storeId)
+  return requestCatalog<{ items: SimpleCatalogProduct[]; total?: number }>(`/api/v1/products?${params.toString()}`)
 }
 
 export function fetchMyPickupReservations() {

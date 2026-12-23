@@ -346,6 +346,7 @@ const statusTabs = computed(() =>
 const carrierPresets = ['顺丰冷链', '京东快递', '中通快递', '圆通快递', '申通快递', '邮政EMS']
 
 const activeStatus = ref('all')
+const pendingEntryStatus = ref('')
 const loading = ref(false)
 const loadingMore = ref(false)
 const busyId = ref('')
@@ -435,9 +436,13 @@ async function load() {
     if (ov) {
       canReviewAfterSales.value = Boolean(ov.capabilities?.review_after_sales ?? ov.role === 'owner')
       canShipOrders.value = Boolean(ov.capabilities?.ship_orders ?? ov.role === 'owner')
-      if (activeStatus.value === 'after_sale_requested' && !canReviewAfterSales.value) {
-        activeStatus.value = 'pending_pickup'
-      } else if (activeStatus.value === 'ready_to_ship' && !canShipOrders.value) {
+      if (pendingEntryStatus.value) {
+        const wanted = pendingEntryStatus.value
+        pendingEntryStatus.value = ''
+        activeStatus.value = statusTabs.value.some((t: { key: string }) => t.key === wanted)
+          ? wanted
+          : 'pending_pickup'
+      } else if (!statusTabs.value.some((t: { key: string }) => t.key === activeStatus.value)) {
         activeStatus.value = 'pending_pickup'
       }
     }
@@ -721,8 +726,11 @@ async function submitAfterSaleReview() {
 
 onLoad(opts => {
   const st = String(opts?.status || '')
-  if (statusTabs.some(t => t.key === st)) {
-    activeStatus.value = st
+  if (allStatusTabs.some(t => t.key === st)) {
+    pendingEntryStatus.value = st
+    if (statusTabs.value.some((t: { key: string }) => t.key === st)) {
+      activeStatus.value = st
+    }
   }
 })
 onShow(() => {

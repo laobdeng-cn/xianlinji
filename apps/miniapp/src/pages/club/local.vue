@@ -99,21 +99,32 @@
           </view>
           <view class="field-group">
             <text class="field-label">选择自提鲜货</text>
-            <view v-if="loadingStoreProducts" class="empty-hint">正在加载门店在售商品…</view>
+            <view v-if="loadingStoreProducts && !pointProducts.length" class="empty-hint">正在加载门店在售商品…</view>
+            <view v-else-if="storeProductsError && !pointProducts.length" class="empty-hint">
+              <text>{{ storeProductsError }}</text>
+              <button class="retry-inline-btn" @tap="retryLoadStoreProducts">重新加载商品</button>
+            </view>
             <view v-else-if="!pointProducts.length" class="empty-hint">该自提门店暂无可预约在售商品</view>
-            <scroll-view v-else scroll-x class="prod-pills">
-              <view class="prod-pills-row">
-                <button
-                  v-for="p in pointProducts"
-                  :key="p.id"
-                  class="choice-pill"
-                  :class="{ picked: reserveForm.product_id === p.id }"
-                  @tap="selectReserveProduct(p)"
-                >
-                  {{ p.name }} ¥{{ yuan(p.price) }}
-                </button>
-              </view>
-            </scroll-view>
+            <template v-else>
+              <scroll-view scroll-x class="prod-pills">
+                <view class="prod-pills-row">
+                  <button
+                    v-for="p in pointProducts"
+                    :key="p.id"
+                    class="choice-pill"
+                    :class="{ picked: reserveForm.product_id === p.id }"
+                    :disabled="p.stock_quantity <= 0"
+                    @tap="selectReserveProduct(p)"
+                  >
+                    {{ p.name }} ¥{{ yuan(p.price) }}{{ p.stock_quantity <= 0 ? '（已售罄）' : '' }}
+                  </button>
+                </view>
+              </scroll-view>
+              <button v-if="storeProductsHasMore" class="retry-inline-btn" :disabled="loadingStoreProducts" @tap="loadMoreStoreProducts">
+                {{ loadingStoreProducts ? '加载中…' : '加载更多商品' }}
+              </button>
+              <text v-if="storeProductsError" class="empty-hint">{{ storeProductsError }}</text>
+            </template>
           </view>
           <view v-if="activeReserveSpecs.length" class="field-group">
             <text class="field-label">选择商品规格</text>
@@ -135,7 +146,7 @@
           <view class="field-row">
             <view class="field-col">
               <text class="field-label">预约份数（到点预计 ¥{{ reserveEstimateYuan }}）</text>
-              <input v-model="reserveForm.quantity" type="number" class="field-input" placeholder="1" @input="resetReserveRequestId()" />
+              <input v-model="reserveForm.quantity" type="number" class="field-input" placeholder="1" />
             </view>
             <view class="field-col">
               <text class="field-label">自提日期（今明两日 · 48h内有效）</text>
@@ -156,8 +167,8 @@
             <text class="field-label">备注（选填）</text>
             <input v-model="reserveForm.note" class="field-input" placeholder="如 下班 18:30 左右顺路自提" />
           </view>
-          <button class="primary-btn" :disabled="busy || loadingStoreProducts || !pointProducts.length" @tap="submitReservation">
-            {{ busy ? '提交中…' : !pointProducts.length && !loadingStoreProducts ? '该门店暂无可预约商品' : '确认预约并生成自提码' }}
+          <button class="primary-btn" :disabled="busy || loadingStoreProducts || !!storeProductsError || !pointProducts.length" @tap="submitReservation">
+            {{ busy ? '提交中…' : storeProductsError ? '商品加载失败，请先重试' : !pointProducts.length && !loadingStoreProducts ? '该门店暂无可预约商品' : '确认预约并生成自提码' }}
           </button>
         </view>
       </template>
@@ -454,8 +465,40 @@ function formatDeadline(iso: string) {
   return new Date(ts + 8 * 3600 * 1000).toISOString().slice(0, 16).replace('T', ' ')
 }
 
+const PENDING_RESERVE_STORAGE_KEY = 'zrgg:pending-pickup-reserve:v1'
+interface PendingReserveRecord {
+  intentSig: string
+  requestId: string
+  pointId: string
+}
+
+function readPendingReserve(): PendingReserveRecord | null {
+  try {
+    const raw = uni.getStorageSync(PENDING_RESERVE_STORAGE_KEY)
+    if (raw && typeof raw === 'object' && typeof raw.intentSig === 'string' && typeof raw.requestId === 'string') {
+      return raw as PendingReserveRecord
+    }
+  } catch {
+    // ignore storage failures
+  }
+  return null
+}
+
+function savePendingReserve(rec: PendingReserveRecord | null) {
+  try {
+    if (rec) uni.setStorageSync(PENDING_RESERVE_STORAGE_KEY, rec)
+    else uni.removeStorageSync(PENDING_RESERVE_STORAGE_KEY)
+  } catch {
+    // ignore storage failures
+  }
+}
+
 const storeProducts = ref<SimpleCatalogProduct[]>([])
 const loadingStoreProducts = ref(false)
+const storeProductsError = ref('')
+const storeProductsOffset = ref(0)
+const storeProductsHasMore = ref(false)
+const STORE_PRODUCTS_PAGE_SIZE = 100
 let storeProductsSeq = 0
 
 const pointProducts = computed(() => {
@@ -484,12 +527,10 @@ function selectReserveProduct(prod: SimpleCatalogProduct) {
   const active = (prod.specs || []).filter(s => s.is_active)
   const firstAvail = active.find(s => s.stock_quantity > 0) || active[0]
   reserveForm.product_spec_id = firstAvail ? firstAvail.id : ''
-  resetReserveRequestId()
 }
 
 function selectReserveSpec(specId: string) {
   reserveForm.product_spec_id = specId
-  resetReserveRequestId()
 }
 
 const groupForm = reactive({
@@ -541,35 +582,67 @@ function modeLabel(mode: GroupInquiryItem['delivery_mode']) {
   return '集中配送'
 }
 
+async function fetchStoreProductsPage(pt: PickupPointItem, append = false) {
+  const seq = ++storeProductsSeq
+  loadingStoreProducts.value = true
+  storeProductsError.value = ''
+  const nextOffset = append ? storeProductsOffset.value : 0
+  if (!append) {
+    storeProducts.value = []
+    storeProductsOffset.value = 0
+    storeProductsHasMore.value = false
+  }
+  try {
+    const res = await fetchSimpleCatalogProducts(pt.store_id, nextOffset, STORE_PRODUCTS_PAGE_SIZE)
+    if (seq !== storeProductsSeq || reservePoint.value?.id !== pt.id) return
+    const batch = (res.items || []).filter(p => p.store_id === pt.store_id)
+    storeProducts.value = append ? [...storeProducts.value, ...batch] : batch
+    storeProductsOffset.value = nextOffset + (res.items?.length || 0)
+    const total = typeof res.total === 'number' ? res.total : null
+    storeProductsHasMore.value = total !== null
+      ? storeProductsOffset.value < total
+      : (res.items?.length || 0) >= STORE_PRODUCTS_PAGE_SIZE
+  } catch (e) {
+    if (seq !== storeProductsSeq) return
+    storeProductsError.value = `门店商品加载失败：${errMsg(e)}`
+  } finally {
+    if (seq === storeProductsSeq) loadingStoreProducts.value = false
+  }
+  if (!append && !reserveForm.product_id) {
+    const firstAvail = pointProducts.value.find(p => p.stock_quantity > 0) || pointProducts.value[0]
+    if (firstAvail) selectReserveProduct(firstAvail)
+  }
+}
+
 async function openReserveModal(pt: PickupPointItem) {
   if (!isLoggedIn()) {
     uni.showToast({ title: '请先登录后预约自提', icon: 'none' })
     openLogin()
     return
   }
+  const samePoint = reservePoint.value?.id === pt.id
   reservePoint.value = pt
-  reserveForm.product_id = ''
-  reserveForm.product_spec_id = ''
-  resetReserveRequestId()
-  const seq = ++storeProductsSeq
-  loadingStoreProducts.value = true
-  storeProducts.value = products.value.filter(p => p.store_id === pt.store_id)
-  try {
-    const res = await fetchSimpleCatalogProducts(pt.store_id)
-    if (seq !== storeProductsSeq || reservePoint.value?.id !== pt.id) return
-    storeProducts.value = (res.items || []).filter(p => p.store_id === pt.store_id)
-  } catch {
-    if (seq !== storeProductsSeq) return
-  } finally {
-    if (seq === storeProductsSeq) loadingStoreProducts.value = false
+  if (!samePoint) {
+    reserveForm.product_id = ''
+    reserveForm.product_spec_id = ''
   }
-  const list = pointProducts.value
-  if (list.length) {
-    selectReserveProduct(list[0])
+  // If an earlier submission had an unknown network outcome, refresh reservations first to inspect server state.
+  const pending = readPendingReserve()
+  if (pending && pending.pointId === pt.id) {
+    void fetchMyPickupReservations().then(r => { reservations.value = r.items || [] }).catch(() => {})
   }
+  await fetchStoreProductsPage(pt, false)
 }
 
-let lastReserveIntentSig = ''
+function retryLoadStoreProducts() {
+  if (reservePoint.value) void fetchStoreProductsPage(reservePoint.value, false)
+}
+
+function loadMoreStoreProducts() {
+  if (reservePoint.value && storeProductsHasMore.value && !loadingStoreProducts.value) {
+    void fetchStoreProductsPage(reservePoint.value, true)
+  }
+}
 
 function buildReserveIntentSig(pointId: string, qty: number): string {
   return JSON.stringify([
@@ -600,9 +673,16 @@ async function submitReservation() {
   }
   const qty = Math.max(1, Number(reserveForm.quantity) || 1)
   const intentSig = buildReserveIntentSig(reservePoint.value.id, qty)
-  if (!reserveForm.client_request_id || lastReserveIntentSig !== intentSig) {
+  const pending = readPendingReserve()
+  if (pending && pending.intentSig === intentSig) {
+    reserveForm.client_request_id = pending.requestId
+  } else {
     resetReserveRequestId()
-    lastReserveIntentSig = intentSig
+    savePendingReserve({
+      intentSig,
+      requestId: reserveForm.client_request_id,
+      pointId: reservePoint.value.id,
+    })
   }
   busy.value = true
   try {
@@ -617,13 +697,18 @@ async function submitReservation() {
       contact_phone: reserveForm.contact_phone.trim(),
       note: reserveForm.note.trim(),
     })
+    savePendingReserve(null)
     uni.showToast({ title: `预约成功！自提码 ${created.pickup_code}`, icon: 'success' })
     reservePoint.value = null
     reserveForm.note = ''
-    lastReserveIntentSig = ''
     resetReserveRequestId()
     await loadAll()
   } catch (e) {
+    const status = (e as { status?: number })?.status
+    if (status && status >= 400 && status < 500) {
+      // Deterministic client/business rejection: reservation was not created, safe to clear pending lock.
+      savePendingReserve(null)
+    }
     uni.showToast({ title: errMsg(e), icon: 'none' })
   } finally {
     busy.value = false
@@ -990,12 +1075,48 @@ onShow(() => {
   font-size: 12px;
 }
 .choice-pill::after { border: 0; }
+.choice-pill[disabled] {
+  opacity: 0.45;
+  color: #9ca3af;
+  border-color: #e5e7eb;
+  background: #f9fafb;
+}
 .choice-pill.picked {
   border-color: #dc2430;
   background: #fff1f2;
   color: #dc2430;
   font-weight: 700;
 }
+.empty-hint {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #faf9f6;
+  border: 1px dashed #e5e0d5;
+  font-size: 12.5px;
+  color: #6b7280;
+  line-height: 1.5;
+}
+.retry-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  line-height: 26px;
+  padding: 0 12px;
+  margin: 6px 0 0;
+  border-radius: 999px;
+  border: 1px solid #dc2430;
+  background: #fff5f5;
+  color: #dc2430;
+  font-size: 12px;
+  font-weight: 600;
+}
+.retry-inline-btn::after { border: 0; }
+.retry-inline-btn[disabled] { opacity: 0.55; }
 
 .reply-box {
   margin-top: 8px;
