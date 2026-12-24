@@ -8,9 +8,14 @@
       :aria-current="current === tab.key ? 'page' : undefined"
       @tap="go(tab.url, tab.key)"
     >
-      <view v-if="current === tab.key" class="nav-active-bar" aria-hidden="true" />
       <view class="nav-icon-wrap">
-        <image class="nav-svg" :src="tabIcon(tab.key, current === tab.key)" mode="aspectFit" aria-hidden="true" />
+        <image
+          class="nav-svg"
+          :class="{ 'nav-svg--live': tab.key === 'live' }"
+          :src="tabIcon(tab.key, current === tab.key)"
+          mode="aspectFit"
+          aria-hidden="true"
+        />
         <text
           v-if="tab.key === 'cart' && cartBadge > 0"
           class="cart-badge"
@@ -49,12 +54,12 @@ watch(() => props.cartBadge, (next, prev) => {
   }
 })
 
-function tabIcon(key: string, _active: boolean) {
-  if (key === 'home') return '/static/storefront/icons/tab-home.png'
-  if (key === 'category') return '/static/storefront/icons/tab-category.png'
-  if (key === 'live') return '/static/storefront/icons/tab-live.png'
-  if (key === 'cart') return '/static/storefront/icons/tab-cart.png'
-  return '/static/storefront/icons/tab-mine.png'
+function tabIcon(key: string, active: boolean) {
+  if (key === 'home') return active ? '/static/storefront/icons/tab-home-v2-active.png' : '/static/storefront/icons/tab-home-v2.png'
+  if (key === 'category') return active ? '/static/storefront/icons/tab-category-v2-active.png' : '/static/storefront/icons/tab-category-v2.png'
+  if (key === 'live') return active ? '/static/storefront/icons/tab-live-v2-active.png' : '/static/storefront/icons/tab-live-v2.png'
+  if (key === 'cart') return active ? '/static/storefront/icons/tab-cart-v2-active.png' : '/static/storefront/icons/tab-cart-v2.png'
+  return active ? '/static/storefront/icons/tab-mine-v2-active.png' : '/static/storefront/icons/tab-mine-v2.png'
 }
 
 function go(url: string, key: string) {
@@ -75,45 +80,37 @@ function go(url: string, key: string) {
   z-index: 20;
   box-sizing: border-box;
   max-width: var(--ui-max-width, 760px);
-  height: calc(var(--ui-nav-height, 62px) + env(safe-area-inset-bottom, 0px));
+  height: calc(var(--ui-nav-height, 60px) + env(safe-area-inset-bottom, 0px));
   margin: 0 auto;
   display: flex;
   align-items: stretch;
   justify-content: space-around;
-  background: var(--ui-surface, #FFFFFF);
-  border-top: 1px solid var(--ui-line, #DFE4DC);
-  box-shadow: 0 -2px 10px rgba(32, 43, 35, 0.04);
-  padding: 0 4px env(safe-area-inset-bottom, 0px);
+  background: #FFFFFF;
+  border-top: 1px solid #EAEFED;
+  box-shadow: 0 -2px 10px rgba(15, 38, 26, 0.04);
+  padding: 4px 4px env(safe-area-inset-bottom, 0px);
 }
 .bottom-nav-item {
   position: relative;
   flex: 1;
   min-width: 0;
-  min-height: var(--ui-hit-min, 44px);
+  min-height: 44px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  color: var(--ui-muted, #505D54);
-  font-size: 14px;
+  gap: 3px;
+  color: #262E2A;
+  font-size: 12px;
   font-weight: 500;
-  line-height: 1.25;
+  line-height: 1.2;
   white-space: nowrap;
 }
 .bottom-nav-item:active { opacity: 0.72; }
-.bottom-nav-item.chosen { color: var(--ui-green, #234B36); font-weight: 700; }
-.bottom-nav-item.live-nav:not(.chosen) { color: var(--ui-text, #202B23); }
-.nav-active-bar {
-  position: absolute;
-  top: 0;
-  width: 28px;
-  height: 3px;
-  border-radius: 0 0 999px 999px;
-  background: var(--ui-green, #234B36);
-}
+.bottom-nav-item.chosen { color: #0B8A4B; font-weight: 700; }
+.bottom-nav-item.live-nav:not(.chosen) { color: #262E2A; }
 .nav-label {
-  font-size: 14px;
+  font-size: 12px;
   line-height: 1.2;
 }
 .nav-icon-wrap {
@@ -124,8 +121,8 @@ function go(url: string, key: string) {
   align-items: center;
   justify-content: center;
 }
-.nav-svg { width: 24px; height: 24px; display: block; opacity: 0.78; }
-.bottom-nav-item.chosen .nav-svg { opacity: 1; }
+.nav-svg { width: 23px; height: 23px; display: block; }
+.nav-svg--live { width: 27px; height: 27px; }
 @keyframes badgePop {
   0% { transform: scale(1); }
   45% { transform: scale(1.28); }
@@ -140,7 +137,7 @@ function go(url: string, key: string) {
   height: 18px;
   padding: 0 5px;
   border-radius: 999px;
-  background: var(--ui-brand, #B92329);
+  background: #D92920;
   color: #FFFFFF;
   font-size: 11px;
   font-weight: 700;

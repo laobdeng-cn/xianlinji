@@ -10,22 +10,23 @@ onLaunch((options) => {
 </script>
 <style>
 page {
-  --ui-bg: #F6F3EC;
+  --ui-bg: #F5F7F6;
   --ui-surface: #FFFFFF;
-  --ui-text: #202B23;
-  --ui-muted: #505D54;
-  --ui-line: #DFE4DC;
-  --ui-control: #738477;
-  --ui-green: #234B36;
-  --ui-green-soft: #E8F2E8;
-  --ui-brand: #B92329;
-  --ui-purchase: #B92329;
+  --ui-text: #191F1C;
+  --ui-muted: #66706B;
+  --ui-line: #E7ECE9;
+  --ui-control: #0B8A4B;
+  --ui-green: #0B8A4B;
+  --ui-green-deep: #0E6A38;
+  --ui-green-soft: #E5F5EC;
+  --ui-brand: #D92920;
+  --ui-purchase: #D92920;
   --ui-brand-soft: #FFF0EC;
-  --ui-pressed: #941B22;
-  --ui-gold: #805013;
-  --ui-gold-soft: #FFF1D6;
-  --ui-focus: #135F50;
-  --ui-disabled: #E5E9E5;
+  --ui-pressed: #086E3B;
+  --ui-gold: #8B6A32;
+  --ui-gold-soft: #FBF2E1;
+  --ui-focus: #086E3B;
+  --ui-disabled: #E5EAE7;
   --ui-video: #10291F;
   --ui-radius-sm: 10px;
   --ui-radius: 14px;
@@ -80,22 +81,23 @@ button::after { border: none; }
 .market-footer { position: fixed; z-index: 10; right: 0; bottom: 0; left: 0; max-width: var(--ui-max-width, 760px); margin-inline: auto; padding: 16rpx 28rpx calc(14rpx + env(safe-area-inset-bottom)); border-top: 1px solid var(--ui-line, #DFE4DC); background: var(--ui-surface, #FFFFFF); }
 
 .ui-page, .studio-page {
-  --ui-bg: #F6F3EC;
+  --ui-bg: #F5F7F6;
   --ui-surface: #FFFFFF;
-  --ui-text: #202B23;
-  --ui-muted: #505D54;
-  --ui-line: #DFE4DC;
-  --ui-control: #738477;
-  --ui-green: #234B36;
-  --ui-green-soft: #E8F2E8;
-  --ui-brand: #B92329;
-  --ui-purchase: #B92329;
+  --ui-text: #191F1C;
+  --ui-muted: #66706B;
+  --ui-line: #E7ECE9;
+  --ui-control: #0B8A4B;
+  --ui-green: #0B8A4B;
+  --ui-green-deep: #0E6A38;
+  --ui-green-soft: #E5F5EC;
+  --ui-brand: #D92920;
+  --ui-purchase: #D92920;
   --ui-brand-soft: #FFF0EC;
-  --ui-pressed: #941B22;
-  --ui-gold: #805013;
-  --ui-gold-soft: #FFF1D6;
-  --ui-focus: #135F50;
-  --ui-disabled: #E5E9E5;
+  --ui-pressed: #086E3B;
+  --ui-gold: #8B6A32;
+  --ui-gold-soft: #FBF2E1;
+  --ui-focus: #086E3B;
+  --ui-disabled: #E5EAE7;
   --ui-video: #10291F;
   --ui-radius-sm: 10px;
   --ui-radius: 14px;

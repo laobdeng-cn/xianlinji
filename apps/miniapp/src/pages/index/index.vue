@@ -1,355 +1,278 @@
 <template>
   <view class="market-home ui-page ui-tab-page">
-    <!-- 顶部暖米白导航区：品牌标志 + 地区选择 + 松绿搜索条 -->
-    <view class="home-header" :style="{ paddingTop: navTop + 'px' }">
+    <!-- 顶部纯白清爽画布：品牌标志 + 地区选择 + 绿框搜索条 + 4大频道 + 直播卡 + 暖金邀请条 + 四项保障 -->
+    <view class="home-top-canvas" :style="{ paddingTop: navTop + 'px' }">
+      <!-- 顶部导航栏：旭日梯田徽标 + 自戎贡耕 + 定位区县（微信端自动避让右上胶囊） -->
       <view class="home-nav-row" :style="{ minHeight: navHeight + 'px', paddingRight: capsuleSpace + 'px' }">
         <view class="brand-lockup">
-          <view class="brand-emblem" aria-hidden="true">
-            <image class="brand-emblem-leaf" src="/static/storefront/icons/leaf-white.png" mode="aspectFit" />
-          </view>
+          <image class="brand-emblem-img" src="/static/storefront/icons/brand-emblem-v2.png" mode="aspectFit" aria-hidden="true" />
           <text class="brand-title">自戎贡耕</text>
         </view>
         <button class="region-pill" :aria-label="browsePreference ? '选择地区 ' + browseRegion : '选择地区'" @tap="openRegion">
-          <MarketIcon name="pin" :size="28" />
+          <image class="region-pin-img" src="/static/storefront/icons/mine-srv-pin.png" mode="aspectFit" aria-hidden="true" />
           <text class="region-text">{{ browseRegion }}</text>
           <view class="region-caret" aria-hidden="true" />
         </button>
       </view>
 
-      <!-- 简洁大号搜索框（松绿搜索按钮，高对比无干扰） -->
+      <!-- 生态绿圆角边框搜索条 + 实心绿「搜索」按钮 -->
       <view class="search-wrap">
         <view class="search-bar">
-          <button class="search-input-btn" aria-label="找蔬菜、水果或农场" @tap="search()">
-            <MarketIcon name="search" :size="34" />
-            <text class="search-placeholder">找蔬菜、水果或农场</text>
+          <button class="search-input-btn" aria-label="搜索蔬菜、水果、农产品或农场" @tap="search()">
+            <MarketIcon name="search" :size="32" />
+            <text class="search-placeholder">搜索蔬菜、水果、农产品或农场</text>
           </button>
           <button class="search-submit" @tap="search()">搜索</button>
         </view>
       </view>
-    </view>
 
-    <view class="home-body">
-      <!-- 首屏核心位：左松绿实底文案 + 右半幅实拍农户弧形分屏直播大卡 -->
-      <view v-if="featuredLiveCard" class="live-hero-wrap">
-        <view class="live-hero-card" @tap="openLiveCard(featuredLiveCard)">
-          <view class="live-hero-left">
-            <view class="live-hero-status">
-              <view class="live-status-dot" :class="{ 'live-status-dot--pulse': featuredLiveCard.isLive }" aria-hidden="true" />
-              <text class="live-status-text">{{ featuredLiveCard.statusLine }}</text>
-            </view>
-            <text class="live-hero-title">{{ featuredLiveCard.title }}</text>
-            <text class="live-hero-store">{{ featuredLiveCard.storeLine }}</text>
-            <view class="live-hero-cta">
-              <view class="live-play-tri" aria-hidden="true" />
-              <text class="live-hero-cta-text">{{ featuredLiveCard.action }}</text>
-            </view>
-          </view>
-          <view class="live-hero-media">
-            <ProductCover class="cover-fill" :src="featuredLiveCard.photo" :name="featuredLiveCard.title" :emoji-size="64" />
-          </view>
-        </view>
-
-        <button v-if="secondaryLiveCard" class="live-second-strip" @tap="openLiveCard(secondaryLiveCard)">
-          <view class="live-second-left">
-            <text class="live-second-tag">{{ secondaryLiveCard.isLive ? '直播中' : '预告' }}</text>
-            <text class="live-second-title">{{ secondaryLiveCard.title }}</text>
-          </view>
-          <text class="live-second-cta">去看看 ›</text>
-        </button>
-      </view>
-
-      <!-- 无直播场次时：同款左松绿实底 + 右实拍弧形活动卡（杜绝白字压亮图） -->
-      <template v-else>
-        <view class="hero-card">
-          <swiper
-            class="hero-swiper"
-            circular
-            autoplay
-            :interval="5000"
-            :duration="420"
-            @change="onHeroChange"
-          >
-            <swiper-item v-for="slide in shownCampaigns" :key="slide.id">
-              <view class="hero-slide" @tap="openHeroSlide(slide)">
-                <view class="hero-slide-left">
-                  <text class="hero-kicker">{{ slide.kicker || '产地直供' }}</text>
-                  <text class="hero-title">{{ slide.linkType ? slide.title : (slide.headline ? slide.title + ' · ' + slide.headline : slide.title) }}</text>
-                  <text class="hero-sub">{{ slide.linkType ? (slide.headline || slide.caption) : slide.caption }}</text>
-                  <view class="live-hero-cta">
-                    <text class="live-hero-cta-text">进场看看</text>
-                    <view class="cta-chevron-dark" aria-hidden="true" />
-                  </view>
-                </view>
-                <view class="hero-slide-media">
-                  <image class="hero-img" :src="slide.photo" mode="aspectFill" aria-hidden="true" />
-                </view>
-              </view>
-            </swiper-item>
-          </swiper>
-          <view v-if="shownCampaigns.length > 1" class="hero-dots" aria-hidden="true">
-            <view
-              v-for="(slide, idx) in shownCampaigns"
-              :key="slide.id"
-              class="hero-dot"
-              :class="{ 'hero-dot--active': heroIndex === idx }"
-            />
-          </view>
-        </view>
-      </template>
-
-      <!-- 4 项实用帮助入口：看产地 / 查配送 / 问售后 / 找客服（每项热区 >= 44px） -->
-      <view class="help-strip" aria-label="购物帮助与服务">
-        <button
-          v-for="entry in helpEntries"
-          :key="entry.key"
-          class="help-cell"
-          @tap="handleHelpEntry(entry)"
-        >
-          <image class="help-icon" :src="'/static/storefront/icons/' + entry.icon + '.png'" mode="aspectFit" aria-hidden="true" />
-          <text class="help-label">{{ entry.label }}</text>
-        </button>
-      </view>
-
-      <!-- 麦穗金免费邀请横幅（短句不截断，44px+ 大按钮） -->
-      <view class="invite-strip" @tap="openPrivateMembership">
-        <text class="invite-copy">
-          {{ isActiveMember ? '已免费加入 · 邀亲友享好礼' : '有邀请码？免费加入' }}
-        </text>
-        <button class="invite-btn" @tap.stop="openPrivateMembership">
-          {{ isActiveMember ? '邀亲友' : '填邀请码' }}
-        </button>
-      </view>
-
-      <!-- 4 大高频频道单行白卡（真实分类 ID 映射 + 独立定点自提） -->
-      <view class="home-card cat-card" aria-label="核心商品频道">
-        <view v-if="regionalCategories.length" class="cat-grid cat-grid--four">
+      <!-- 4 大立体频道图标（纯白无框浮排：时令鲜果 / 新鲜蔬菜 / 粮油土货 / 定点自提） -->
+      <view class="cat-strip" aria-label="核心商品频道">
+        <view v-if="regionalCategories.length" class="cat-grid">
           <button v-for="entry in regionalCategories.slice(0, 4)" :key="entry.id" class="cat-item" @tap="goCategory(entry.id)">
-            <view class="cat-icon-box">
-              <image class="cat-svg" src="/static/storefront/icons/home-leaf-fresh.png" mode="aspectFit" aria-hidden="true" />
+            <view class="cat-img-box">
+              <image class="cat-photo" :src="regionalCategoryIcon(entry.name)" mode="aspectFit" aria-hidden="true" />
             </view>
             <text class="cat-name">{{ entry.name }}</text>
           </button>
         </view>
-        <view v-else class="cat-grid cat-grid--four">
+        <view v-else class="cat-grid">
           <button v-for="channel in primaryChannels" :key="channel.key" class="cat-item" @tap="openPrimaryChannel(channel)">
-            <view class="cat-icon-box" :class="{ 'cat-icon-box--pickup': channel.pickup }">
-              <image
-                v-if="channel.pickup"
-                class="cat-svg"
-                src="/static/storefront/icons/home-srv-store.png"
-                mode="aspectFit"
-                aria-hidden="true"
-              />
-              <image
-                v-else
-                class="cat-photo"
-                :src="homeArt + 'category-' + channel.icon + '.png'"
-                mode="aspectFit"
-                aria-hidden="true"
-              />
+            <view class="cat-img-box">
+              <image class="cat-photo" :src="channel.art" mode="aspectFit" aria-hidden="true" />
             </view>
             <text class="cat-name">{{ channel.label }}</text>
           </button>
         </view>
       </view>
 
-      <!-- 今天吃点啥：首屏可见单列大选购卡 + 短剧同款/本地农场承接条 -->
-      <view class="picks-section">
-        <view class="section-head">
-          <text class="section-title">今天吃点啥</text>
-          <button class="section-more" aria-label="查看全部分类" @tap="goCategory()">
-            <text>全部分类</text>
-            <view class="more-chevron" aria-hidden="true" />
-          </button>
-        </view>
+      <!-- 直播大卡：左实拍柔边过渡 + 右浅薄荷白渐变 + 生态绿「进入直播间」 -->
+      <view v-if="featuredLiveCard" class="live-hero-wrap">
+        <view class="live-hero-card" @tap="openLiveCard(featuredLiveCard)">
+          <view class="live-hero-media">
+            <ProductCover class="cover-fill" :src="featuredLiveCard.photo" :name="featuredLiveCard.title" :emoji-size="60" />
+            <view class="live-media-fade" aria-hidden="true" />
+            <view class="live-pill" :class="{ 'live-pill--sched': !featuredLiveCard.isLive }">
+              <view v-if="featuredLiveCard.isLive" class="live-eq" aria-hidden="true">
+                <view class="live-eq-bar live-eq-bar--1" />
+                <view class="live-eq-bar live-eq-bar--2" />
+                <view class="live-eq-bar live-eq-bar--3" />
+              </view>
+              <text class="live-pill-text">{{ featuredLiveCard.isLive ? '直播中' : '预告' }}</text>
+            </view>
+          </view>
 
-        <view v-if="loading && !quickPicks.length" class="single-list" aria-busy="true">
-          <view v-for="n in 2" :key="n" class="home-card featured-skeleton" aria-hidden="true">
-            <view class="sk-thumb" />
-            <view class="sk-col">
-              <view class="sk-line" />
-              <view class="sk-line sk-line--short" />
+          <view class="live-hero-info">
+            <text class="live-hero-store">{{ featuredLiveCard.storeTitle }}</text>
+            <text class="live-hero-sub">{{ featuredLiveCard.subtitle }}</text>
+            <view class="live-enter-btn">
+              <view class="live-play-tri" aria-hidden="true" />
+              <text class="live-enter-text">{{ featuredLiveCard.action }}</text>
             </view>
           </view>
         </view>
 
-        <view v-else-if="quickPicks.length" class="single-list">
-          <template v-for="(item, idx) in quickPicks" :key="item.product.id">
-            <view class="home-card product-row-card" @tap="openProduct(item.product.id)">
-              <view class="product-row-thumb">
-                <ProductCover class="cover-fill" :src="item.photo" :name="item.product.name" :emoji-size="56" />
-                <text v-if="item.discount" class="pick-badge">特惠</text>
-              </view>
-              <view class="product-row-body">
-                <view class="product-row-top">
-                  <text class="product-row-title">{{ productDisplayTitle(item.product) }}</text>
-                  <text class="product-row-meta">{{ productMetaLine(item.product) }}</text>
-                </view>
-                <view class="product-row-foot">
-                  <view class="pick-price-wrap">
-                    <text class="price-yen">¥</text>
-                    <text class="price-num">{{ yuan(item.product.price) }}</text>
-                    <text v-if="item.discount" class="price-old">¥{{ yuan(item.product.list_price || '') }}</text>
-                  </view>
-                  <button
-                    class="row-action-btn"
-                    :class="idx === 0 ? 'row-action-btn--primary' : 'row-action-btn--outline'"
-                    :aria-label="(item.multiSpec ? '选规格 ' : '加入菜篮 ') + item.product.name"
-                    @tap.stop="handleCardAction(item.product, idx === 0)"
-                  >
-                    {{ cardActionLabel(item.multiSpec, idx === 0) }}
-                  </button>
-                </view>
-              </view>
-            </view>
-
-            <!-- 首件商品下方：短剧同款 / 本地农场自然承接条（跳转真实农场或商品，无虚构背书） -->
-            <button v-if="idx === 0" class="drama-strip" @tap="openDramaTarget">
-              <view class="drama-strip-left">
-                <text class="drama-strip-tag">产地精选</text>
-                <text class="drama-strip-copy">{{ dramaStripTitle }}</text>
-              </view>
-              <view class="more-chevron" aria-hidden="true" />
-            </button>
-          </template>
-        </view>
-
-        <view v-else-if="productError" class="home-card section-empty" role="alert">
-          <text class="empty-title">商品加载失败</text>
-          <text class="empty-note">网络不太稳定，点下面重新加载</text>
-          <button class="empty-btn" @tap="loadProducts()">重新加载</button>
-        </view>
-
-        <view v-else class="home-card section-empty">
-          <text class="empty-title">暂无推荐商品</text>
-          <text class="empty-note">可以去全部分类逛逛当季鲜货</text>
-          <button class="empty-btn" @tap="goCategory()">去逛分类</button>
-        </view>
-      </view>
-
-      <!-- 节气尝鲜 · 限量预售日历（保留原有预售预约能力，按新设计系统降噪放大） -->
-      <view v-if="presaleItems.length" class="home-card section-card presale-home-card">
-        <view class="section-head section-head--tight">
-          <view class="section-title-group">
-            <text class="section-title">节气尝鲜 · 限量预售</text>
-            <text class="section-sub">先订后采 · 源头现摘</text>
+        <button v-if="secondaryLiveCard" class="live-second-strip" @tap="openLiveCard(secondaryLiveCard)">
+          <view class="live-second-left">
+            <text class="live-second-tag">{{ secondaryLiveCard.isLive ? '直播中' : '预告' }}</text>
+            <text class="live-second-title">{{ secondaryLiveCard.storeTitle }} · {{ secondaryLiveCard.subtitle }}</text>
           </view>
-        </view>
-
-        <view class="presale-home-list">
-          <view v-for="item in presaleItems" :key="item.id" class="presale-home-row" @tap="openProduct(item.id)">
-            <view class="presale-thumb">
-              <ProductCover class="cover-fill" :src="item.image_url || '/static/storefront/sample-corn.jpg'" :name="item.name" :emoji-size="48" />
-              <text class="presale-thumb-tag">{{ item.solar_term }}</text>
-            </view>
-            <view class="presale-meta">
-              <text class="presale-name">{{ item.name }}</text>
-              <text class="presale-ship">{{ item.presale_ship_date ? '预计 ' + item.presale_ship_date + ' 现摘直发' : '应季现摘直发' }}</text>
-              <view class="presale-progress-row">
-                <view class="presale-track">
-                  <view class="presale-fill" :style="{ width: item.progress_percent + '%' }" />
-                </view>
-                <text class="presale-stat">已抢 {{ item.presale_sold_count }}/{{ item.presale_limit }}</text>
-              </view>
-              <view class="presale-foot">
-                <view class="pick-price-wrap">
-                  <text class="price-yen">¥</text>
-                  <text class="price-num">{{ yuan(item.price) }}</text>
-                </view>
-                <view class="presale-btns">
-                  <button class="presale-rem-btn" :class="{ active: item.reminded }" @tap.stop="toggleHomePresaleRemind(item)">
-                    {{ item.reminded ? '已设提醒' : '提醒我' }}
-                  </button>
-                  <button class="presale-go-btn" @tap.stop="openProduct(item.id)">去预订</button>
-                </view>
-              </view>
-            </view>
-          </view>
-        </view>
-      </view>
-
-      <!-- 更多当季鲜货（单列清晰大卡，告别拥挤双列小字） -->
-      <view class="feed-section">
-        <view class="feed-tabs" aria-label="商品推荐分栏">
-          <button
-            v-for="tab in feeds"
-            :key="tab.key"
-            class="feed-tab"
-            :class="{ 'feed-tab--active': feed === tab.key }"
-            :aria-pressed="feed === tab.key"
-            @tap="feed = tab.key"
-          >
-            <text>{{ tab.label }}</text>
-            <view v-if="feed === tab.key" class="feed-bar" aria-hidden="true" />
-          </button>
-        </view>
-
-        <view v-if="loading && !products.length" class="single-list">
-          <view v-for="n in 2" :key="n" class="home-card featured-skeleton" aria-hidden="true">
-            <view class="sk-thumb" />
-            <view class="sk-col">
-              <view class="sk-line" />
-              <view class="sk-line sk-line--short" />
-            </view>
-          </view>
-        </view>
-
-        <view v-else-if="productError && !products.length" class="home-card section-empty">
-          <text class="empty-title">商品加载失败</text>
-          <text class="empty-note">{{ productError }}</text>
-          <button class="empty-btn" @tap="loadProducts()">重新加载</button>
-        </view>
-
-        <view v-else-if="feedProducts.length" class="single-list">
-          <view v-for="product in feedProducts" :key="product.id" class="home-card product-row-card" @tap="openProduct(product.id)">
-            <view class="product-row-thumb">
-              <ProductCover class="cover-fill" :src="storefrontPhotos(product)[0]" :name="product.name" :emoji-size="52" />
-              <text v-if="hasDiscount(product)" class="pick-badge">特惠</text>
-              <text v-if="!product.stock_quantity" class="sold-mask">已售罄</text>
-            </view>
-            <view class="product-row-body">
-              <view class="product-row-top">
-                <text class="product-row-title">{{ product.name }}</text>
-                <text class="product-row-meta">{{ productMetaLine(product) }}</text>
-              </view>
-              <view class="product-row-foot">
-                <view class="pick-price-wrap">
-                  <text class="price-yen">¥</text>
-                  <text class="price-num">{{ yuan(product.price) }}</text>
-                  <text v-if="hasDiscount(product)" class="price-old">¥{{ yuan(product.list_price || '') }}</text>
-                </view>
-                <button
-                  v-if="product.stock_quantity"
-                  class="row-action-btn row-action-btn--outline"
-                  :aria-label="(hasActiveSpecs(product) ? '选规格 ' : '加入菜篮 ') + product.name"
-                  @tap.stop="handleCardAction(product, false)"
-                >
-                  {{ hasActiveSpecs(product) ? '看商品' : '加菜篮' }}
-                </button>
-                <text v-else class="sold-tag">已售罄</text>
-              </view>
-            </view>
-          </view>
-        </view>
-
-        <view v-else class="home-card section-empty">
-          <text class="empty-title">{{ feed === 'offers' ? '暂无特惠商品' : '暂无在售商品' }}</text>
-        </view>
-
-        <view v-if="feedProducts.length" class="feed-more">
-          <text v-if="loadingMoreProducts" class="feed-more-text">正在加载更多好物…</text>
-          <button v-else-if="hasMoreProducts" class="feed-more-btn" @tap="loadMoreProducts">加载更多好物</button>
-          <text v-else class="feed-more-text">已经到底啦，去分类逛逛更多当季鲜货</text>
-        </view>
-
-        <button v-if="preview" class="home-card preview-coupon-bar" aria-label="领券中心" @tap="openCouponCenter">
-          <text class="preview-coupon-title">领券中心</text>
-          <view class="preview-coupon-right">
-            <text class="preview-coupon-note">领取可用礼券</text>
-            <view class="more-chevron" aria-hidden="true" />
-          </view>
+          <text class="live-second-cta">去看看 ›</text>
         </button>
       </view>
+
+      <!-- 无直播场次时：同款左实拍 + 右浅薄荷白活动轮播卡 -->
+      <view v-else class="hero-card">
+        <swiper
+          class="hero-swiper"
+          circular
+          autoplay
+          :interval="5000"
+          :duration="420"
+          @change="onHeroChange"
+        >
+          <swiper-item v-for="slide in shownCampaigns" :key="slide.id">
+            <view class="live-hero-card" @tap="openHeroSlide(slide)">
+              <view class="live-hero-media">
+                <image class="cover-fill" :src="slide.photo" mode="aspectFill" aria-hidden="true" />
+                <view class="live-media-fade" aria-hidden="true" />
+                <view class="live-pill live-pill--sched">
+                  <text class="live-pill-text">{{ slide.kicker || '产地直供' }}</text>
+                </view>
+              </view>
+              <view class="live-hero-info">
+                <text class="live-hero-store">{{ slide.title }}</text>
+                <text class="live-hero-sub">{{ slide.headline || slide.caption }}</text>
+                <view class="live-enter-btn">
+                  <view class="live-play-tri" aria-hidden="true" />
+                  <text class="live-enter-text">进场看看</text>
+                </view>
+              </view>
+            </view>
+          </swiper-item>
+        </swiper>
+        <view v-if="shownCampaigns.length > 1" class="hero-dots" aria-hidden="true">
+          <view
+            v-for="(slide, idx) in shownCampaigns"
+            :key="slide.id"
+            class="hero-dot"
+            :class="{ 'hero-dot--active': heroIndex === idx }"
+          />
+        </view>
+      </view>
+
+      <!-- 暖金私域邀请条：皇冠金卡图标 + 文案 + 棕色描边椭圆按钮 -->
+      <view class="invite-strip" @tap="openPrivateMembership">
+        <view class="invite-left">
+          <image class="invite-vip-icon" src="/static/storefront/icons/invite-vip-card.png" mode="aspectFit" aria-hidden="true" />
+          <text class="invite-copy">
+            {{ isActiveMember ? '已免费加入 · 邀亲友享好礼' : '有邀请码？免费加入' }}
+          </text>
+        </view>
+        <button class="invite-outline-btn" @tap.stop="openPrivateMembership">
+          <text>{{ isActiveMember ? '去邀请' : '填写邀请码' }}</text>
+          <view class="invite-chevron" aria-hidden="true" />
+        </button>
+      </view>
+
+      <!-- 4 项生态绿服务保障条（白底轻框 + 竖向细分隔线） -->
+      <view class="service-bar" aria-label="购物帮助与服务">
+        <button
+          v-for="(entry, idx) in helpEntries"
+          :key="entry.key"
+          class="service-cell"
+          :class="{ 'service-cell--sep': idx > 0 }"
+          @tap="handleHelpEntry(entry)"
+        >
+          <image class="service-icon" :src="'/static/storefront/icons/' + entry.icon + '.png'" mode="aspectFit" aria-hidden="true" />
+          <text class="service-label">{{ entry.label }}</text>
+        </button>
+      </view>
+    </view>
+
+    <!-- 下半浅灰绿画布：4 标签切换 + 2 列高颜值鲜货卡片 -->
+    <view class="home-feed-canvas">
+      <view class="feed-tabs" aria-label="商品推荐分栏">
+        <button
+          v-for="tab in feeds"
+          :key="tab.key"
+          class="feed-tab"
+          :class="{ 'feed-tab--active': feed === tab.key }"
+          :aria-pressed="feed === tab.key"
+          @tap="feed = tab.key"
+        >
+          <text class="feed-tab-text">{{ tab.label }}</text>
+          <view v-if="feed === tab.key" class="feed-bar" aria-hidden="true" />
+        </button>
+      </view>
+
+      <!-- 节令预售分栏（存在真实预售日历时优先展示预售进度卡） -->
+      <template v-if="feed === 'presale' && presaleItems.length">
+        <view class="goods-grid">
+          <view v-for="item in presaleItems" :key="item.id" class="goods-card" @tap="openProduct(item.id)">
+            <view class="goods-photo-wrap">
+              <ProductCover class="cover-fill" :src="item.image_url || '/static/storefront/sample-corn.jpg'" :name="item.name" :emoji-size="56" />
+              <text class="goods-corner-tag goods-corner-tag--green">{{ item.solar_term }}</text>
+            </view>
+            <view class="goods-body">
+              <text class="goods-title">{{ item.name }}</text>
+              <text class="goods-meta">{{ item.presale_ship_date ? '预计 ' + item.presale_ship_date + ' 现摘' : '应季现摘直发' }}</text>
+              <view class="presale-mini-bar">
+                <view class="presale-mini-track">
+                  <view class="presale-mini-fill" :style="{ width: item.progress_percent + '%' }" />
+                </view>
+                <text class="presale-mini-stat">已订 {{ item.presale_sold_count }}/{{ item.presale_limit }}</text>
+              </view>
+              <view class="goods-foot">
+                <view class="goods-price">
+                  <text class="price-yen">¥</text>
+                  <text class="price-whole">{{ splitPrice(item.price).whole }}</text>
+                  <text class="price-frac">{{ splitPrice(item.price).frac }}</text>
+                </view>
+                <button class="goods-cta" @tap.stop="toggleHomePresaleRemind(item)">
+                  {{ item.reminded ? '已提醒' : '提醒我' }}
+                </button>
+              </view>
+            </view>
+          </view>
+        </view>
+      </template>
+
+      <!-- 商品加载骨架 -->
+      <view v-else-if="loading && !products.length" class="goods-grid" aria-busy="true">
+        <view v-for="n in 4" :key="n" class="goods-card goods-skeleton" aria-hidden="true">
+          <view class="sk-photo" />
+          <view class="sk-body">
+            <view class="sk-line" />
+            <view class="sk-line sk-line--short" />
+            <view class="sk-line sk-line--price" />
+          </view>
+        </view>
+      </view>
+
+      <!-- 加载异常态 -->
+      <view v-else-if="productError && !products.length" class="section-empty" role="alert">
+        <text class="empty-title">商品加载失败</text>
+        <text class="empty-note">{{ productError }}</text>
+        <button class="empty-btn" @tap="loadProducts()">重新加载</button>
+      </view>
+
+      <!-- 双列生鲜卡片流 -->
+      <view v-else-if="feedProducts.length" class="goods-grid">
+        <view v-for="product in feedProducts" :key="product.id" class="goods-card" @tap="openProduct(product.id)">
+          <view class="goods-photo-wrap">
+            <ProductCover class="cover-fill" :src="storefrontPhotos(product)[0]" :name="product.name" :emoji-size="56" />
+            <text v-if="hasDiscount(product)" class="goods-corner-tag">特惠</text>
+            <text v-if="!product.stock_quantity" class="sold-mask">已售罄</text>
+          </view>
+
+          <view class="goods-body">
+            <text class="goods-title">{{ product.name }}</text>
+            <text class="goods-meta">{{ productMetaLine(product) }}</text>
+            <view class="goods-tag-row">
+              <text class="goods-tag">{{ productBadgeLabel(product) }}</text>
+            </view>
+            <view class="goods-foot">
+              <view class="goods-price">
+                <text class="price-yen">¥</text>
+                <text class="price-whole">{{ splitPrice(product.price).whole }}</text>
+                <text class="price-frac">{{ splitPrice(product.price).frac }}</text>
+                <text v-if="hasActiveSpecs(product)" class="price-from">起</text>
+              </view>
+              <button
+                v-if="product.stock_quantity"
+                class="goods-cta"
+                :aria-label="(hasActiveSpecs(product) ? '选规格 ' : '加入菜篮 ') + product.name"
+                @tap.stop="handleCardAction(product)"
+              >
+                {{ hasActiveSpecs(product) ? '选规格' : '加菜篮' }}
+              </button>
+              <text v-else class="sold-tag">已售罄</text>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 空态 -->
+      <view v-else class="section-empty">
+        <text class="empty-title">暂无相关商品</text>
+        <text class="empty-note">可以切换其他分栏或去分类逛逛当季鲜货</text>
+        <button class="empty-btn" @tap="goCategory()">去逛分类</button>
+      </view>
+
+      <view v-if="feedProducts.length && !(feed === 'presale' && presaleItems.length)" class="feed-more">
+        <text v-if="loadingMoreProducts" class="feed-more-text">正在加载更多好物…</text>
+        <button v-else-if="hasMoreProducts" class="feed-more-btn" @tap="loadMoreProducts">加载更多好物</button>
+        <text v-else class="feed-more-text">已经到底啦，去分类逛逛更多当季鲜货</text>
+      </view>
+
+      <button v-if="preview" class="preview-coupon-bar" aria-label="领券中心" @tap="openCouponCenter">
+        <text class="preview-coupon-title">领券中心</text>
+        <view class="preview-coupon-right">
+          <text class="preview-coupon-note">领取可用礼券</text>
+          <view class="more-chevron" aria-hidden="true" />
+        </view>
+      </button>
     </view>
 
     <BottomNav current="home" home-style :cart-badge="cartItems" />
@@ -366,7 +289,7 @@ import { fetchCategories, fetchHomeConfig, fetchProducts, fetchStores, imageUrl,
 import { readBrowseRegion, regionPage, regionParams } from '@/services/browse-region'
 import { fetchRegionalHome, type ConfiguredRegion } from '@/services/market-region'
 import { searchUrl } from '@/services/storefront-search'
-import { addToCart, cartCount } from '@/services/cart'
+import { addToCartDetailed, cartCount, syncCart } from '@/services/cart'
 import { couponCenterUrl } from '@/services/coupons-ui'
 import { fetchLiveSessions, type LiveSession } from '@/services/live'
 import { isLoggedIn } from '@/services/consumer'
@@ -377,7 +300,7 @@ import { marketHero, orderPreviewProducts, storefrontCover, storefrontPhotos } f
 type CategoryShortcut = { icon: string; label: string; match?: RegExp; keyword?: string; nearby?: boolean }
 type PrimaryChannel = {
   key: string
-  icon: string
+  art: string
   label: string
   matchOrder?: RegExp[]
   keyword?: string
@@ -393,8 +316,8 @@ type LiveCard = {
   id: string
   photo: string
   title: string
-  storeLine: string
-  statusLine: string
+  storeTitle: string
+  subtitle: string
   action: string
   isLive: boolean
   storeLink?: boolean
@@ -427,32 +350,32 @@ const shortcuts: CategoryShortcut[] = [
   { icon: 'rice', label: '粮油副食', match: /粮油|粮食|副食|米面|谷物/, keyword: '米' },
 ]
 
-// 面向 40–70 岁的 4 大高频直达频道（按优先级匹配真实分类 ID，无对应分类时走关键词搜索，避免误落无关分类）
+// 4 大高频直达频道（按优先级匹配真实分类 ID，无对应分类时走关键词搜索）
 const primaryChannels: PrimaryChannel[] = [
-  { key: 'fruit', icon: 'fruit', label: '时令鲜果', matchOrder: [/时令水果|鲜果|水果|果品/], keyword: '水果' },
-  { key: 'produce', icon: 'produce', label: '新鲜蔬菜', matchOrder: [/新鲜蔬菜|时令蔬菜|蔬菜|鲜菜|叶菜/], keyword: '菜' },
-  { key: 'rice', icon: 'rice', label: '粮油土货', matchOrder: [/粮油|米面|五谷|粮食|副食|干货|杂粮/], keyword: '粮油' },
-  { key: 'pickup', icon: 'store', label: '定点自提', pickup: true },
+  { key: 'fruit', art: homeArt + 'category-fruit-v2.png', label: '时令鲜果', matchOrder: [/时令水果|鲜果|水果|果品/], keyword: '水果' },
+  { key: 'produce', art: homeArt + 'category-produce-v2.png', label: '新鲜蔬菜', matchOrder: [/新鲜蔬菜|时令蔬菜|蔬菜|鲜菜|叶菜/], keyword: '菜' },
+  { key: 'rice', art: homeArt + 'category-rice-v2.png', label: '粮油土货', matchOrder: [/粮油|米面|五谷|粮食|副食|干货|杂粮/], keyword: '粮油' },
+  { key: 'pickup', art: homeArt + 'category-pickup-v2.png', label: '定点自提', pickup: true },
 ]
 
 const helpEntries: HelpEntry[] = [
-  { key: 'origin', icon: 'home-srv-leaf', label: '看产地' },
-  { key: 'delivery', icon: 'home-srv-truck', label: '查配送', note: '支持送货上门与同店定点自提；具体运费、起送门槛与可用自提点以确认订单页实时核算为准。' },
-  { key: 'aftersales', icon: 'home-srv-shield', label: '问售后', note: '收到商品后请尽快开箱检查，保留商品和包装并拍照，前往「我的订单」发起售后申请，由店铺核实处理。' },
-  { key: 'support', icon: 'home-srv-headset', label: '找客服' },
+  { key: 'origin', icon: 'srv-pin-green', label: '看产地' },
+  { key: 'delivery', icon: 'srv-truck-green', label: '查配送', note: '支持送货上门与同店定点自提；具体运费、起送门槛与可用自提点以确认订单页实时核算为准。' },
+  { key: 'aftersales', icon: 'srv-shield-green', label: '问售后', note: '收到商品后请尽快开箱检查，保留商品和包装并拍照，前往「我的订单」发起售后申请，由店铺核实处理。' },
+  { key: 'support', icon: 'srv-headset-green', label: '找客服' },
 ]
 
 const campaigns = [
-  { id: 'strawberry', title: '本地时令', headline: '果园鲜选', caption: '果园直采 · 新鲜直达', photo: '/static/storefront/strawberry-gallery-banner.jpg', category: shortcuts[1] },
-  { id: 'orange', title: '果香正好', headline: '鲜果上桌', caption: '甜蜜鲜果 · 好物不远', photo: homeArt + 'orange-hero.jpg', category: shortcuts[1] },
-  { id: 'produce', title: '田间采鲜', headline: '时令果蔬', caption: '本地好物 · 送到餐桌', photo: marketHero, category: shortcuts[0] },
+  { id: 'strawberry', title: '青禾农场', headline: '带你看看今天现摘的草莓', caption: '果园直采 · 新鲜直达', photo: homeArt + 'strawberry-live.jpg', category: shortcuts[1] },
+  { id: 'orange', title: '山谷鲜果园', headline: '当季鲜果现摘现发', caption: '甜蜜鲜果 · 好物不远', photo: homeArt + 'orange-hero.jpg', category: shortcuts[1] },
+  { id: 'produce', title: '田间采鲜', headline: '清晨现摘直达餐桌', caption: '本地好物 · 送到餐桌', photo: marketHero, category: shortcuts[0] },
 ]
 
 const feeds = [
-  { key: 'local', label: '大家常买' },
-  { key: 'offers', label: '特惠好货' },
-  { key: 'new', label: '当季上新' },
-  { key: 'origin', label: '产地直供' },
+  { key: 'featured', label: '产地精选' },
+  { key: 'farms', label: '本地农场' },
+  { key: 'drama', label: '短剧同款' },
+  { key: 'presale', label: '节令预售' },
 ] as const
 
 const heroIndex = ref(0)
@@ -469,7 +392,7 @@ const productError = ref('')
 const liveLoading = ref(true)
 const liveError = ref('')
 const cartItems = ref(0)
-const feed = ref<typeof feeds[number]['key']>('local')
+const feed = ref<typeof feeds[number]['key']>('featured')
 const hasMoreProducts = ref(false)
 const loadingMoreProducts = ref(false)
 const homePageSize = 16
@@ -515,14 +438,14 @@ const shownCampaigns = computed<HeroSlide[]>(() => {
       title: b.title,
       headline: b.headline || '',
       caption: b.caption || '',
-      photo: b.image_url ? (b.image_url.startsWith('/static/') ? b.image_url : imageUrl(b.image_url)) : '/static/storefront/strawberry-gallery-banner.jpg',
+      photo: b.image_url ? (b.image_url.startsWith('/static/') ? b.image_url : imageUrl(b.image_url)) : homeArt + 'strawberry-live.jpg',
       linkType: b.link_type,
       linkTarget: b.link_target,
     }))
   }
   return regionalHome.value?.banner_title
-    ? [{ id: 'regional', kicker: '时令鲜采', title: regionalHome.value.banner_title, headline: '', caption: regionalHome.value.banner_subtitle || '本地农产',
-      photo: '/static/storefront/strawberry-gallery-banner.jpg', category: shortcuts[0] }, ...campaigns.slice(1)]
+    ? [{ id: 'regional', kicker: '时令鲜采', title: regionalHome.value.banner_title, headline: regionalHome.value.banner_subtitle || '本地农产直发', caption: regionalHome.value.banner_subtitle || '本地农产',
+      photo: homeArt + 'strawberry-live.jpg', category: shortcuts[0] }, ...campaigns.slice(1)]
     : campaigns
 })
 
@@ -531,14 +454,18 @@ const regionalCategories = computed(() => (regionalHome.value?.category_ids || [
 const browseRegion = computed(() => {
   const region = browsePreference.value
   if (!region) return '选择地区'
+  if (region.city && region.district && region.city !== region.district) {
+    return `${region.city} · ${region.district}`
+  }
   return region.district || region.city || region.province.replace(/(省|市)$/, '')
 })
 
-const dramaStripTitle = computed(() => {
-  const firstStore = stores.value[0]
-  if (firstStore?.name) return `看看 ${firstStore.name} 实时鲜货`
-  return '逛逛本地合作农场 · 当季现摘'
-})
+function regionalCategoryIcon(name: string) {
+  if (/水果|鲜果|果/.test(name)) return homeArt + 'category-fruit-v2.png'
+  if (/蔬|菜/.test(name)) return homeArt + 'category-produce-v2.png'
+  if (/粮|油|米|干货|土货/.test(name)) return homeArt + 'category-rice-v2.png'
+  return homeArt + 'category-pickup-v2.png'
+}
 
 function hasDiscount(product: Product) {
   return !!product.list_price && Number(product.list_price) > Number(product.price)
@@ -548,56 +475,44 @@ function hasActiveSpecs(product: Product) {
   return (product.specs || []).some(s => s.is_active)
 }
 
-function productDisplayTitle(product: Product) {
-  const storeName = storeNames.value.get(product.store_id)
-  if (storeName && !product.name.includes(storeName)) return `${storeName} · ${product.name}`
-  return product.name
+function splitPrice(value?: string | number | null) {
+  const formatted = yuan(value ?? 0)
+  const dot = formatted.indexOf('.')
+  if (dot < 0) return { whole: formatted, frac: '.00' }
+  return { whole: formatted.slice(0, dot), frac: formatted.slice(dot) }
 }
 
 function productMetaLine(product: Product) {
-  const parts = [product.origin_place, product.unit].filter(Boolean)
-  return parts.join(' · ') || storeNames.value.get(product.store_id) || '产地直发'
+  const origin = product.origin_place || storeNames.value.get(product.store_id) || '本地直采'
+  const specText = hasActiveSpecs(product) ? '多规格' : (product.unit || '当季鲜货')
+  return `${origin} · ${specText}`
 }
 
-function cardActionLabel(multiSpec: boolean, isPrimary: boolean) {
-  if (multiSpec) return isPrimary ? '选规格' : '看商品'
-  return '加菜篮'
-}
-
-function formatScheduledTime(iso: string | null) {
-  if (!iso) return '即将开播'
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return '即将开播'
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  const hour = String(date.getHours()).padStart(2, '0')
-  const minute = String(date.getMinutes()).padStart(2, '0')
-  return `${month}-${day} ${hour}:${minute} 开播`
+function productBadgeLabel(product: Product) {
+  if (hasDiscount(product)) return '特惠直降'
+  if (hasActiveSpecs(product)) return '农场直供'
+  return '产地直发'
 }
 
 const feedProducts = computed(() => {
+  const ordered = orderPreviewProducts(products.value)
   switch (feed.value) {
-    case 'offers': return products.value.filter(hasDiscount)
-    case 'new': return products.value
-    case 'origin': return orderPreviewProducts(products.value.filter(product => product.origin_place))
-    default: return orderPreviewProducts(products.value)
+    case 'farms': {
+      const withOrigin = ordered.filter(p => p.origin_place || storeNames.value.has(p.store_id))
+      return withOrigin.length ? withOrigin : ordered
+    }
+    case 'drama': {
+      const discounted = ordered.filter(hasDiscount)
+      const rest = ordered.filter(p => !hasDiscount(p))
+      return [...discounted, ...rest]
+    }
+    case 'presale': {
+      const seasonal = ordered.filter(p => p.stock_quantity > 0)
+      return seasonal.length ? seasonal : ordered
+    }
+    default:
+      return ordered
   }
-})
-
-// 首屏「今天吃点啥」展示 3 个单列大选购卡，信息清楚不拥挤
-const quickPicks = computed(() => {
-  const available = orderPreviewProducts(products.value).filter(product => product.stock_quantity > 0)
-  const byId = new Map(available.map(product => [product.id, product]))
-  const featured = preview
-    ? ['ed678f7d-d7b8-5cbb-bf50-d49c73913134', '2a6bc4ab-22ac-5b34-a09c-2c6d49096c49', '31e95ce4-6397-5688-b2e6-e7754fc8941d', '51f28cbf-886d-53a1-ad71-f907dc8de9c7']
-      .flatMap(id => byId.has(id) ? [byId.get(id)!] : [])
-    : available.filter(hasDiscount)
-  return [...new Set([...featured, ...available])].slice(0, 3).map(product => ({
-    product,
-    photo: storefrontPhotos(product)[0],
-    discount: hasDiscount(product),
-    multiSpec: hasActiveSpecs(product),
-  }))
 })
 
 const liveCards = computed<LiveCard[]>(() => {
@@ -608,15 +523,13 @@ const liveCards = computed<LiveCard[]>(() => {
       const store = storeById.value.get(session.store_id)
       const cover = store ? storefrontCover(store) : ''
       const isLive = session.status === 'live'
-      const locality = store?.city || store?.district || ''
-      const storeLine = locality ? `${locality} · ${session.store_name}` : session.store_name
       return {
         id: session.id,
         title: session.title,
-        storeLine,
+        storeTitle: session.store_name || store?.name || '合作农场直播',
+        subtitle: session.title || '带你看看今天现摘的新鲜好货',
         photo: preview ? homeArt + (index === 0 ? 'strawberry-live.jpg' : 'orchard-live.jpg') : cover || farmPhoto,
-        statusLine: isLive ? '正在直播' : formatScheduledTime(session.scheduled_at),
-        action: isLive ? '进直播间' : '看预告',
+        action: isLive ? '进入直播间' : '预约看播',
         isLive,
       }
     })
@@ -712,15 +625,20 @@ async function load() {
 
 function refreshCartCount() { cartItems.value = cartCount() }
 
-async function handleCardAction(product: Product, pickSpecDirectly: boolean) {
+async function handleCardAction(product: Product) {
   const activeSpecs = (product.specs || []).filter(s => s.is_active)
   if (activeSpecs.length > 0) {
-    openProduct(product.id, pickSpecDirectly)
+    openProduct(product.id, true)
     return
   }
   try {
-    if (!await addToCart(product)) return uni.showToast({ title: '该商品暂时无货', icon: 'none' })
+    if (isLoggedIn()) await syncCart()
+    const result = await addToCartDetailed(product, 1)
     refreshCartCount()
+    if (result.added <= 0) {
+      uni.showToast({ title: '库存不足或已达上限', icon: 'none' })
+      return
+    }
     uni.showToast({ title: '已加入菜篮子', icon: 'success' })
   } catch { uni.showToast({ title: '菜篮子更新失败，请重试', icon: 'none' }) }
 }
@@ -788,15 +706,6 @@ function handleHelpEntry(entry: HelpEntry) {
   if (entry.note) {
     uni.showModal({ title: entry.label, content: entry.note, showCancel: false })
   }
-}
-
-function openDramaTarget() {
-  const firstStore = stores.value[0]
-  if (firstStore?.id) {
-    uni.navigateTo({ url: '/pages/store/detail?id=' + encodeURIComponent(firstStore.id) })
-    return
-  }
-  goNearby()
 }
 
 function goLive() { uni.redirectTo({ url: '/pages/live/index' }) }
