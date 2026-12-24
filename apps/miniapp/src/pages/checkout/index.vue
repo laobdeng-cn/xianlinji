@@ -2,17 +2,6 @@
   <view class="page-root shopping-page checkout-page ui-page ui-dock-page ui-reading-page">
     <view class="checkout-nav"><AccountPageHeader title="确认订单" :custom-back="needsLogin" @back="backToShopping" /></view>
 
-    <view class="rural-banner">
-      <view class="rural-brand-copy">
-        <view class="rural-brand-icon"><MarketIcon name="leaf-white" :size="24" /></view>
-        <text class="rural-brand-name">自戎贡耕</text>
-        <text class="rural-slogan">本地鲜产 · 邻里优选</text>
-      </view>
-      <view class="rural-media-box" aria-hidden="true">
-        <image class="rural-landscape-img" src="/static/storefront/checkout-fields.jpg" mode="aspectFill" />
-      </view>
-    </view>
-
     <view v-if="membershipBlocked" class="checkout-member-gate">
       <InviteGateCard
         mode="checkout"
@@ -40,7 +29,7 @@
 
     <template v-else>
       <view id="checkout-address" class="address-section">
-        <view class="fulfillment-switch shopping-card" role="tablist" aria-label="收货方式">
+        <view class="fulfillment-switch" role="tablist" aria-label="收货方式">
           <button
             class="fulfillment-tab"
             :class="{ active: fulfillmentMode === 'delivery' }"
@@ -49,8 +38,7 @@
             :aria-selected="fulfillmentMode === 'delivery'"
             @tap="switchFulfillmentMode('delivery')"
           >
-            <text class="fulfillment-tab-title">快递 / 同城配送</text>
-            <text class="fulfillment-tab-sub">送货上门</text>
+            <text class="fulfillment-tab-title">{{ fulfillmentMode === 'delivery' ? '✓ ' : '' }}送货上门</text>
           </button>
           <button
             class="fulfillment-tab"
@@ -60,11 +48,7 @@
             :aria-selected="fulfillmentMode === 'pickup'"
             @tap="switchFulfillmentMode('pickup')"
           >
-            <view class="fulfillment-tab-top">
-              <text class="fulfillment-tab-title">本地免费自提</text>
-              <text class="fulfillment-free-pill">0运费</text>
-            </view>
-            <text class="fulfillment-tab-sub">凭核销码到点提货</text>
+            <text class="fulfillment-tab-title">{{ fulfillmentMode === 'pickup' ? '✓ ' : '' }}到店自提</text>
           </button>
         </view>
 
@@ -121,7 +105,7 @@
               <view class="address-mark pickup-mark"><MarketIcon name="pin" :size="32" class="address-pin" /></view>
               <view class="address-copy">
                 <text class="recipient">{{ chosenStoreIds.length > 1 ? '跨店商品暂不支持合并自提' : eligiblePickupPoints.length ? '请选择本地自提点' : '当前店铺暂无可用自提点' }}</text>
-                <text class="place">{{ chosenStoreIds.length > 1 ? '请切换为快递/同城配送，或返回购物车按店铺分别结算' : eligiblePickupPoints.length ? '点击下方选择一个自提点即可免运费结算' : '当前商品所属门店暂未开放自提点，请切换为快递/同城配送' }}</text>
+                <text class="place">{{ chosenStoreIds.length > 1 ? '请切换为送货上门，或返回菜篮子按店铺分别结算' : eligiblePickupPoints.length ? '点击下方选择一个自提点即可免运费结算' : '当前商品所属门店暂未开放自提点，请切换为送货上门' }}</text>
               </view>
             </view>
           </view>
@@ -160,7 +144,6 @@
             </view>
             <MarketIcon :name="addressPickerOpen ? 'down' : 'chevron'" :size="24" class="address-chevron" />
           </button>
-          <view class="mail-stripe" aria-hidden="true" />
         </view>
         <view v-else class="shopping-card address-card">
           <button class="address-trigger address-empty" @tap="openAddressPicker">
@@ -171,7 +154,6 @@
             </view>
             <MarketIcon name="chevron" :size="24" class="address-chevron" />
           </button>
-          <view class="mail-stripe" aria-hidden="true" />
         </view>
 
         <view v-if="addressPickerOpen && addresses.length" class="shopping-card address-options" aria-label="选择收货地址">
@@ -225,12 +207,10 @@
             <view v-if="card.storeQuote" :id="'checkout-store-' + card.quotedIndex" class="store-delivery">
               <view v-if="!addressBlocksDelivery(card.storeQuote)" class="delivery-row">
                 <view class="delivery-row-left">
-                  <MarketIcon name="truck" :size="24" />
-                  <text class="delivery-label">配送方式</text>
+                  <text class="delivery-label">取货方式</text>
                 </view>
                 <view class="delivery-row-right">
-                  <text class="delivery-mode">{{ card.storeQuote.mode === 'pickup' ? '本地免费自提' : card.storeQuote.mode === 'local' ? '同城预约鲜配' : card.storeQuote.mode === 'express' ? '全国冷链快递' : '商家发货' }}</text>
-                  <text class="delivery-fee">{{ card.storeQuote.mode === 'pickup' ? '自提免运费 ¥0.00' : card.storeQuote.free_shipping_applied ? '满额包邮 ¥0.00' : Number(card.storeQuote.delivery_fee) ? '¥' + yuan(card.storeQuote.delivery_fee) : '免运费 ¥0.00' }}</text>
+                  <text class="delivery-mode">{{ card.storeQuote.mode === 'pickup' ? '自提免运费' : card.storeQuote.mode === 'local' ? '同城配送' : card.storeQuote.mode === 'express' ? '快递配送' : '商家发货' }}</text>
                 </view>
               </view>
               <text
@@ -284,8 +264,8 @@
           </view>
         </view>
         <view v-else class="empty-panel shopping-card">
-          <text class="empty-title">购物车没有可结算商品</text>
-          <button class="ghost-button continue-button" @tap="backToShopping">返回购物车</button>
+          <text class="empty-title">菜篮子没有可结算商品</text>
+          <button class="ghost-button continue-button" @tap="backToShopping">返回菜篮子</button>
         </view>
       </view>
 
@@ -335,7 +315,7 @@
         </view>
       </CheckoutBenefits>
 
-      <view v-if="chosen.length && hasDestination" class="shopping-card wallet-pay-card">
+      <view v-if="chosen.length && hasDestination && walletBalanceCents > 0" class="shopping-card wallet-pay-card">
         <view class="wallet-pay-head">
           <view class="wallet-pay-copy">
             <view class="wallet-pay-title-row">
@@ -382,13 +362,13 @@
           </view>
         </view>
         <view class="summary-row">
-          <text>商品总额（共 {{ chosenQuantity }} 件）</text>
+          <text>商品小计</text>
           <text class="summary-value">¥{{ yuan(displaySubtotal) }}</text>
         </view>
         <view class="summary-row">
-          <text>{{ fulfillmentMode === 'pickup' ? '本地自提运费' : '配送费' }}</text>
+          <text>配送费</text>
           <text v-if="!deliveryBlocked && quote && quote.delivery_amount !== null" class="summary-value">
-            {{ fulfillmentMode === 'pickup' ? '免运费 ¥0.00' : '¥' + yuan(quote.delivery_amount) }}
+            {{ fulfillmentMode === 'pickup' ? '¥0.00' : '¥' + yuan(quote.delivery_amount) }}
           </text>
           <text v-else class="summary-pending">{{ pendingFeeText }}</text>
         </view>
@@ -440,9 +420,11 @@
             <text class="total-hint pending-warning">{{ pendingFeeText }}</text>
           </template>
           <template v-else>
-            <text class="total-count">共 {{ chosenQuantity }} 件商品</text>
+            <text class="total-label">{{ walletAppliedCents > 0 ? (cashPayableCents === 0 ? '储值全额支付' : '微信另付') : totalLabel }}</text>
             <text v-if="quote?.total_amount == null" class="total-sub">{{ pendingFeeText }}</text>
-            <text v-else-if="(Number(quote?.coupon_discount) || 0) + (Number(quote?.points_applied) || 0) > 0" class="total-saved">已优惠 ¥{{ yuan(((Number(quote?.coupon_discount) || 0) + (Number(quote?.points_applied) || 0)) / 100) }}</text>
+            <text v-else class="purchase-amount total">
+              ¥{{ yuan(walletAppliedCents > 0 ? (cashPayableCents === 0 ? walletAppliedCents / 100 : cashPayableCents / 100) : quote.total_amount) }}
+            </text>
           </template>
         </view>
         <button class="submit" :disabled="busy || quoting || needsQuoteReview" @tap="runPrimaryAction">{{ primaryLabel }}</button>
@@ -1318,109 +1300,43 @@ async function submit() {
 </script>
 <style scoped>
 .checkout-page {
-  --ui-gutter: 8px;
+  --ui-gutter: 14px;
   --ui-header-gutter: 0px;
-  --ui-dock-height: 60px;
-  padding: 0 8px calc(var(--ui-dock-height) + max(var(--ui-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)) + 16px);
-  background: #f5f5f7;
-  color: #18181b;
+  --ui-dock-height: 76px;
+  padding: 0 14px calc(var(--ui-dock-height) + max(var(--ui-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)) + 20px);
+  background: var(--ui-bg, #F6F3EC);
+  color: var(--ui-text, #202B23);
 }
 .checkout-nav {
   position: sticky;
   top: 0;
   z-index: 22;
-  --ui-header-background: #f5f5f7;
-  --ui-surface: #ffffff;
-  --ui-line: #ececf0;
-  background: #f5f5f7;
+  --ui-header-background: #F6F3EC;
+  --ui-surface: #FFFFFF;
+  --ui-line: #DFE4DC;
+  background: var(--ui-bg, #F6F3EC);
+  margin: 0 -14px 10px;
 }
 .checkout-member-gate {
   margin: 12px 0;
 }
 .free-ship-tip {
   display: block;
-  margin-top: 6px;
-  font-size: 12px;
-  color: #15803d;
+  margin-top: 8px;
+  font-size: 14px;
+  color: var(--ui-green, #234B36);
   font-weight: 600;
 }
 
 .shopping-card {
-  background: #ffffff;
-  border: 1px solid #ececf0;
-  border-radius: 14px;
-  box-shadow: 0 1px 6px rgba(24, 24, 27, 0.03);
+  background: var(--ui-surface, #FFFFFF);
+  border: 1px solid var(--ui-line, #DFE4DC);
+  border-radius: 16px;
+  box-shadow: none;
 }
 
-.rural-banner {
-  position: relative;
-  display: flex;
-  align-items: center;
-  height: 46px;
-  min-height: 46px;
-  margin: 0 -8px 6px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 0;
-  background: #fff5f6;
-  overflow: hidden;
-}
-.rural-brand-copy {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 1;
-  min-width: 0;
-  padding-right: 34%;
-}
-.rural-brand-icon {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: #dc2430;
-}
-.rural-brand-name {
-  flex: none;
-  color: #dc2430;
-  font-size: 15px;
-  font-weight: 800;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-.rural-slogan {
-  color: #6b7280;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.rural-media-box {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  width: 100%;
-  height: 100%;
-  background: transparent;
-  overflow: hidden;
-  pointer-events: none;
-}
-.rural-landscape-img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center;
-}
-
-.empty-title { color: #19241d; }
-.empty-note { color: #5b6d61; }
+.empty-title { color: var(--ui-text, #202B23); font-size: 18px; }
+.empty-note { color: var(--ui-muted, #505D54); font-size: 15px; }
 .checkout-recovery {
   display: flex;
   flex-wrap: wrap;
@@ -1431,25 +1347,25 @@ async function submit() {
 .checkout-recovery button,
 .continue-button {
   min-width: 120px;
-  min-height: var(--ui-tap);
+  min-height: 48px;
   height: auto;
   margin: 0;
-  padding: 8px 18px;
-  border-radius: 999px;
-  font-size: 14px;
+  padding: 10px 20px;
+  border-radius: 14px;
+  font-size: 16px;
   font-weight: 700;
   line-height: 1.25;
 }
 .checkout-recovery .ghost-button,
 .continue-button {
-  border: 1px solid #dc2430;
-  background: #ffffff;
-  color: #dc2430;
+  border: 1.5px solid var(--ui-green, #234B36);
+  background: #FFFFFF;
+  color: var(--ui-green, #234B36);
 }
 .checkout-recovery .purchase-button {
   border: 0;
-  background: #dc2430;
-  color: #ffffff;
+  background: var(--ui-brand, #B92329);
+  color: #FFFFFF;
 }
 .continue-button { margin-top: 12px; }
 
@@ -1470,7 +1386,7 @@ async function submit() {
 }
 
 .address-section {
-  margin-bottom: 8px;
+  margin-bottom: 12px;
 }
 .address-card {
   overflow: hidden;
@@ -1478,41 +1394,38 @@ async function submit() {
 .address-trigger {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
-  min-height: 52px;
+  min-height: 68px;
   margin: 0;
-  padding: 8px 10px;
+  padding: 14px 14px;
   border: 0;
   border-radius: 0;
-  background: #ffffff;
+  background: #FFFFFF;
   text-align: left;
-  line-height: 1.3;
+  line-height: 1.4;
 }
 .address-empty {
-  min-height: 52px;
+  min-height: 68px;
 }
 .address-mark {
   display: grid;
   place-items: center;
   flex: none;
-  width: 22px;
-  height: 22px;
-  border: 0;
-  border-radius: 0;
+  width: 28px;
+  height: 28px;
   background: transparent;
 }
 .address-empty .address-mark {
-  width: 32px;
-  height: 32px;
-  border: 1px solid #fecdd3;
+  width: 36px;
+  height: 36px;
+  border: 1px solid #C8DEC9;
   border-radius: 50%;
-  background: #fff1f2;
+  background: var(--ui-green-soft, #E8F2E8);
 }
 .address-pin,
 .address-chevron {
   flex: none;
-  filter: none;
 }
 .address-copy {
   flex: 1;
@@ -1522,66 +1435,55 @@ async function submit() {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 8px;
 }
 .recipient {
   display: block;
-  color: #19241d;
-  font-size: 14px;
+  color: var(--ui-text, #202B23);
+  font-size: 17px;
   font-weight: 700;
-  line-height: 1.25;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 .default-address {
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: #fff1f2;
-  color: #dc2430;
-  font-size: 10.5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--ui-green-soft, #E8F2E8);
+  color: var(--ui-green, #234B36);
+  font-size: 13px;
   font-weight: 700;
 }
 .place {
   display: block;
-  margin-top: 2px;
-  color: #6b7280;
-  font-size: 12px;
-  line-height: 1.3;
+  margin-top: 4px;
+  color: var(--ui-muted, #505D54);
+  font-size: 15px;
+  line-height: 1.4;
   overflow-wrap: anywhere;
-}
-.mail-stripe {
-  height: 3px;
-  width: 100%;
-  background: repeating-linear-gradient(
-    -45deg,
-    #dc2430 0 12px,
-    #ffffff 12px 18px,
-    #f59e0b 18px 30px,
-    #ffffff 30px 36px
-  );
 }
 
 .address-options {
-  margin-top: 6px;
-  padding: 8px 10px 10px;
+  margin-top: 8px;
+  padding: 10px 12px 12px;
 }
 .address-option {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
-  min-height: var(--ui-tap);
-  margin: 4px 0;
-  padding: 8px 10px;
-  border: 1px solid #ececf0;
-  border-radius: 10px;
-  background: #ffffff;
+  min-height: 56px;
+  margin: 6px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-line, #DFE4DC);
+  border-radius: 12px;
+  background: #FFFFFF;
   text-align: left;
-  line-height: 1.35;
+  line-height: 1.4;
 }
 .address-option.picked {
-  border-color: #dc2430;
-  background: #fff5f6;
+  border-color: var(--ui-green, #234B36);
+  background: var(--ui-green-soft, #E8F2E8);
 }
 .address-option-copy {
   flex: 1;
@@ -1589,13 +1491,14 @@ async function submit() {
 }
 .address-check {
   flex: none;
-  color: #dc2430;
+  color: var(--ui-green, #234B36);
+  font-size: 18px;
   font-weight: 800;
 }
 .address-option-actions {
   display: flex;
-  gap: 8px;
-  margin-top: 8px;
+  gap: 10px;
+  margin-top: 10px;
 }
 .address-option-actions .checkout-action {
   flex: 1;
@@ -1604,21 +1507,21 @@ async function submit() {
 .store-cards {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 }
 .store-card {
-  padding: 4px 10px 6px;
+  padding: 10px 14px 10px;
 }
 .store-card-head {
   display: flex;
   align-items: center;
-  gap: 5px;
-  min-height: 28px;
-  height: 28px;
-  border-bottom: 1px solid #eef4ef;
-  color: #19241d;
-  font-size: 13px;
-  font-weight: 700;
+  gap: 8px;
+  min-height: 36px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--ui-line, #DFE4DC);
+  color: var(--ui-text, #202B23);
+  font-size: 17px;
+  font-weight: 800;
 }
 .store-card-name {
   min-width: 0;
@@ -1631,9 +1534,9 @@ async function submit() {
 .item {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 8px 0;
-  border-bottom: 1px solid #f0f5f1;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--ui-line, #DFE4DC);
 }
 .item:last-child {
   border-bottom: 0;
@@ -1641,15 +1544,15 @@ async function submit() {
 .item-photo-wrap {
   position: relative;
   flex: none;
-  width: 54px;
-  height: 54px;
+  width: 64px;
+  height: 64px;
 }
 .item-photo {
-  width: 54px;
-  height: 54px;
-  border: 1px solid #e7f0e9;
-  border-radius: 8px;
-  background: #f4f9f5;
+  width: 64px;
+  height: 64px;
+  border: 1px solid var(--ui-line, #DFE4DC);
+  border-radius: 10px;
+  background: var(--ui-bg, #F6F3EC);
   overflow: hidden;
 }
 .checkbox {
@@ -1657,24 +1560,22 @@ async function submit() {
   top: 3px;
   left: 3px;
   z-index: 2;
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
   margin: 0;
   padding: 0;
-  border: 1.5px solid #6b8072;
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.92);
-  color: #ffffff;
-  font-size: 11px;
+  border: 1.5px solid var(--ui-control, #738477);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.94);
+  color: #FFFFFF;
+  font-size: 13px;
   font-weight: 800;
-  line-height: 15px;
+  line-height: 19px;
   text-align: center;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
 }
 .checkbox.checked {
-  border-color: #dc2430;
-  background: #dc2430;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85);
+  border-color: var(--ui-green, #234B36);
+  background: var(--ui-green, #234B36);
 }
 .item-info {
   flex: 1;
@@ -1682,33 +1583,33 @@ async function submit() {
 }
 .item-name {
   display: block;
-  color: #19241d;
-  font-size: 13.5px;
+  color: var(--ui-text, #202B23);
+  font-size: 17px;
   font-weight: 700;
-  line-height: 1.3;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 .item-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   margin-top: 4px;
 }
 .item-spec {
-  color: #67796d;
-  font-size: 11px;
-  line-height: 1.3;
+  color: var(--ui-muted, #505D54);
+  font-size: 15px;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 .item-origin {
   max-width: 100%;
   box-sizing: border-box;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: #e8f6ec;
-  color: #197239;
-  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--ui-green-soft, #E8F2E8);
+  color: var(--ui-green, #234B36);
+  font-size: 13px;
   font-weight: 600;
   line-height: 1.3;
   overflow-wrap: anywhere;
@@ -1721,63 +1622,63 @@ async function submit() {
 }
 .unit-price {
   display: block;
-  color: #dc2430;
-  font-size: 15px;
+  color: var(--ui-text, #202B23);
+  font-size: 17px;
   font-weight: 800;
-  line-height: 1.2;
+  line-height: 1.25;
 }
 .item-qty {
   display: block;
-  margin-top: 3px;
-  color: #67796d;
-  font-size: 12px;
+  margin-top: 4px;
+  color: var(--ui-muted, #505D54);
+  font-size: 15px;
   font-weight: 600;
   line-height: 1.2;
 }
 
 .store-delivery {
-  padding-top: 2px;
-  border-top: 1px solid #eef4ef;
+  padding-top: 8px;
+  border-top: 1px solid var(--ui-line, #DFE4DC);
 }
 .delivery-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  min-height: 28px;
+  gap: 10px;
+  min-height: 36px;
   padding: 4px 0;
-  font-size: 12px;
+  font-size: 16px;
 }
 .delivery-row-left,
 .delivery-row-right {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
 }
 .delivery-label {
   flex: none;
-  color: #5b6d61;
-  font-size: 12px;
+  color: var(--ui-muted, #505D54);
+  font-size: 16px;
   font-weight: 600;
 }
 .delivery-mode {
-  color: #19241d;
-  font-size: 12px;
-  font-weight: 600;
+  color: var(--ui-text, #202B23);
+  font-size: 16px;
+  font-weight: 700;
   overflow-wrap: anywhere;
 }
 .delivery-fee {
   flex: none;
-  color: #dc2430;
-  font-size: 12px;
+  color: var(--ui-text, #202B23);
+  font-size: 16px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 .delivery-fee-pending {
   flex: none;
-  color: #6e8074;
-  font-size: 12px;
+  color: var(--ui-muted, #505D54);
+  font-size: 15px;
   font-weight: 600;
 }
 .delivery-warning {
@@ -1785,55 +1686,59 @@ async function submit() {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 8px;
-  margin: 4px 0;
-  padding: 7px 9px;
-  border: 1px solid #f2c38f;
-  border-radius: 8px;
-  background: #fff6eb;
-  color: #a6460b;
-  font-size: 12px;
-  line-height: 1.4;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid #F5C9C4;
+  border-radius: 12px;
+  background: var(--ui-brand-soft, #FFF0EC);
+  color: var(--ui-brand, #B92329);
+  font-size: 15px;
+  line-height: 1.45;
 }
 .delivery-warning-text {
-  flex: 1 1 136px;
+  flex: 1 1 160px;
   min-width: 0;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 .store-unselected {
   display: block;
-  padding: 4px 0;
-  color: #7c8d82;
-  font-size: 12px;
+  padding: 6px 0;
+  color: var(--ui-muted, #505D54);
+  font-size: 15px;
 }
 
 .checkout-action {
   flex: none;
-  min-height: 32px;
+  min-height: 44px;
   max-width: 100%;
   margin: 0;
-  padding: 4px 12px;
-  border: 1px solid #dc2430;
-  border-radius: 999px;
-  background: #ffffff;
-  color: #dc2430;
-  font-size: 12px;
+  padding: 0 16px;
+  border: 1.5px solid var(--ui-green, #234B36);
+  border-radius: 12px;
+  background: #FFFFFF;
+  color: var(--ui-green, #234B36);
+  font-size: 15px;
   font-weight: 700;
-  line-height: 1.25;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .checkout-action.warning-action {
-  border-color: #df6b1d;
-  background: #ffffff;
-  color: #b84b0c;
+  border-color: var(--ui-brand, #B92329);
+  background: #FFFFFF;
+  color: var(--ui-brand, #B92329);
 }
 .checkout-action[disabled] {
-  border-color: #dfece2;
-  background: #f1f5f2;
-  color: #7c8d82;
+  border-color: var(--ui-line, #DFE4DC);
+  background: var(--ui-disabled, #E5E9E5);
+  color: var(--ui-muted, #505D54);
 }
 
 .slot-section {
-  border-top: 1px solid #f0f5f1;
+  border-top: 1px solid var(--ui-line, #DFE4DC);
+  margin-top: 6px;
 }
 .slot-picker {
   display: flex;
@@ -1841,36 +1746,35 @@ async function submit() {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  min-height: 28px;
+  min-height: 44px;
   margin: 0;
-  padding: 4px 0;
+  padding: 6px 0;
   border: 0;
-  border-radius: 0;
   background: transparent;
   text-align: left;
-  line-height: 1.3;
+  line-height: 1.35;
 }
 .slot-picker-right {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 4px;
+  gap: 6px;
   flex: 1;
   min-width: 0;
 }
 .slot-picker-text {
-  color: #167338;
-  font-size: 12px;
-  font-weight: 600;
+  color: var(--ui-green, #234B36);
+  font-size: 15px;
+  font-weight: 700;
   text-align: right;
   overflow-wrap: anywhere;
 }
 .slot-options {
   box-sizing: border-box;
-  margin: 4px 0;
-  border: 1px solid #d5eadb;
-  border-radius: 10px;
-  background: #ffffff;
+  margin: 6px 0;
+  border: 1px solid var(--ui-line, #DFE4DC);
+  border-radius: 12px;
+  background: #FFFFFF;
 }
 .slot-option {
   box-sizing: border-box;
@@ -1880,55 +1784,56 @@ async function submit() {
   min-height: 48px;
   height: 48px;
   margin: 0;
-  padding: 0 12px;
-  border-bottom: 1px solid #edf4ef;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--ui-line, #DFE4DC);
   border-radius: 0;
   background: transparent;
-  color: #19241d;
-  font-size: 13px;
+  color: var(--ui-text, #202B23);
+  font-size: 15px;
   line-height: 1.3;
 }
 .slot-option.picked {
-  background: #edf8f0;
-  color: #dc2430;
+  background: var(--ui-green-soft, #E8F2E8);
+  color: var(--ui-green, #234B36);
   font-weight: 700;
 }
 
 .quote-message {
-  margin-top: 8px;
-  padding: 9px 12px;
-  color: #5b6d61;
-  font-size: 12.5px;
-  line-height: 1.4;
+  margin-top: 12px;
+  padding: 12px 14px;
+  color: var(--ui-muted, #505D54);
+  font-size: 15px;
+  line-height: 1.45;
 }
 .quote-error {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
-  border-color: #f2c38f;
-  background: #fff6eb;
-  color: #a6460b;
+  gap: 10px;
+  border-color: #F5C9C4;
+  background: var(--ui-brand-soft, #FFF0EC);
+  color: var(--ui-brand, #B92329);
 }
 .quote-error-text {
-  flex: 1 1 160px;
+  flex: 1 1 180px;
   min-width: 0;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
 .price-changes {
-  margin-top: 8px;
-  padding: 10px 12px;
-  border-color: #f2be85;
-  background: #fff6eb;
-  color: #2b1d12;
+  margin-top: 12px;
+  padding: 14px;
+  border-color: #F2D29B;
+  background: var(--ui-gold-soft, #FFF1D6);
+  color: var(--ui-text, #202B23);
 }
 .change-heading {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 .change-heading-copy {
   flex: 1;
@@ -1941,22 +1846,22 @@ async function submit() {
   overflow-wrap: anywhere;
 }
 .change-title {
-  color: #b84b0c;
-  font-size: 14px;
+  color: var(--ui-gold, #805013);
+  font-size: 17px;
   font-weight: 800;
 }
 .change-caption {
-  margin-top: 2px;
-  color: #845435;
-  font-size: 12px;
+  margin-top: 4px;
+  color: var(--ui-gold, #805013);
+  font-size: 15px;
 }
 .change-shop {
-  padding: 6px 0;
-  border-top: 1px solid #f5d8b8;
+  padding: 8px 0;
+  border-top: 1px solid rgba(128, 80, 19, 0.18);
 }
 .change-store-name {
-  color: #2b1d12;
-  font-size: 12.5px;
+  color: var(--ui-text, #202B23);
+  font-size: 16px;
   font-weight: 700;
 }
 .change-row {
@@ -1966,8 +1871,8 @@ async function submit() {
   justify-content: space-between;
   gap: 4px 10px;
   min-width: 0;
-  margin-top: 4px;
-  font-size: 12.5px;
+  margin-top: 6px;
+  font-size: 15px;
 }
 .change-row-label {
   min-width: 0;
@@ -1981,30 +1886,30 @@ async function submit() {
   font-variant-numeric: tabular-nums;
 }
 .change-before {
-  color: #8b6a52;
+  color: var(--ui-muted, #505D54);
   text-decoration: line-through;
 }
 .change-after {
-  color: #c9460b;
+  color: var(--ui-brand, #B92329);
   font-weight: 800;
 }
 .change-total {
-  margin: 0 0 10px;
-  padding-top: 7px;
-  border-top: 1px solid #f5d8b8;
-  color: #2b1d12;
+  margin: 0 0 12px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(128, 80, 19, 0.18);
+  color: var(--ui-text, #202B23);
   font-weight: 800;
 }
 .accept-quote-btn {
   width: 100%;
-  min-height: 38px;
+  min-height: 48px;
   margin: 0;
-  padding: 6px 14px;
+  padding: 10px 16px;
   border: 0;
-  border-radius: 999px;
-  background: #dc2430;
-  color: #ffffff;
-  font-size: 13.5px;
+  border-radius: 14px;
+  background: var(--ui-green, #234B36);
+  color: #FFFFFF;
+  font-size: 17px;
   font-weight: 700;
   line-height: 1.25;
 }
@@ -2013,42 +1918,42 @@ async function submit() {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 36px;
-  padding: 2px 0;
-  border-top: 1px solid #f0f5f1;
+  min-height: 52px;
+  padding: 6px 0;
+  border-top: 1px solid var(--ui-line, #DFE4DC);
 }
 .note-label {
   flex: none;
-  color: #19241d;
-  font-size: 13px;
-  font-weight: 600;
+  color: var(--ui-text, #202B23);
+  font-size: 16px;
+  font-weight: 700;
 }
 .note-input {
   flex: 1;
   min-width: 0;
-  height: 34px;
-  line-height: 34px;
-  color: #19241d;
-  font-size: 12.5px;
+  height: 44px;
+  line-height: 44px;
+  color: var(--ui-text, #202B23);
+  font-size: 15px;
   text-align: right;
   background: transparent;
 }
 
 .summary {
-  margin-top: 8px;
-  padding: 10px 12px;
+  margin-top: 12px;
+  padding: 14px;
 }
 .summary-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 6px;
+  margin-bottom: 10px;
 }
 .summary-title-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   margin: 0;
   padding: 0;
   border: 0;
@@ -2056,74 +1961,76 @@ async function submit() {
   line-height: 1.3;
 }
 .summary-title {
-  color: #19241d;
-  font-size: 14px;
+  color: var(--ui-text, #202B23);
+  font-size: 17px;
   font-weight: 800;
 }
 .quote-retry-link {
   margin: 0;
-  padding: 2px 6px;
+  min-height: 44px;
+  padding: 0 6px;
   border: 0;
   background: transparent;
-  color: #dc2430;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.3;
+  color: var(--ui-green, #234B36);
+  font-size: 15px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
 }
 .quote-retry-link[disabled] {
-  color: #829488;
+  color: var(--ui-muted, #505D54);
 }
 .summary-row {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  color: #5b6d61;
-  font-size: 12.5px;
+  color: var(--ui-text, #202B23);
+  font-size: 16px;
   font-variant-numeric: tabular-nums;
 }
 .summary-row + .summary-row {
-  margin-top: 5px;
+  margin-top: 10px;
 }
 .summary-value {
-  color: #19241d;
-  font-weight: 600;
+  color: var(--ui-text, #202B23);
+  font-weight: 700;
 }
 .summary-discount {
-  color: #16803d;
+  color: var(--ui-green, #234B36);
   font-weight: 700;
 }
 .summary-pending {
-  color: #c45d14;
-  font-size: 12.5px;
-  font-weight: 600;
-}
-.summary-total {
-  margin-top: 7px;
-  padding-top: 7px;
-  border-top: 1px solid #edf4ef;
-  color: #19241d;
-  font-size: 13.5px;
+  color: var(--ui-gold, #805013);
+  font-size: 15px;
   font-weight: 700;
 }
+.summary-total {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ui-line, #DFE4DC);
+  color: var(--ui-text, #202B23);
+  font-size: 17px;
+  font-weight: 800;
+}
 .purchase-amount {
-  color: #dc2430;
+  color: var(--ui-brand, #B92329);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
 .summary-total .purchase-amount {
-  font-size: 17px;
+  font-size: 24px;
 }
 
 .banner {
-  margin-top: 8px;
-  padding: 9px 12px;
-  border: 1px solid #ececf0;
-  border-radius: 12px;
-  background: #ffffff;
-  color: #6b7280;
-  font-size: 11.5px;
-  line-height: 1.5;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--ui-line, #DFE4DC);
+  border-radius: 14px;
+  background: #FFFFFF;
+  color: var(--ui-muted, #505D54);
+  font-size: 14px;
+  line-height: 1.55;
 }
 .banner text {
   display: block;
@@ -2131,13 +2038,13 @@ async function submit() {
 .preview-payment {
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
-  margin: 2px 0 0;
+  min-height: 44px;
+  margin: 4px 0 0;
   padding: 0;
   border: 0;
   background: transparent;
-  color: #dc2430;
-  font-size: 12.5px;
+  color: var(--ui-green, #234B36);
+  font-size: 15px;
   font-weight: 700;
 }
 
@@ -2150,12 +2057,12 @@ async function submit() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
   min-height: calc(var(--ui-dock-height) + max(var(--ui-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
-  padding: 6px 12px calc(6px + max(var(--ui-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
-  border-top: 1px solid #ececf0;
-  background: #ffffff;
-  box-shadow: 0 -2px 10px rgba(24, 24, 27, 0.05);
+  padding: 10px 14px calc(10px + max(var(--ui-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+  border-top: 1px solid var(--ui-line, #DFE4DC);
+  background: #FFFFFF;
+  box-shadow: 0 -4px 14px rgba(32, 43, 35, 0.06);
 }
 .total-block {
   display: flex;
@@ -2166,218 +2073,130 @@ async function submit() {
 .total-inline-row {
   display: flex;
   align-items: baseline;
-  gap: 5px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 .total-label {
-  color: #5b6d61;
-  font-size: 12px;
-  line-height: 1.25;
-}
-.total-count {
-  color: #36473c;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.3;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.total-saved {
-  margin-top: 2px;
-  color: #dc2430;
-  font-size: 11px;
+  color: var(--ui-muted, #505D54);
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.25;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 .total {
-  font-size: 20px;
+  font-size: 24px;
   line-height: 1.15;
   white-space: nowrap;
 }
 .total-compact {
-  font-size: 16px;
+  font-size: 18px;
   line-height: 1.2;
   white-space: nowrap;
 }
 .total-sub {
   margin-top: 2px;
-  color: #6c7e72;
-  font-size: 11px;
+  color: var(--ui-muted, #505D54);
+  font-size: 14px;
   line-height: 1.3;
 }
 .total-hint {
-  color: #5b6d61;
-  font-size: 12.5px;
+  color: var(--ui-text, #202B23);
+  font-size: 15px;
   font-weight: 700;
   line-height: 1.3;
 }
 .total-hint.address-warning,
 .total-hint.review-warning,
 .total-hint.pending-warning {
-  color: #c94e0e;
+  color: var(--ui-brand, #B92329);
 }
 .submit {
   display: grid;
   place-items: center;
   flex: 0 0 auto;
-  width: 48%;
-  min-width: 138px;
-  max-width: 52%;
-  min-height: 46px;
-  height: 46px;
+  width: 50%;
+  min-width: 156px;
+  max-width: 56%;
+  min-height: 52px;
+  height: auto;
   margin: 0;
-  padding: 0 14px;
+  padding: 10px 18px;
   border: 0;
-  border-radius: 999px;
-  background: #dc2430;
-  color: #ffffff;
-  font-size: 14px;
+  border-radius: 14px;
+  background: var(--ui-brand, #B92329);
+  color: #FFFFFF;
+  font-size: 18px;
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.25;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.submit:active {
+  background: var(--ui-pressed, #941B22);
+}
 .submit[disabled] {
-  border: 1px solid #e5e7eb;
-  background: #f3f4f6;
-  color: #9ca3af;
+  border: 1px solid var(--ui-line, #DFE4DC);
+  background: var(--ui-disabled, #E5E9E5);
+  color: var(--ui-muted, #505D54);
 }
 
-@media (max-width: 350px) {
-  .rural-banner {
-    padding: 0 10px;
-  }
-  .rural-brand-copy {
-    gap: 4px;
-    padding-right: 30%;
-  }
-  .rural-brand-name {
-    font-size: 14px;
-  }
-  .rural-slogan {
-    font-size: 10px;
-  }
-  .store-card {
-    padding: 4px 8px 6px;
-  }
-  .item {
-    gap: 7px;
-  }
-  .item-photo-wrap,
-  .item-photo {
-    width: 50px;
-    height: 50px;
-  }
-  .unit-price {
-    font-size: 14px;
-  }
-  .bottom-confirm {
-    gap: 6px;
-    padding-left: 10px;
-    padding-right: 10px;
-  }
-  .total-label {
-    font-size: 11px;
-  }
-  .total-count {
-    font-size: 12px;
-  }
-  .total-saved {
-    font-size: 10.5px;
-  }
-  .total {
-    font-size: 17px;
-  }
-  .submit {
-    width: 48%;
-    min-width: 120px;
-    padding: 0 10px;
-    font-size: 13px;
-  }
-}
-
-/* Fulfillment switch & local pickup card */
+/* 送货上门 / 到店自提双大切换按钮（对应 05-确认订单.png 与 05B） */
 .fulfillment-switch {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px;
-  padding: 5px;
-  margin-bottom: 8px;
+  gap: 10px;
+  margin-bottom: 12px;
 }
 .fulfillment-tab {
+  min-height: 52px;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  padding: 8px 6px;
-  border-radius: 10px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: #52525b;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1.5px solid var(--ui-control, #738477);
+  background: var(--ui-surface, #FFFFFF);
+  color: var(--ui-text, #202B23);
   line-height: 1.25;
 }
 .fulfillment-tab::after {
   border: 0;
 }
 .fulfillment-tab.active {
-  background: #fff5f6;
-  border-color: rgba(220, 36, 48, 0.28);
-  color: #b91c1c;
-}
-.fulfillment-tab-top {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+  background: var(--ui-green-soft, #E8F2E8);
+  border: 2px solid var(--ui-green, #234B36);
+  color: var(--ui-green, #234B36);
 }
 .fulfillment-tab-title {
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 17px;
+  font-weight: 800;
 }
-.fulfillment-tab-sub {
-  font-size: 11px;
-  color: #71717a;
-}
-.fulfillment-tab.active .fulfillment-tab-sub {
-  color: #991b1b;
-}
-.fulfillment-free-pill {
-  padding: 1px 5px;
-  border-radius: 999px;
-  background: #15803d;
-  color: #ffffff;
-  font-size: 10px;
-  font-weight: 700;
-}
+
 .pickup-card {
-  border-color: rgba(21, 128, 61, 0.22);
-  background: linear-gradient(180deg, #f6fef9 0%, #ffffff 42%);
+  border-color: var(--ui-line, #DFE4DC);
+  background: #FFFFFF;
 }
 .pickup-badge {
-  padding: 2px 6px;
-  border-radius: 999px;
-  background: #dcfce7;
-  color: #166534;
-  font-size: 10px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--ui-green-soft, #E8F2E8);
+  color: var(--ui-green, #234B36);
+  font-size: 13px;
   font-weight: 700;
   white-space: nowrap;
 }
 .pickup-hours {
   display: block;
-  margin-top: 3px;
-  font-size: 11px;
-  color: #15803d;
+  margin-top: 4px;
+  font-size: 15px;
+  color: var(--ui-muted, #505D54);
   font-weight: 500;
 }
 .pickup-contact-bar {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  padding: 8px 12px 10px;
-  border-top: 1px dashed #e5e7eb;
+  gap: 10px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--ui-line, #DFE4DC);
 }
 .pickup-contact-field {
   display: flex;
@@ -2387,110 +2206,123 @@ async function submit() {
 }
 .pickup-contact-label {
   flex: none;
-  font-size: 12px;
-  color: #6b7280;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ui-muted, #505D54);
 }
 .pickup-contact-input {
   flex: 1;
   min-width: 0;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 8px;
-  background: #f4f4f5;
-  font-size: 12px;
-  color: #18181b;
+  height: 44px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: var(--ui-bg, #F6F3EC);
+  border: 1px solid var(--ui-line, #DFE4DC);
+  font-size: 15px;
+  color: var(--ui-text, #202B23);
 }
 
-/* Stored-value wallet card */
+/* 储值卡余额卡片（仅余额 > 0 显示） */
 .wallet-pay-card {
-  margin-top: 8px;
-  padding: 12px;
+  margin-top: 12px;
+  padding: 14px;
 }
 .wallet-pay-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 .wallet-pay-copy {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 .wallet-pay-title-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 .wallet-pay-title {
-  font-size: 14px;
+  font-size: 17px;
   font-weight: 700;
-  color: #18181b;
+  color: var(--ui-text, #202B23);
 }
 .wallet-balance-pill {
-  padding: 2px 7px;
+  padding: 3px 10px;
   border-radius: 999px;
-  background: #fef3c7;
-  color: #92400e;
-  font-size: 11px;
+  background: var(--ui-gold-soft, #FFF1D6);
+  color: var(--ui-gold, #805013);
+  font-size: 13px;
   font-weight: 700;
 }
 .wallet-empty-pill {
-  padding: 2px 7px;
+  padding: 3px 10px;
   border-radius: 999px;
-  background: #f4f4f5;
-  color: #71717a;
-  font-size: 11px;
+  background: var(--ui-disabled, #E5E9E5);
+  color: var(--ui-muted, #505D54);
+  font-size: 13px;
   font-weight: 600;
 }
 .wallet-pay-tip {
-  font-size: 11.5px;
-  color: #71717a;
-  line-height: 1.4;
+  font-size: 14px;
+  color: var(--ui-muted, #505D54);
+  line-height: 1.45;
 }
 .wallet-pay-tip.ok {
-  color: #15803d;
+  color: var(--ui-green, #234B36);
   font-weight: 600;
 }
 .wallet-pay-tip.mixed {
-  color: #b45309;
+  color: var(--ui-gold, #805013);
   font-weight: 600;
 }
 .wallet-toggle-btn {
   flex: none;
-  min-width: 78px;
-  height: 32px;
-  line-height: 30px;
-  padding: 0 12px;
-  border-radius: 999px;
-  border: 1px solid #d4d4d8;
-  background: #ffffff;
-  color: #3f3f46;
-  font-size: 12px;
+  min-width: 92px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1.5px solid var(--ui-green, #234B36);
+  background: #FFFFFF;
+  color: var(--ui-green, #234B36);
+  font-size: 15px;
   font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .wallet-toggle-btn::after {
   border: 0;
 }
 .wallet-toggle-btn.on {
-  border-color: #15803d;
-  background: #15803d;
-  color: #ffffff;
+  border-color: var(--ui-green, #234B36);
+  background: var(--ui-green, #234B36);
+  color: #FFFFFF;
 }
 .wallet-topup-link {
   flex: none;
+  min-height: 44px;
   padding: 0 8px;
-  height: 30px;
-  line-height: 30px;
   background: transparent;
-  color: #dc2430;
-  font-size: 12px;
+  color: var(--ui-green, #234B36);
+  font-size: 15px;
   font-weight: 700;
 }
 .wallet-topup-link::after {
   border: 0;
+}
+
+@media (max-width: 350px) {
+  .pickup-contact-bar {
+    grid-template-columns: 1fr;
+  }
+  .submit {
+    min-width: 132px;
+    font-size: 16px;
+  }
 }
 </style>

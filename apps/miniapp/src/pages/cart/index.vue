@@ -1,29 +1,14 @@
 <template>
   <view class="cart-page ui-page" :class="{ 'cart-page--dock': items.length && !error }">
-    <!-- 顶部无缝浅灰导航 + 工具条 -->
+    <!-- 顶部暖米白导航 + 精简管理条 -->
     <view class="cart-sticky">
       <view class="cart-nav" :style="{ paddingTop: navTop + 'px' }">
         <view class="cart-nav-bar" :style="{ height: navHeight + 'px' }">
-          <text class="cart-nav-title" role="heading">购物车</text>
+          <text class="cart-nav-title" role="heading">菜篮子</text>
+          <button v-if="items.length" class="toolbar-manage" :aria-pressed="managing" @tap="managing = !managing">
+            {{ managing ? '完成' : '管理' }}
+          </button>
         </view>
-      </view>
-
-      <view v-if="items.length" class="cart-toolbar">
-        <button
-          class="toolbar-select"
-          :disabled="loading || !availableItems.length"
-          :aria-pressed="allSelected"
-          @tap="choose(availableItems, !allSelected)"
-        >
-          <view class="check-dot" :class="{ 'check-dot--on': allSelected }" aria-hidden="true">
-            <view v-if="allSelected" class="check-mark" />
-          </view>
-          <text class="toolbar-all">全选</text>
-          <text class="toolbar-count">(已选 {{ selectedQuantity }} 件)</text>
-        </button>
-        <button class="toolbar-manage" :aria-pressed="managing" @tap="managing = !managing">
-          {{ managing ? '完成' : '管理' }}
-        </button>
       </view>
     </view>
 
@@ -34,8 +19,8 @@
           <text class="login-copy">登录后查看配送报价与可用优惠</text>
         </view>
         <view class="login-cta">
-          <text>立即登录</text>
-          <view class="chevron-red" aria-hidden="true" />
+          <text>去登录</text>
+          <view class="chevron-green" aria-hidden="true" />
         </view>
       </button>
 
@@ -44,7 +29,7 @@
         <button class="error-retry" @tap="load">重试</button>
       </view>
 
-      <view v-if="loading && !items.length" class="skeleton-wrap" aria-label="正在加载购物车">
+      <view v-if="loading && !items.length" class="skeleton-wrap" aria-label="正在加载菜篮子">
         <view v-for="n in 2" :key="n" class="cart-card cart-skeleton" aria-hidden="true">
           <view class="sk-row">
             <view class="sk-thumb" />
@@ -57,15 +42,15 @@
         </view>
       </view>
 
-      <!-- 空购物车状态 -->
+      <!-- 空菜篮子状态 -->
       <view v-else-if="!items.length && !error" class="cart-card empty-card">
         <image class="empty-icon" src="/static/storefront/icons/tab-cart.png" mode="aspectFit" aria-hidden="true" />
-        <text class="empty-title">购物车还是空的</text>
-        <text class="empty-sub">快去挑选新鲜本地好农产吧</text>
-        <button class="empty-btn" @tap="browse">去逛逛</button>
+        <text class="empty-title">菜篮子还是空的</text>
+        <text class="empty-sub">去首页看看当季新鲜果蔬和农家土货吧</text>
+        <button class="empty-btn" @tap="browse">去挑好货</button>
       </view>
 
-      <!-- 有商品：按店铺分组白卡 + 费用明细 -->
+      <!-- 有商品：按店铺分组白卡，一行一个规格（对应 04-菜篮子.png） -->
       <template v-else-if="items.length">
         <view v-for="group in groups" :key="group.storeId" class="cart-card shop-card">
           <view class="shop-head">
@@ -84,13 +69,12 @@
               <button class="shop-link" :disabled="!group.shop" @tap="openStore(group.storeId)">
                 <image class="shop-store-icon" src="/static/storefront/icons/pay-store.png" mode="aspectFit" aria-hidden="true" />
                 <text class="shop-name">{{ group.name }}</text>
-                <text v-if="group.shop" class="shop-tag">已认证</text>
               </button>
             </view>
-            <view class="shop-head-right">
-              <button class="shop-coupon-link" aria-label="前往领券中心" @tap.stop="openCoupons">领券</button>
-              <view v-if="group.shop" class="chevron-gray" aria-hidden="true" @tap="openStore(group.storeId)" />
-            </view>
+            <button v-if="group.shop" class="shop-enter-btn" @tap="openStore(group.storeId)">
+              <text>进店</text>
+              <view class="chevron-gray" aria-hidden="true" />
+            </button>
           </view>
 
           <view
@@ -103,7 +87,7 @@
               class="check-hit row-check"
               :disabled="loading || item.availability !== 'available'"
               :aria-pressed="isSelected(item)"
-              :aria-label="'选中 ' + item.name"
+              :aria-label="'选中 ' + item.name + (item.specLabel ? ' ' + item.specLabel : '')"
               @tap="choose([item], !isSelected(item))"
             >
               <view class="check-dot" :class="{ 'check-dot--on': isSelected(item) }" aria-hidden="true">
@@ -134,7 +118,7 @@
                 <text v-if="itemMeta(item)" class="item-spec">{{ itemMeta(item) }}</text>
               </view>
 
-              <!-- 正常可购行 -->
+              <!-- 正常可购行：大红价 + 44px 大步进器 -->
               <view v-if="item.availability === 'available'" class="item-foot">
                 <view class="item-prices">
                   <text class="price-yen">¥</text>
@@ -163,7 +147,7 @@
                 </view>
               </view>
 
-              <!-- 库存不足 -->
+              <!-- 超库存：明确「改为可买数量」恢复按钮 -->
               <view v-else-if="item.availability === 'insufficient'" class="issue-block">
                 <view class="item-foot">
                   <view class="item-prices">
@@ -172,10 +156,10 @@
                   </view>
                   <text class="qty-locked">原数量 {{ item.quantity }}</text>
                 </view>
-                <text class="issue-warn">库存不足，当前最多可购 {{ maxQuantity(item) }} 件</text>
+                <text class="issue-warn">库存不足，当前最多可买 {{ maxQuantity(item) }} 件</text>
                 <view class="issue-actions">
                   <button class="issue-btn issue-btn--primary" :disabled="loading" @tap="adjust(item)">
-                    调整为 {{ maxQuantity(item) }} 件
+                    改为可买数量（{{ maxQuantity(item) }}）
                   </button>
                   <button class="issue-btn issue-btn--outline" :disabled="loading" @tap="remove(item)">
                     移除
@@ -205,7 +189,7 @@
           <button class="invalid-bar-btn" :disabled="loading" @tap="clearInvalidItems">一键清理</button>
         </view>
 
-        <!-- 优惠明细抽屉组件（隐藏原绿色卡片，保留弹窗能力） -->
+        <!-- 优惠明细抽屉组件（保留详情弹窗） -->
         <CheckoutBenefits
           v-model:panel="offerPanel"
           compact
@@ -217,91 +201,66 @@
           :actual="total"
         />
 
-        <!-- 费用明细白卡 -->
-        <view class="cart-card fee-card">
-          <view class="fee-head">
-            <text class="fee-title">费用明细</text>
-            <button class="fee-link" @tap="offerPanel = 'details'">
-              <text>优惠与说明</text>
-              <view class="chevron-gray chevron-gray--sm" aria-hidden="true" />
-            </button>
+        <!-- 费用说明白卡（对应 04-菜篮子.png：商品小计与最终应付分开说明） -->
+        <view class="cart-card fee-card" @tap="offerPanel = 'details'">
+          <text class="fee-title">费用说明</text>
+          <view class="fee-row">
+            <text class="fee-label">商品小计</text>
+            <text class="fee-value">¥{{ total }}</text>
           </view>
-
-          <view class="fee-rows">
-            <view class="fee-row">
-              <text class="fee-label">商品小计（已选 {{ selectedQuantity }} 件）</text>
-              <text class="fee-value">¥{{ total }}</text>
-            </view>
-            <view v-if="savings" class="fee-row">
-              <text class="fee-label">较划线价低</text>
-              <text class="fee-discount">- ¥{{ yuan(savings / 100) }}</text>
-            </view>
-            <view class="fee-row">
-              <text class="fee-label">配送费</text>
-              <text class="fee-pending">待结算报价</text>
-            </view>
+          <view v-if="savings" class="fee-row">
+            <text class="fee-label">较划线价省</text>
+            <text class="fee-discount">−¥{{ yuan(savings / 100) }}</text>
           </view>
-
-          <view class="fee-divider" />
-
-          <view class="fee-total-row">
-            <text class="fee-total-label">所选商品小计</text>
-            <view class="fee-total-price">
-              <text class="fee-total-yen">¥</text>
-              <text class="fee-total-num">{{ total }}</text>
-            </view>
-          </view>
+          <text class="fee-note">配送费和优惠在确认订单时核对</text>
         </view>
+
+        <button class="continue-browse-btn" @tap="browse">
+          <text>继续挑选</text>
+          <view class="chevron-green" aria-hidden="true" />
+        </button>
       </template>
 
-      <!-- 空购物车推荐商品 -->
+      <!-- 空菜篮子推荐商品（单列清晰卡，金额保留分位） -->
       <view v-if="!items.length && !error && recommendations.length" class="rec-section">
         <view class="rec-head">
-          <text class="rec-title">为你推荐</text>
+          <text class="rec-title">大家常买</text>
           <button class="rec-more" @tap="moreRecommendations">
-            <text>{{ recommendationPool.length > 2 ? '换一批' : '查看更多' }}</text>
+            <text>{{ recommendationPool.length > 2 ? '换一批' : '去分类看' }}</text>
             <text class="rec-more-ico" aria-hidden="true">{{ recommendationPool.length > 2 ? '↻' : '›' }}</text>
           </button>
         </view>
-        <view class="rec-grid">
-          <view v-for="{ product, cover } in recommendations" :key="product.id" class="cart-card rec-card" @tap="detail(product.id)">
-            <view class="rec-media">
+        <view class="rec-list">
+          <view v-for="{ product, cover } in recommendations" :key="product.id" class="cart-card rec-row" @tap="detail(product.id)">
+            <view class="rec-thumb">
               <ProductCover class="cover-fill" :src="cover" :name="product.name" :emoji-size="48" />
             </view>
             <view class="rec-body">
               <text class="rec-name">{{ product.name }}</text>
+              <text class="rec-unit">{{ product.origin_place || product.unit }}</text>
               <view class="rec-foot">
                 <view class="item-prices">
                   <text class="price-yen">¥</text>
-                  <text class="price-num">{{ displayPrice(product.price) }}</text>
+                  <text class="price-num">{{ yuan(product.price) }}</text>
                   <text v-if="product.list_price && Number(product.list_price) > Number(product.price)" class="price-old">
-                    ¥{{ displayPrice(product.list_price) }}
+                    ¥{{ yuan(product.list_price) }}
                   </text>
                 </view>
-                <button class="rec-add-btn" :aria-label="'加入购物车 ' + product.name" @tap.stop="addRecommended(product)">
-                  <MarketIcon name="cart-white" :size="24" />
+                <button
+                  class="rec-add-btn"
+                  :aria-label="(hasActiveSpecs(product) ? '选规格 ' : '加入菜篮 ') + product.name"
+                  @tap.stop="addRecommended(product)"
+                >
+                  {{ hasActiveSpecs(product) ? '选规格' : '加菜篮' }}
                 </button>
               </view>
             </view>
           </view>
         </view>
       </view>
-
-      <view v-if="!items.length && !loading && !error" class="cart-services" aria-label="购物服务">
-        <button
-          v-for="(service, idx) in services"
-          :key="service.label"
-          class="cart-srv-cell"
-          :class="{ 'cart-srv-cell--sep': idx > 0 }"
-          @tap="showService(service)"
-        >
-          <image class="cart-srv-icon" :src="'/static/storefront/icons/' + service.icon + '.png'" mode="aspectFit" aria-hidden="true" />
-          <text class="cart-srv-text">{{ service.label }}</text>
-        </button>
-      </view>
     </view>
 
-    <!-- 吸底结算栏 -->
+    <!-- 吸底结算栏（对应 04-菜篮子.png：左全选 + 中已选件数与大红小计 + 右大红去结算） -->
     <view v-if="items.length && !error" class="cart-dock ui-fixed">
       <button
         class="dock-select"
@@ -315,22 +274,16 @@
         <text class="dock-all">全选</text>
       </button>
 
-      <view class="dock-sep" aria-hidden="true" />
-
       <view class="dock-summary" @tap="offerPanel = 'details'">
+        <text class="dock-sub-text">已选 {{ selectedQuantity }} 件</text>
         <view class="dock-total-row">
-          <text class="dock-total-label">合计：</text>
           <text class="dock-total-yen">¥</text>
           <text class="dock-total-num">{{ total }}</text>
-        </view>
-        <view class="dock-sub-row">
-          <text class="dock-sub-text">{{ savings ? '已优惠 ¥' + yuan(savings / 100) + ' · 明细' : '共 ' + selectedQuantity + ' 件 · 明细' }}</text>
-          <view class="chevron-gray chevron-gray--xs" aria-hidden="true" />
         </view>
       </view>
 
       <button class="dock-checkout" :disabled="loading || !selectedItems.length" @tap="checkout">
-        去结算 ({{ selectedQuantity }})
+        去结算
       </button>
     </view>
 
@@ -343,13 +296,12 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
 import BottomNav from '@/components/BottomNav.vue'
 import CheckoutBenefits from '@/components/CheckoutBenefits.vue'
-import MarketIcon from '@/components/MarketIcon.vue'
 import ProductCover from '@/components/ProductCover.vue'
 import { fetchProducts, fetchStore, yuan, type Product, type Store } from '@/services/api'
 import { itemPriceComparison, type BenefitsPanel } from '@/services/checkout-benefits'
 import { checkoutUrl, MAX_CHECKOUT_PRODUCTS } from '@/services/checkout-entry'
 import { isLoggedIn } from '@/services/consumer'
-import { displayPrice, orderPreviewProducts, storefrontCover, storefrontPhotos } from '@/services/storefront-media'
+import { orderPreviewProducts, storefrontCover, storefrontPhotos } from '@/services/storefront-media'
 import {
   addToCart, availabilityLabel, cartLineKey, cartTotal, getCart, groupCartItems, loadCartStores, refreshCart, removeFromCart,
   setCartQuantity, setCartSelection, MAX_PURCHASE_QUANTITY, type CartItem,
@@ -371,12 +323,6 @@ onUnmounted(() => uni.offWindowResize?.(measureNav))
 // #endif
 
 const farmPhoto = '/static/storefront/sample-farm.jpg'
-const services = [
-  { label: '本地直供', icon: 'home-srv-store', note: '请在商品详情查看产地与所属店铺。' },
-  { label: '产地直发', icon: 'home-srv-truck', note: '配送方式、运费与配送范围以结算页为准。' },
-  { label: '新鲜保障', icon: 'home-srv-shield', note: '收到农产品后请及时检查，并按商品说明保存。' },
-  { label: '售后服务', icon: 'home-srv-headset', note: '如需售后，可从「我的」进入订单详情查看或提交申请。' },
-]
 
 const items = ref<CartItem[]>([])
 const stores = ref<Record<string, Store>>({})
@@ -390,6 +336,7 @@ const recommendationOffset = ref(0)
 
 function isSelected(item: CartItem) { return item.availability === 'available' && item.selected !== false }
 function maxQuantity(item: CartItem) { return Math.min(item.stock, MAX_PURCHASE_QUANTITY) }
+function hasActiveSpecs(product: Product) { return (product.specs || []).some(s => s.is_active) }
 
 const groups = computed(() => groupCartItems(items.value).map(group => {
   const shop = stores.value[group.storeId]
@@ -404,7 +351,7 @@ const groups = computed(() => groupCartItems(items.value).map(group => {
 
 const count = computed(() => items.value.reduce((sum, item) => sum + item.quantity, 0))
 watch(count, value => {
-  uni.setNavigationBarTitle({ title: value ? '购物车（' + (value > 99 ? '99+' : value) + '）' : '购物车' })
+  uni.setNavigationBarTitle({ title: value ? '菜篮子（' + (value > 99 ? '99+' : value) + '）' : '菜篮子' })
 })
 const availableItems = computed(() => items.value.filter(item => item.availability === 'available'))
 const invalidItems = computed(() => items.value.filter(item => item.availability === 'sold-out' || item.availability === 'unlisted'))
@@ -430,7 +377,7 @@ const recommendations = computed(() => {
 
 function hasDiscount(item: CartItem) { return !!item.listPrice && Number(item.listPrice) > Number(item.price) }
 function photo(item: CartItem) { return storefrontPhotos({ id: item.productId, image_url: item.imageUrl })[0] }
-function itemMeta(item: CartItem) { return [item.specLabel, item.unit, item.origin].filter(Boolean).join(' · ') }
+function itemMeta(item: CartItem) { return [item.specLabel, item.specLabel ? '' : item.unit].filter(Boolean).join(' · ') }
 
 async function load() {
   if (loading.value) return
@@ -459,7 +406,7 @@ async function updateCart(operation: () => Promise<CartItem[]>) {
     items.value = await operation()
     if (!items.value.length) managing.value = false
   }
-  catch { uni.showToast({ title: '购物车更新失败，请重试', icon: 'none' }) }
+  catch { uni.showToast({ title: '菜篮子更新失败，请重试', icon: 'none' }) }
   finally { loading.value = false }
 }
 function change(item: CartItem, delta: number) { return updateCart(() => setCartQuantity(item.productId, item.quantity + delta, item.specId)) }
@@ -477,16 +424,13 @@ async function clearInvalidItems() {
   })
   uni.showToast({ title: '已清理失效商品', icon: 'success' })
 }
-function openCoupons() { uni.navigateTo({ url: '/pages/coupons/center' }) }
 function choose(lines: CartItem[], selected: boolean) {
   return updateCart(() => setCartSelection(lines.map(item => ({ productId: item.productId, specId: item.specId })), selected))
 }
 
 function addRecommended(product: Product) {
-  const activeSpecs = (product.specs || []).filter(s => s.is_active)
-  if (activeSpecs.length > 0) {
-    uni.showToast({ title: '请先选择商品规格', icon: 'none' })
-    detail(product.id)
+  if (hasActiveSpecs(product)) {
+    uni.navigateTo({ url: '/pages/product/detail?id=' + encodeURIComponent(product.id) + '&pickSpec=1' })
     return
   }
   return updateCart(async () => {
@@ -497,7 +441,7 @@ function addRecommended(product: Product) {
     if (!stores.value[product.store_id]) {
       void fetchStore(product.store_id).then(store => { stores.value[store.id] = store }).catch(() => {})
     }
-    uni.showToast({ title: '已加入购物车', icon: 'success' })
+    uni.showToast({ title: '已加入菜篮子', icon: 'success' })
     return getCart()
   })
 }
@@ -510,12 +454,10 @@ function moreRecommendations() {
 function browse() { uni.reLaunch({ url: '/pages/index/index' }) }
 function detail(id: string) { uni.navigateTo({ url: '/pages/product/detail?id=' + encodeURIComponent(id) }) }
 function openCartItem(item: CartItem) {
-  uni.navigateTo({ url: '/pages/product/detail?id=' + encodeURIComponent(item.productId) + '&from=cart' })
+  const specParam = item.specId ? '&specId=' + encodeURIComponent(item.specId) : ''
+  uni.navigateTo({ url: '/pages/product/detail?id=' + encodeURIComponent(item.productId) + '&from=cart' + specParam })
 }
 function openStore(id: string) { uni.navigateTo({ url: '/pages/store/detail?id=' + encodeURIComponent(id) }) }
-function showService(service: typeof services[number]) {
-  uni.showModal({ title: service.label, content: service.note, showCancel: false })
-}
 function openLogin() { uni.navigateTo({ url: '/pages/auth/login' }) }
 
 function checkout() {

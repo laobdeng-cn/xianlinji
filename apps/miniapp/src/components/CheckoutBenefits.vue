@@ -176,50 +176,50 @@ if (showDemo.value) void fetchCategories().then(rows => { categoryNames.value = 
 </script>
 
 <style scoped>
-.benefit-card { min-width:0; padding:2px 10px; border:1px solid #ececf0; border-radius:14px; background:#fff; }
-.benefit-row { display:flex; align-items:center; gap:6px; width:100%; min-height:45px; margin:0; padding:4px 1px; border:0; border-radius:0; background:transparent; color:#18181b; text-align:left; line-height:1.35; }
-.compact .benefit-row { min-height: 40px; }
-.benefit-row.divided { border-top:1px solid #f1f1f4; }
-.benefit-label { flex:1; min-width:0; font-size:clamp(13px,4vw,16px); font-weight:700; }
-.benefit-value { max-width:59%; color:#6b7280; text-align:right; font-size:clamp(11px,3.2vw,14px); line-height:1.3; }
-.benefit-rule { display:block; padding:0 0 6px; color:#6b7280; font-size:11px; line-height:1.4; }
-.accent { color:#dc2430; font-weight:800; }
+.benefit-card { min-width:0; padding:4px 14px; border:1px solid var(--ui-line, #DFE4DC); border-radius:16px; background:var(--ui-surface, #FFFFFF); }
+.benefit-row { display:flex; align-items:center; gap:8px; width:100%; min-height:52px; margin:0; padding:6px 0; border:0; border-radius:0; background:transparent; color:var(--ui-text, #202B23); text-align:left; line-height:1.35; }
+.compact .benefit-row { min-height: 46px; }
+.benefit-row.divided { border-top:1px solid var(--ui-line, #DFE4DC); }
+.benefit-label { flex:1; min-width:0; font-size:16px; font-weight:700; color:var(--ui-text, #202B23); }
+.benefit-value { max-width:60%; color:var(--ui-muted, #505D54); text-align:right; font-size:15px; line-height:1.35; }
+.benefit-rule { display:block; padding:0 0 8px; color:var(--ui-muted, #505D54); font-size:13px; line-height:1.45; }
+.accent { color:var(--ui-brand, #B92329); font-weight:800; }
 .benefit-overlay { position:fixed; inset:0; z-index:90; display:flex; align-items:flex-end; justify-content:center; }
-.benefit-shade { position:absolute; inset:0; background:rgba(24,24,27,0.56); }
-.benefit-sheet { position:relative; display:flex; flex-direction:column; gap:9px; width:min(100%,760px); padding:7px 15px calc(11px + env(safe-area-inset-bottom, 0px)); box-sizing:border-box; border-radius:20px 20px 0 0; background:#fff; }
+.benefit-shade { position:absolute; inset:0; background:rgba(16,41,31,0.52); }
+.benefit-sheet { position:relative; display:flex; flex-direction:column; gap:10px; width:min(100%,760px); padding:14px 16px calc(16px + env(safe-area-inset-bottom, 0px)); box-sizing:border-box; border-radius:20px 20px 0 0; background:#FFFFFF; }
 .sheet-header { display:flex; justify-content:space-between; align-items:center; }
-.sheet-title { color:#18181b; font-size:18px; font-weight:800; }
-.sheet-note { color:#6b7280; font-size:12px; line-height:1.45; }
+.sheet-title { color:var(--ui-text, #202B23); font-size:19px; font-weight:800; }
+.sheet-note { color:var(--ui-muted, #505D54); font-size:14px; line-height:1.5; }
 .sheet-close,.coupon-tab,.no-coupon,.sheet-primary,.sheet-secondary { margin:0; border:0; line-height:1.35; }
-.sheet-close,.coupon-tab,.no-coupon { background:transparent; color:#52525b; }
+.sheet-close,.coupon-tab,.no-coupon { background:transparent; color:var(--ui-text, #202B23); }
 .benefit-row::after,.sheet-close::after,.coupon-tab::after,.no-coupon::after,.sheet-primary::after,.sheet-secondary::after { border:0; }
-.sheet-close { display:grid; place-items:center; width:44px; min-height:44px; padding:0; font-size:22px; }
-.coupon-tabs,.sheet-actions { display:flex; align-items:stretch; gap:7px; }
-.coupon-tab { flex:1; min-height:44px; padding:4px; border-radius:10px; background:#f5f5f7; font-size:13px; font-weight:700; }
-.coupon-tab.active { color:#dc2430; background:#fff1f2; }
+.sheet-close { display:grid; place-items:center; width:44px; min-height:44px; padding:0; font-size:24px; }
+.coupon-tabs,.sheet-actions { display:flex; align-items:stretch; gap:8px; }
+.coupon-tab { flex:1; min-height:44px; padding:6px; border-radius:12px; background:var(--ui-bg, #F6F3EC); font-size:15px; font-weight:700; color:var(--ui-muted, #505D54); }
+.coupon-tab.active { color:var(--ui-green, #234B36); background:var(--ui-green-soft, #E8F2E8); }
 .sheet-scroll { max-height:48vh; }
 .coupons-scroll { min-height:100px; }
-.sheet-ticket { margin:0 0 6px; padding:1px; border:1px solid transparent; border-radius:14px; }
-.sheet-ticket.picked { border-color:#dc2430; background:#fff5f6; }
-.no-coupon { display:flex; justify-content:space-between; width:100%; min-height:44px; padding:8px 9px; font-size:13px; }
-.inline-note { display:block; padding:6px 9px; }
-.sheet-primary,.sheet-secondary { display:flex; align-items:center; justify-content:center; min-height:45px; padding:5px 12px; border-radius:24px; font-size:14px; font-weight:800; }
-.sheet-primary { flex:1; color:#fff; background:#dc2430; }
-.sheet-secondary { color:#3f3f46; background:#f5f5f7; }
+.sheet-ticket { margin:0 0 8px; padding:2px; border:1.5px solid transparent; border-radius:14px; }
+.sheet-ticket.picked { border-color:var(--ui-green, #234B36); background:var(--ui-green-soft, #E8F2E8); }
+.no-coupon { display:flex; justify-content:space-between; align-items:center; width:100%; min-height:44px; padding:8px 10px; font-size:15px; font-weight:600; }
+.inline-note { display:block; padding:8px 10px; }
+.sheet-primary,.sheet-secondary { display:flex; align-items:center; justify-content:center; min-height:48px; padding:8px 16px; border-radius:14px; font-size:16px; font-weight:700; }
+.sheet-primary { flex:1; color:#FFFFFF; background:var(--ui-brand, #B92329); }
+.sheet-secondary { color:var(--ui-green, #234B36); background:var(--ui-green-soft, #E8F2E8); }
 .close-details { width:100%; }
-.amount-row { display:flex; justify-content:space-between; gap:8px; padding:8px 4px; border-bottom:1px solid #f1f1f4; color:#3f3f46; font-size:14px; }
-.amount-row text:last-child { text-align:right; font-variant-numeric:tabular-nums; }
-.amount-total { font-weight:800; color:#18181b; }
-.preview-total { margin-top:8px; padding:6px 10px 8px; border-radius:10px; background:#fff5f6; }
-.preview-total .sheet-note { display:block; margin:5px 4px 0; }
-.checkout-benefits { margin-top:8px; }
-.checkout-benefits .benefit-card { padding:0 10px; border:1px solid #ececf0; border-radius:14px; background:#fff; box-shadow:0 1px 6px rgba(24,24,27,0.03); }
-.checkout-benefits .benefit-row { min-height:44px; padding:6px 0; color:#18181b; }
-.checkout-benefits .benefit-row.divided { border-top:1px solid #f1f1f4; }
-.checkout-benefits .benefit-label { font-size:13px; font-weight:600; color:#18181b; }
-.checkout-benefits .benefit-value { max-width:64%; font-size:12px; color:#6b7280; }
-.checkout-benefits .accent { color:#dc2430; }
-.points-pill { flex:none; padding:3px 10px; border-radius:999px; border:1px solid #f0b5b9; background:#fff5f6; color:#dc2430; font-size:11px; font-weight:700; line-height:1.25; white-space:nowrap; }
-.points-pill--on { border-color:#dc2430; background:#dc2430; color:#ffffff; }
-.checkout-benefits .sheet-primary { background:#dc2430; }
+.amount-row { display:flex; justify-content:space-between; gap:8px; padding:10px 4px; border-bottom:1px solid var(--ui-line, #DFE4DC); color:var(--ui-text, #202B23); font-size:16px; }
+.amount-row text:last-child { text-align:right; font-variant-numeric:tabular-nums; font-weight:700; }
+.amount-total { font-weight:800; color:var(--ui-text, #202B23); font-size:17px; }
+.preview-total { margin-top:8px; padding:8px 12px 10px; border-radius:12px; background:var(--ui-brand-soft, #FFF0EC); }
+.preview-total .sheet-note { display:block; margin:6px 4px 0; }
+.checkout-benefits { margin-top:12px; }
+.checkout-benefits .benefit-card { padding:4px 14px; border:1px solid var(--ui-line, #DFE4DC); border-radius:16px; background:#FFFFFF; box-shadow:none; }
+.checkout-benefits .benefit-row { min-height:52px; padding:6px 0; color:var(--ui-text, #202B23); }
+.checkout-benefits .benefit-row.divided { border-top:1px solid var(--ui-line, #DFE4DC); }
+.checkout-benefits .benefit-label { font-size:16px; font-weight:700; color:var(--ui-text, #202B23); }
+.checkout-benefits .benefit-value { max-width:62%; font-size:15px; color:var(--ui-muted, #505D54); }
+.checkout-benefits .accent { color:var(--ui-brand, #B92329); }
+.points-pill { flex:none; min-height:36px; padding:0 12px; border-radius:10px; border:1.5px solid var(--ui-green, #234B36); background:#FFFFFF; color:var(--ui-green, #234B36); font-size:14px; font-weight:700; display:inline-flex; align-items:center; white-space:nowrap; }
+.points-pill--on { border-color:var(--ui-green, #234B36); background:var(--ui-green, #234B36); color:#FFFFFF; }
+.checkout-benefits .sheet-primary { background:var(--ui-brand, #B92329); }
 </style>
