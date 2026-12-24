@@ -8,6 +8,7 @@
       :aria-current="current === tab.key ? 'page' : undefined"
       @tap="go(tab.url, tab.key)"
     >
+      <view v-if="current === tab.key" class="nav-active-bar" aria-hidden="true" />
       <view class="nav-icon-wrap">
         <image class="nav-svg" :src="tabIcon(tab.key, current === tab.key)" mode="aspectFit" aria-hidden="true" />
         <text
@@ -16,7 +17,7 @@
           :class="{ 'cart-badge--pop': badgePop }"
         >{{ cartBadge > 99 ? '99+' : cartBadge }}</text>
       </view>
-      <text>{{ tab.label }}</text>
+      <text class="nav-label">{{ tab.label }}</text>
     </view>
   </view>
 </template>
@@ -48,12 +49,12 @@ watch(() => props.cartBadge, (next, prev) => {
   }
 })
 
-function tabIcon(key: string, active: boolean) {
-  if (key === 'home') return active ? '/static/storefront/icons/tab-home-active.png' : '/static/storefront/icons/tab-home.png'
-  if (key === 'category') return active ? '/static/storefront/icons/tab-category-active.png' : '/static/storefront/icons/tab-category.png'
-  if (key === 'live') return active ? '/static/storefront/icons/tab-live-active.png' : '/static/storefront/icons/tab-live.png'
-  if (key === 'cart') return active ? '/static/storefront/icons/tab-cart-active.png' : '/static/storefront/icons/tab-cart.png'
-  return active ? '/static/storefront/icons/tab-mine-active.png' : '/static/storefront/icons/tab-mine.png'
+function tabIcon(key: string, _active: boolean) {
+  if (key === 'home') return '/static/storefront/icons/tab-home.png'
+  if (key === 'category') return '/static/storefront/icons/tab-category.png'
+  if (key === 'live') return '/static/storefront/icons/tab-live.png'
+  if (key === 'cart') return '/static/storefront/icons/tab-cart.png'
+  return '/static/storefront/icons/tab-mine.png'
 }
 
 function go(url: string, key: string) {
@@ -74,43 +75,57 @@ function go(url: string, key: string) {
   z-index: 20;
   box-sizing: border-box;
   max-width: var(--ui-max-width, 760px);
-  height: calc(var(--ui-nav-height, 60px) + env(safe-area-inset-bottom, 0px));
+  height: calc(var(--ui-nav-height, 62px) + env(safe-area-inset-bottom, 0px));
   margin: 0 auto;
   display: flex;
   align-items: stretch;
   justify-content: space-around;
-  background: #ffffff;
-  border-top: 1px solid #e7e1d6;
-  box-shadow: 0 -2px 10px rgba(28, 25, 23, 0.04);
-  padding: 2px 6px env(safe-area-inset-bottom, 0px);
+  background: var(--ui-surface, #FFFFFF);
+  border-top: 1px solid var(--ui-line, #DFE4DC);
+  box-shadow: 0 -2px 10px rgba(32, 43, 35, 0.04);
+  padding: 0 4px env(safe-area-inset-bottom, 0px);
 }
 .bottom-nav-item {
+  position: relative;
   flex: 1;
   min-width: 0;
-  min-height: var(--ui-tap, 48px);
+  min-height: var(--ui-hit-min, 44px);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  color: #44403c;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.2;
+  gap: 2px;
+  color: var(--ui-muted, #505D54);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.25;
   white-space: nowrap;
 }
 .bottom-nav-item:active { opacity: 0.72; }
-.bottom-nav-item.chosen { color: #c8232c; font-weight: 700; }
-.bottom-nav-item.live-nav:not(.chosen) { color: #234b36; }
+.bottom-nav-item.chosen { color: var(--ui-green, #234B36); font-weight: 700; }
+.bottom-nav-item.live-nav:not(.chosen) { color: var(--ui-text, #202B23); }
+.nav-active-bar {
+  position: absolute;
+  top: 0;
+  width: 28px;
+  height: 3px;
+  border-radius: 0 0 999px 999px;
+  background: var(--ui-green, #234B36);
+}
+.nav-label {
+  font-size: 14px;
+  line-height: 1.2;
+}
 .nav-icon-wrap {
   position: relative;
   width: 40px;
-  height: 28px;
+  height: 26px;
   display: flex;
   align-items: center;
   justify-content: center;
 }
-.nav-svg { width: 26px; height: 26px; display: block; }
+.nav-svg { width: 24px; height: 24px; display: block; opacity: 0.78; }
+.bottom-nav-item.chosen .nav-svg { opacity: 1; }
 @keyframes badgePop {
   0% { transform: scale(1); }
   45% { transform: scale(1.28); }
@@ -121,15 +136,15 @@ function go(url: string, key: string) {
   z-index: 1;
   top: -4px;
   right: 1px;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
   border-radius: 999px;
-  background: #dc2430;
-  color: #ffffff;
-  font-size: 10px;
+  background: var(--ui-brand, #B92329);
+  color: #FFFFFF;
+  font-size: 11px;
   font-weight: 700;
-  line-height: 17px;
+  line-height: 18px;
   text-align: center;
   box-sizing: border-box;
 }

@@ -73,7 +73,7 @@ function onError(event: Event) {
 
 <style scoped>
 /* The WeChat custom-component host is separately sized by each parent. */
-.product-cover{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#faf6ef}
+.product-cover{position:relative;z-index:0;isolation:isolate;width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#F6F3EC}
 .product-image{width:100%;height:100%;display:block;opacity:0;transition:opacity 0.22s ease;position:relative;z-index:1}
 .product-image--ready{opacity:1}
 .fallback-image{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:0}
