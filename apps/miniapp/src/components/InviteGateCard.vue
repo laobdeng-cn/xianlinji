@@ -3,7 +3,7 @@
     <view class="gate-scroll">
       <view class="gate-badge">
         <text class="gate-badge-dot" aria-hidden="true" />
-        <text class="gate-badge-text">自戎贡耕 · 私域会员推荐邀请制</text>
+        <text class="gate-badge-text">自戎贡耕 · 免费邀请制</text>
       </view>
 
       <text class="gate-title">{{ headline }}</text>
@@ -56,7 +56,7 @@
           class="gate-primary"
           @tap="goLogin"
         >
-          登录后立即凭码开通会员
+          登录后免费凭码加入
         </button>
         <button
           v-else
@@ -64,7 +64,7 @@
           :disabled="redeeming || !code.trim()"
           @tap="submit"
         >
-          {{ redeeming ? '正在核验并开通…' : '核验通过 · 立即开通私域会员' }}
+          {{ redeeming ? '正在核验…' : '免费加入 · 立即开通' }}
         </button>
 
         <view class="gate-perks">
@@ -238,11 +238,11 @@ defineExpose({ syncAuth })
 
 <style scoped>
 .invite-gate {
-  background: linear-gradient(160deg, #1b1714 0%, #261d17 55%, #161311 100%);
-  border: 1px solid rgba(232, 195, 130, 0.28);
+  background: linear-gradient(160deg, #10291F 0%, #1B3B2B 60%, #10291F 100%);
+  border: 1px solid rgba(255, 241, 214, 0.3);
   border-radius: 18px;
   padding: 22px 18px 20px;
-  color: #f8f1e5;
+  color: #FFFFFF;
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.28);
 }
 .invite-gate--live {
@@ -421,19 +421,19 @@ defineExpose({ syncAuth })
 }
 .gate-primary {
   width: 100%;
-  height: 46px;
-  line-height: 46px;
+  min-height: 48px;
+  line-height: 48px;
   margin: 0;
-  border-radius: 12px;
+  border-radius: 14px;
   border: 0;
-  background: linear-gradient(135deg, #e02e3a 0%, #c81926 100%);
-  color: #ffffff;
-  font-size: 15px;
+  background: var(--ui-brand, #B92329);
+  color: #FFFFFF;
+  font-size: 17px;
   font-weight: 700;
 }
 .gate-primary[disabled] {
-  background: rgba(220, 36, 48, 0.42) !important;
-  color: rgba(255, 255, 255, 0.86) !important;
+  background: rgba(185, 35, 41, 0.48) !important;
+  color: rgba(255, 255, 255, 0.88) !important;
   opacity: 1;
 }
 .gate-perks {

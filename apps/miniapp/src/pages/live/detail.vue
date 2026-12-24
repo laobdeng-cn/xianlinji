@@ -7,6 +7,7 @@ import StoreMedia from '@/components/StoreMedia.vue'
 import ProductCover from '@/components/ProductCover.vue'
 import { CatalogApiError, fetchStore, yuan, type Product, type ProductSpec } from '@/services/api'
 import { addToCart } from '@/services/cart'
+import { resolveLiveCartAddResult } from '@/services/product-detail-helpers'
 import { fetchMe, isLoggedIn } from '@/services/consumer'
 import { useLibraryToggle } from '@/services/consumer-library'
 import {
@@ -226,11 +227,21 @@ function splitPriceParts(price: number | string): { int: string; dec: string } {
   return { int: full.slice(0, dot), dec: full.slice(dot) }
 }
 
-const featuredProductIndex = computed(() => {
-  if (!featuredProduct.value || !detail.value?.products.length) return 1
-  const idx = detail.value.products.findIndex(p => p.id === featuredProduct.value?.id)
-  return idx >= 0 ? idx + 1 : 1
+const recentTwoComments = computed(() => visibleComments.value.slice(-2))
+
+const hasExplicitFeaturedProduct = computed(() => {
+  const targetId = featuredProductId.value || detail.value?.featured_product_id
+  return Boolean(targetId && featuredProduct.value && featuredProduct.value.id === targetId)
 })
+
+const featuredHasMultiSpecs = computed(() =>
+  Boolean(featuredProduct.value?.specs?.some(s => s.is_active))
+)
+
+function retryStream() {
+  if (!id.value) return
+  void load(false)
+}
 
 function scheduleUnmuteHintAutoHide() {
   if (unmuteHintTimer) clearTimeout(unmuteHintTimer)
@@ -951,10 +962,12 @@ async function quickAddCart(product: Product) {
   }
   if (detail.value?.status === 'live') void captureLiveVisit(id.value, product.id)
   try {
-    await addToCart(product, 1)
-    uni.showToast({ title: '已加入购物车', icon: 'success' })
+    const added = await addToCart(product, 1)
+    const outcome = resolveLiveCartAddResult(added)
+    if (outcome.shouldRefresh) void load(true)
+    uni.showToast({ title: outcome.toastTitle, icon: outcome.ok ? 'success' : 'none' })
   } catch (reason) {
-    uni.showToast({ title: reason instanceof Error ? reason.message : '加购失败', icon: 'none' })
+    uni.showToast({ title: reason instanceof Error ? reason.message : '加入菜篮子失败', icon: 'none' })
   }
 }
 
@@ -969,11 +982,14 @@ async function confirmSkuAddCart() {
   skuBusy.value = true
   if (detail.value?.status === 'live') void captureLiveVisit(id.value, prod.id)
   try {
-    await addToCart(prod, Math.max(1, skuQty.value), spec.id)
-    skuSheetProduct.value = null
-    uni.showToast({ title: `已加购 ${spec.label} × ${skuQty.value}`, icon: 'success' })
+    const qty = Math.max(1, skuQty.value)
+    const added = await addToCart(prod, qty, spec.id)
+    const outcome = resolveLiveCartAddResult(added, spec.label, qty)
+    if (outcome.closeSheet) skuSheetProduct.value = null
+    if (outcome.shouldRefresh) void load(true)
+    uni.showToast({ title: outcome.toastTitle, icon: outcome.ok ? 'success' : 'none' })
   } catch (reason) {
-    uni.showToast({ title: reason instanceof Error ? reason.message : '加购失败', icon: 'none' })
+    uni.showToast({ title: reason instanceof Error ? reason.message : '加入菜篮子失败', icon: 'none' })
   } finally {
     skuBusy.value = false
   }
@@ -1181,10 +1197,28 @@ onShareTimeline(() => ({
 </script>
 
 <template>
-  <!-- 模式 1：本地自建流媒体 / 云直播 CDN 沉浸式 9:16 直播间 -->
+  <!-- 模式 1：Astra 清净版农垦直播间（深松绿 #10291F 分区布局，画面无遮挡、评论限两条、超大讲解卡） -->
   <view v-if="useImmersiveStudio && detail" class="studio-page">
-    <!-- 全屏背景视频层（单击切换清屏 / 双击点赞飘心，复刻抖音交互） -->
-    <view class="studio-video-layer" @tap="onVideoStageTap">
+    <!-- 顶部深松绿常驻控制栏（返回 + 农场名 + 开声音 + 清屏，微信小程序自动避让胶囊） -->
+    <view class="studio-topbar" :style="{ paddingTop: (studioTopPx > 0 ? studioTopPx : 10) + 'px', paddingRight: studioRightPx + 'px' }">
+      <view class="topbar-left">
+        <button class="topbar-back" aria-label="返回" @tap="goBack">
+          <view class="topbar-chevron" aria-hidden="true" />
+        </button>
+        <text class="topbar-store">{{ detail.store_name }}</text>
+      </view>
+      <view class="topbar-controls">
+        <button class="topbar-text-btn" @tap="toggleMute">
+          {{ muted ? '开声音' : '关声音' }}
+        </button>
+        <button class="topbar-text-btn" @tap="cleanMode = !cleanMode">
+          {{ cleanMode ? '退出清屏' : '清屏' }}
+        </button>
+      </view>
+    </view>
+
+    <!-- 视频主舞台区（等比展示不压文字，双击点赞，单击切换清屏） -->
+    <view class="studio-stage" @tap="onVideoStageTap">
       <!-- #ifdef H5 -->
       <view
         v-if="streamOnline && resolvedHls"
@@ -1212,13 +1246,35 @@ onShareTimeline(() => ({
         mode="aspectFill"
         aria-hidden="true"
       />
-      <view class="studio-scrim-top" :class="{ 'is-clean': cleanMode }" aria-hidden="true" />
-      <view class="studio-scrim-bottom" :class="{ 'is-clean': cleanMode }" aria-hidden="true" />
 
+      <!-- 次级轻挂件（仅在不清屏且有置顶公告/直播券时出现，靠顶边不挡画面中心） -->
+      <view v-if="!cleanMode && (visiblePinnedNotice || activeCoupon)" class="studio-subbar" @tap.stop>
+        <view class="subbar-left">
+          <view v-if="visiblePinnedNotice" class="notice-mini" :class="{ expanded: noticeExpanded }" @tap="noticeExpanded = !noticeExpanded">
+            <text class="notice-mini-tag">公告</text>
+            <text class="notice-mini-text">{{ visiblePinnedNotice.content }}</text>
+            <text class="notice-mini-close" aria-label="关闭公告" @tap.stop="noticeDismissed = true">×</text>
+          </view>
+        </view>
+        <view class="subbar-right">
+          <button v-if="activeCoupon" class="coupon-pendant" :class="{ claimed: claimedCoupons.has(activeCoupon.id) }" @tap="claimLiveCoupon">
+            <text class="coupon-pendant-val">{{ formatCouponSummary(activeCoupon) }}</text>
+            <text class="coupon-pendant-cta">{{ claimedCoupons.has(activeCoupon.id) ? '已领' : (claimingCoupon ? '领取中' : '领券') }}</text>
+          </button>
+        </view>
+      </view>
+
+      <!-- 待播/断流提示与重试（Astra 第 4 页要求） -->
       <view v-if="!streamOnline && !memberLocked" class="studio-standby" @tap.stop>
         <view class="standby-pulse" />
-        <text class="standby-title">{{ detail.status === 'scheduled' ? '直播即将开始' : '主播准备中 · 等待画面接入' }}</text>
-        <text class="standby-sub">直播间弹幕、领券与小黄车已实时开启</text>
+        <text class="standby-title">{{ detail.status === 'scheduled' ? '直播即将开始' : '等待主播画面接入' }}</text>
+        <text class="standby-sub">本场商品和互动已开启，画面断流可点下方重试</text>
+        <view class="standby-actions">
+          <button class="standby-retry-btn" @tap="retryStream">重新连接画面</button>
+          <button class="standby-follow-btn" :class="{ done: followingLive }" :disabled="changingFollow" @tap="toggleFollow">
+            {{ followingLive ? '已关注农场' : '关注农场' }}
+          </button>
+        </view>
         <!-- #ifdef MP-WEIXIN -->
         <view v-if="showLiveRemindEntry" class="standby-remind">
           <button
@@ -1230,141 +1286,8 @@ onShareTimeline(() => ({
             {{ liveRemindButtonLabel }}
           </button>
           <text v-if="remindFeedback" class="standby-remind-status" :class="{ warn: remindError }">{{ remindFeedback }}</text>
-          <text class="standby-remind-note">每次授权可接收一次提醒，适用于你关注的所有直播。</text>
         </view>
         <!-- #endif -->
-      </view>
-    </view>
-
-    <!-- 私域会员专享门禁遮罩（未登录或非会员拦截直播观看） -->
-    <view v-if="memberLocked" class="studio-member-gate" :style="memberGateStyle" @tap.stop>
-      <InviteGateCard
-        ref="inviteGateRef"
-        mode="live"
-        :suspended="memberSuspended"
-        :initial-code="incomingInvite"
-        show-back
-        @activated="onInviteActivated"
-        @back="goBack"
-      />
-    </view>
-
-    <!-- 顶部极简主播栏（仿抖音电商直播顶栏，微信小程序自动避让胶囊） -->
-    <view class="studio-top" :style="studioTopStyle">
-      <view v-if="!cleanMode" class="host-capsule">
-        <view class="host-avatar-ring" :class="{ online: streamOnline }">
-          <image class="host-avatar" :src="cover || marketHero" mode="aspectFill" />
-        </view>
-        <view class="host-meta">
-          <text class="host-store">{{ detail.store_name }}</text>
-          <text class="host-stats">{{ likeCount > 0 ? likeCount + '本场点赞' : '产地直供直播' }}</text>
-        </view>
-        <button class="studio-follow" :class="{ done: followingLive }" :disabled="changingFollow" @tap="toggleFollow">
-          {{ followingLive ? '已关注' : '关注' }}
-        </button>
-      </view>
-      <view v-else class="host-spacer" />
-      <view class="top-right-tools">
-        <view v-if="!cleanMode" class="viewer-count-pill">
-          <text>{{ streamOnline ? Math.max(viewerCount, 1) + '人' : (detail.status === 'scheduled' ? '预告' : '准备中') }}</text>
-        </view>
-        <button v-if="streamOnline && !cleanMode" class="circle-tool" aria-label="声音开关" @tap="toggleMute">
-          <image
-            class="tool-svg"
-            :src="muted ? '/static/storefront/icons/live-sound-off.png' : '/static/storefront/icons/live-sound-on.png'"
-            mode="aspectFit"
-            aria-hidden="true"
-          />
-          <view v-if="muted" class="mute-alert-dot" />
-        </button>
-        <button class="circle-tool" aria-label="退出直播间" @tap="goBack">
-          <image class="tool-svg" src="/static/storefront/icons/live-close-white.png" mode="aspectFit" aria-hidden="true" />
-        </button>
-      </view>
-    </view>
-
-    <!-- 次级轻挂件行：左侧抖音风微公告 + 右上角精致领券小挂件 -->
-    <view v-if="!cleanMode && (visiblePinnedNotice || activeCoupon)" class="studio-subbar" :style="{ top: (studioNoticesTopPx + 2) + 'px' }">
-      <view class="subbar-left">
-        <view v-if="visiblePinnedNotice" class="notice-mini" :class="{ expanded: noticeExpanded }" @tap="noticeExpanded = !noticeExpanded">
-          <text class="notice-mini-tag">公告</text>
-          <text class="notice-mini-text">{{ visiblePinnedNotice.content }}</text>
-          <text class="notice-mini-close" aria-label="关闭公告" @tap.stop="noticeDismissed = true">×</text>
-        </view>
-      </view>
-      <view class="subbar-right">
-        <view v-if="activeCoupon" class="coupon-pendant" :class="{ claimed: claimedCoupons.has(activeCoupon.id) }" @tap="claimLiveCoupon">
-          <text class="coupon-pendant-tag">直播券</text>
-          <text class="coupon-pendant-val">{{ formatCouponSummary(activeCoupon) }}</text>
-          <text class="coupon-pendant-cta">
-            {{ claimedCoupons.has(activeCoupon.id) ? '已领' : (claimingCoupon ? '领取中' : '领券') }}
-          </text>
-        </view>
-      </view>
-    </view>
-
-    <!-- 清屏模式恢复按钮 -->
-    <button v-if="cleanMode" class="clean-restore-btn" @tap="cleanMode = false">退出清屏</button>
-
-    <!-- 底部黄金交互区：左列（弹幕 + 说点什么）+ 右列（竖版讲解卡 + 小黄车/分享/点赞） -->
-    <view v-if="!cleanMode" class="studio-bottom-stage" :style="keyboardHeight > 0 ? { bottom: (keyboardHeight + 10) + 'px' } : undefined">
-      <!-- 非侵入式静音微提示（靠左贴底，绝不遮挡画面中心） -->
-      <view v-if="streamOnline && muted && showUnmuteHint" class="unmute-micro-row">
-        <button class="unmute-micro-pill" @tap="toggleMute">
-          <image class="unmute-micro-svg" src="/static/storefront/icons/live-sound-on.png" mode="aspectFit" aria-hidden="true" />
-          <text>点击开启声音</text>
-        </button>
-      </view>
-
-      <!-- 实时成单播报飘条 -->
-      <view v-if="orderTicker" class="order-ticker-row">
-        <view class="order-ticker-pill">
-          <text class="order-ticker-dot">刚拍</text>
-          <text class="order-ticker-txt">{{ orderTicker.buyer_name }} 拍下了 {{ orderTicker.product_name }} × {{ orderTicker.quantity }}</text>
-        </view>
-      </view>
-
-      <!-- 弹幕与竖版讲解卡左右并排 -->
-      <view class="studio-mid-row">
-        <scroll-view class="chat-stream" scroll-y :scroll-top="chatScrollTop" scroll-with-animation>
-          <view class="chat-welcome">
-            <text class="chat-sys-tag">平台</text>
-            <text class="chat-welcome-text">欢迎来到「{{ detail.title }}」，产地直供新鲜速达</text>
-          </view>
-          <view v-for="item in visibleComments" :key="item.id" class="chat-bubble">
-            <text v-if="item.sender_role === 'merchant'" class="chat-host-tag">主播</text>
-            <text class="chat-author">{{ item.sender_name }}：</text>
-            <text class="chat-content">{{ item.content }}</text>
-          </view>
-        </scroll-view>
-
-        <!-- 仿抖音右下角竖版讲解商品小卡（动态音浪条 + 分字号价格 + 一键收起） -->
-        <view v-if="showFeaturedCard && featuredProduct" class="explaining-vcard" @tap="openProduct(featuredProduct.id)">
-          <view class="vcard-media">
-            <ProductCover :src="storefrontPhotos(featuredProduct)[0]" :name="featuredProduct.name" :emoji-size="84" />
-            <view class="vcard-live-tag">
-              <text class="vcard-idx">{{ featuredProductIndex }}</text>
-              <view class="eq-bars" aria-hidden="true">
-                <view class="eq-bar eq-b1" />
-                <view class="eq-bar eq-b2" />
-                <view class="eq-bar eq-b3" />
-              </view>
-              <text class="vcard-live-txt">讲解中</text>
-            </view>
-            <text class="vcard-close" aria-label="收起讲解商品卡" @tap.stop="dismissFeatured">×</text>
-          </view>
-          <view class="vcard-body">
-            <text class="vcard-name">{{ featuredProduct.name }}</text>
-            <view class="vcard-foot">
-              <view class="vcard-price-wrap">
-                <text class="vcard-yen">¥</text>
-                <text class="vcard-price-int">{{ splitPriceParts(featuredProduct.price).int }}</text>
-                <text v-if="splitPriceParts(featuredProduct.price).dec" class="vcard-price-dec">{{ splitPriceParts(featuredProduct.price).dec }}</text>
-              </view>
-              <text class="vcard-buy">去抢</text>
-            </view>
-          </view>
-        </view>
       </view>
 
       <!-- 飘心动画层 -->
@@ -1379,33 +1302,86 @@ onShareTimeline(() => ({
         />
       </view>
 
-      <!-- 抖音经典底栏：左「说点什么」+ 右「小黄车 / 分享 / 点赞」 -->
-      <view v-if="!showCommentBox" class="studio-dock">
-        <button class="comment-trigger" :class="{ 'is-muted': isMuted }" @tap="openCommentInput">
-          {{ isMuted ? '您已在本场直播中被禁言' : '说点什么…' }}
-        </button>
-        <button class="bag-dock-btn" aria-label="直播商品" @tap="showBagDrawer = true">
-          <image class="bag-dock-svg" src="/static/storefront/icons/live-bag-white.png" mode="aspectFit" aria-hidden="true" />
-          <text class="bag-dock-count">{{ detail.products.length }}</text>
-          <view v-if="featuredProduct && !showFeaturedCard" class="bag-dock-dot" />
-        </button>
-        <!-- #ifdef MP-WEIXIN -->
-        <button class="dock-circle" open-type="share" aria-label="分享直播">
-          <image class="tool-svg" src="/static/storefront/icons/live-share-white.png" mode="aspectFit" aria-hidden="true" />
-        </button>
-        <!-- #endif -->
-        <!-- #ifndef MP-WEIXIN -->
-        <button class="dock-circle" aria-label="复制分享链接" @tap="copyShare">
-          <image class="tool-svg" src="/static/storefront/icons/live-share-white.png" mode="aspectFit" aria-hidden="true" />
-        </button>
-        <!-- #endif -->
-        <button class="dock-heart" aria-label="点赞" @tap="tapLike">
-          <image class="dock-heart-svg" src="/static/storefront/icons/live-heart-filled.png" mode="aspectFit" aria-hidden="true" />
-          <text v-if="likeCount > 0" class="dock-heart-badge">{{ likeCount > 999 ? '999+' : likeCount }}</text>
-        </button>
-      </view>
+      <!-- 清屏模式恢复按钮 -->
+      <button v-if="cleanMode" class="clean-restore-btn" @tap.stop="cleanMode = false">退出清屏</button>
+    </view>
 
-      <!-- 弹幕输入条 -->
+    <!-- 视频下方状态横条：正在直播 | 标题（对应 03-直播间.png） -->
+    <view v-if="!cleanMode" class="studio-status-bar">
+      <view class="status-bar-left">
+        <view class="status-bar-dot" aria-hidden="true" />
+        <text class="status-bar-state">{{ streamOnline ? '正在直播' : (detail.status === 'scheduled' ? '直播预告' : '准备中') }}</text>
+        <text class="status-bar-sep" aria-hidden="true">|</text>
+        <text class="status-bar-title">{{ detail.title }}</text>
+      </view>
+      <button class="status-follow-mini" :class="{ done: followingLive }" :disabled="changingFollow" @tap="toggleFollow">
+        {{ followingLive ? '已关注' : '+关注' }}
+      </button>
+    </view>
+
+    <!-- 底部深松绿互动与带货面板（绝不遮挡视频画面） -->
+    <view
+      v-if="!cleanMode"
+      class="studio-panel"
+      :style="keyboardHeight > 0 ? { paddingBottom: (keyboardHeight + 12) + 'px' } : undefined"
+    >
+      <!-- 键盘未弹起时显示最多 2 条清晰评论 + 超大白底讲解卡 -->
+      <template v-if="!showCommentBox">
+        <view v-if="orderTicker" class="order-ticker-row">
+          <view class="order-ticker-pill">
+            <text class="order-ticker-dot">刚拍</text>
+            <text class="order-ticker-txt">{{ orderTicker.buyer_name }} 拍下了 {{ orderTicker.product_name }} × {{ orderTicker.quantity }}</text>
+          </view>
+        </view>
+
+        <view class="chat-two-lines" aria-label="最新互动评论">
+          <view v-if="!recentTwoComments.length" class="chat-line">
+            <text class="chat-author">{{ detail.store_name }}</text>
+            <text class="chat-content">欢迎进直播间，有问题可以直接发消息问我。</text>
+          </view>
+          <view v-for="item in recentTwoComments" :key="item.id" class="chat-line">
+            <text class="chat-author" :class="{ 'chat-author--host': item.sender_role === 'merchant' }">
+              {{ item.sender_name }}
+            </text>
+            <text class="chat-content">{{ item.content }}</text>
+          </view>
+        </view>
+
+        <!-- 大号白底讲解中商品卡（96×54px 大红「去选购」按钮，对应 03-直播间.png） -->
+        <view v-if="showFeaturedCard && featuredProduct" class="explaining-hcard" @tap="openProduct(featuredProduct.id)">
+          <view class="hcard-thumb">
+            <ProductCover :src="storefrontPhotos(featuredProduct)[0]" :name="featuredProduct.name" :emoji-size="64" />
+          </view>
+          <view class="hcard-mid">
+            <text class="hcard-tag">{{ hasExplicitFeaturedProduct ? '讲解中' : '本场商品' }}</text>
+            <text class="hcard-name">{{ featuredProduct.name }}</text>
+            <view class="hcard-price-row">
+              <text class="hcard-price">¥{{ yuan(featuredProduct.price) }}</text>
+              <text v-if="featuredHasMultiSpecs" class="hcard-price-from">起</text>
+            </view>
+          </view>
+          <button class="hcard-buy-btn" @tap.stop="openProduct(featuredProduct.id)">去选购</button>
+        </view>
+
+        <!-- 底部清晰 3 控件：说句话… / 麦穗金「本场商品」/ 发给好友（H5 复制链接） -->
+        <view class="studio-dock">
+          <button class="comment-trigger" :class="{ 'is-muted': isMuted }" @tap="openCommentInput">
+            {{ isMuted ? '您已在本场直播中被禁言' : '说句话…' }}
+          </button>
+          <button class="bag-pill-btn" aria-label="查看本场商品" @tap="showBagDrawer = true">
+            <text>本场商品</text>
+            <text v-if="detail.products.length" class="bag-pill-count">({{ detail.products.length }})</text>
+          </button>
+          <!-- #ifdef MP-WEIXIN -->
+          <button class="dock-share-text" open-type="share" aria-label="发给好友">发给好友</button>
+          <!-- #endif -->
+          <!-- #ifndef MP-WEIXIN -->
+          <button class="dock-share-text" aria-label="复制链接" @tap="copyShare">复制链接</button>
+          <!-- #endif -->
+        </view>
+      </template>
+
+      <!-- 键盘弹起时仅保留输入与发送（Astra 第 4 页要求） -->
       <view v-else class="comment-input-bar">
         <input
           v-model="commentDraft"
@@ -1414,7 +1390,7 @@ onShareTimeline(() => ({
           :adjust-position="false"
           maxlength="300"
           confirm-type="send"
-          placeholder="发送实时弹幕…"
+          placeholder="输入想问主播的话…"
           @keyboardheightchange="onCommentKeyboardChange"
           @blur="keyboardHeight = 0"
           @confirm="submitComment"
@@ -1422,6 +1398,19 @@ onShareTimeline(() => ({
         <button class="comment-send" :disabled="sendingComment || !commentDraft.trim()" @tap="submitComment">发送</button>
         <button class="comment-cancel" @tap="showCommentBox = false; keyboardHeight = 0">收起</button>
       </view>
+    </view>
+
+    <!-- 私域会员专享门禁遮罩（未通过门禁时不暴露受限画面） -->
+    <view v-if="memberLocked" class="studio-member-gate" :style="memberGateStyle" @tap.stop>
+      <InviteGateCard
+        ref="inviteGateRef"
+        mode="live"
+        :suspended="memberSuspended"
+        :initial-code="incomingInvite"
+        show-back
+        @activated="onInviteActivated"
+        @back="goBack"
+      />
     </view>
 
     <!-- 小黄车商品抽屉 -->
@@ -1451,10 +1440,10 @@ onShareTimeline(() => ({
                 <text class="bag-item-price">¥{{ yuan(item.price) }}</text>
                 <view class="bag-item-btns">
                   <button class="bag-add-btn" :disabled="!item.stock_quantity" @tap.stop="quickAddCart(item)">
-                    {{ item.specs?.some(s => s.is_active) ? '选规格' : '加购' }}
+                    {{ item.specs?.some(s => s.is_active) ? '选规格' : '加菜篮' }}
                   </button>
                   <button class="bag-buy-btn" :disabled="!item.stock_quantity" @tap.stop="openProduct(item.id)">
-                    {{ item.stock_quantity ? '去抢购' : '售罄' }}
+                    {{ item.stock_quantity ? '去选购' : '已售罄' }}
                   </button>
                 </view>
               </view>
@@ -1504,7 +1493,7 @@ onShareTimeline(() => ({
         <view class="sku-actions">
           <button class="sku-detail-btn" @tap="openSkuProductDetail">查看详情</button>
           <button class="sku-confirm-btn" :disabled="skuBusy || selectedSheetSpec.stock_quantity < 1" @tap="confirmSkuAddCart">
-            {{ skuBusy ? '加购中…' : '加入购物车' }}
+            {{ skuBusy ? '加入中…' : '加入菜篮' }}
           </button>
         </view>
       </view>
@@ -1589,7 +1578,7 @@ onShareTimeline(() => ({
 </template>
 
 <style scoped>
-/* === 沉浸式 9:16 直播间样式 === */
+/* === Astra 清净版农垦直播间（深松绿 #10291F 分区布局） === */
 .studio-page {
   position: relative;
   width: 100%;
@@ -1598,147 +1587,153 @@ onShareTimeline(() => ({
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
-  background: #101216;
-  color: #fff;
+  background: var(--ui-video, #10291F);
+  color: #FFFFFF;
+  display: flex;
+  flex-direction: column;
 }
-.studio-video-layer { position: absolute; inset: 0; background: #101216; }
-.studio-video, .studio-backdrop { width: 100%; height: 100%; object-fit: cover; display: block; }
-.studio-backdrop { filter: brightness(0.68) saturate(1.1); }
-.studio-scrim-top { position: absolute; top: 0; left: 0; right: 0; height: 112px; background: linear-gradient(180deg, rgba(0, 0, 0, 0.56), transparent); pointer-events: none; transition: opacity 0.2s ease; }
-.studio-scrim-bottom { position: absolute; bottom: 0; left: 0; right: 0; height: 240px; background: linear-gradient(0deg, rgba(0, 0, 0, 0.72), transparent); pointer-events: none; transition: opacity 0.2s ease; }
-.studio-scrim-top.is-clean, .studio-scrim-bottom.is-clean { opacity: 0.25; }
+.studio-page button::after { border: 0; }
+
+/* 顶部深松绿常驻控制栏 */
+.studio-topbar {
+  flex: none;
+  z-index: 22;
+  background: var(--ui-video, #10291F);
+  padding: 10px 14px 10px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  box-sizing: border-box;
+}
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.topbar-back {
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.topbar-chevron {
+  width: 10px;
+  height: 10px;
+  border-left: 2.5px solid #FFFFFF;
+  border-bottom: 2.5px solid #FFFFFF;
+  transform: rotate(45deg);
+  margin-left: 4px;
+}
+.topbar-store {
+  color: #FFFFFF;
+  font-size: 18px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.topbar-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.topbar-text-btn {
+  margin: 0;
+  min-height: 44px;
+  padding: 0 10px;
+  background: transparent;
+  color: #FFFFFF;
+  font-size: 16px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+/* 视频主舞台区（画面干净不遮挡） */
+.studio-stage {
+  position: relative;
+  flex: 1;
+  min-height: 180px;
+  background: #0B1D16;
+  overflow: hidden;
+}
+.studio-video, .studio-backdrop {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.studio-backdrop { filter: brightness(0.84); }
+
 .studio-standby {
   position: absolute;
-  top: 40%;
+  top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
   z-index: 15;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 18px 24px;
-  border-radius: 16px;
-  background: rgba(16, 18, 22, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  gap: 10px;
+  padding: 20px 20px;
+  border-radius: 18px;
+  background: rgba(16, 41, 31, 0.9);
+  border: 1px solid rgba(255, 241, 214, 0.28);
   text-align: center;
-  width: 78%;
+  width: 84%;
+  box-sizing: border-box;
 }
-.standby-pulse { width: 14px; height: 14px; border-radius: 50%; background: #dc2430; box-shadow: 0 0 0 8px rgba(220, 36, 48, 0.25); }
-.standby-title { font-size: 16px; font-weight: 700; color: #fff; }
-.standby-sub { font-size: 12px; color: rgba(255, 255, 255, 0.8); }
+.standby-pulse { width: 12px; height: 12px; border-radius: 50%; background: #F4C46A; box-shadow: 0 0 0 8px rgba(244, 196, 106, 0.22); }
+.standby-title { font-size: 18px; font-weight: 700; color: #FFFFFF; }
+.standby-sub { font-size: 14px; color: rgba(255, 255, 255, 0.86); line-height: 1.45; }
+.standby-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 4px; }
+.standby-retry-btn, .standby-follow-btn {
+  margin: 0;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.standby-retry-btn { background: var(--ui-gold-soft, #FFF1D6); color: var(--ui-text, #202B23); }
+.standby-follow-btn { background: transparent; border: 1.5px solid rgba(255, 255, 255, 0.45); color: #FFFFFF; }
+.standby-follow-btn.done { background: rgba(255, 255, 255, 0.16); }
 .standby-remind { margin-top: 6px; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .standby-remind-btn {
   margin: 0;
-  padding: 7px 18px;
+  min-height: 44px;
+  padding: 0 20px;
   border-radius: 999px;
-  background: #dc2430;
-  color: #fff;
-  font-size: 13px;
+  background: var(--ui-brand, #B92329);
+  color: #FFFFFF;
+  font-size: 15px;
   font-weight: 700;
-  line-height: 1.4;
+  display: inline-flex;
+  align-items: center;
 }
 .standby-remind-btn.done { background: rgba(255, 255, 255, 0.22); border: 1px solid rgba(255, 255, 255, 0.35); }
 .standby-remind-btn[disabled] { opacity: 0.65; }
-.standby-remind-status { font-size: 11px; color: #bbf7d0; line-height: 1.4; }
-.standby-remind-status.warn { color: #fde68a; }
-.standby-remind-note { font-size: 11px; color: rgba(255, 255, 255, 0.72); line-height: 1.45; }
+.standby-remind-status { font-size: 13px; color: #C5F2D0; line-height: 1.4; }
+.standby-remind-status.warn { color: #FFF1D6; }
 
-.studio-top {
-  position: absolute;
-  top: calc(env(safe-area-inset-top, 12px) + 8px);
-  left: 12px;
-  right: 12px;
-  z-index: 20;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-}
-.host-spacer { flex: 1; }
-.host-capsule {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 2px 5px 2px 3px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.28);
-  min-width: 0;
-  flex: 0 1 auto;
-  max-width: 66%;
-}
-.host-avatar-ring {
-  width: 30px;
-  height: 30px;
-  padding: 1.5px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.28);
-  flex: none;
-  box-sizing: border-box;
-}
-.host-avatar-ring.online {
-  background: linear-gradient(135deg, #ff2c55 0%, #ff7a90 100%);
-}
-.host-avatar { width: 100%; height: 100%; border-radius: 50%; display: block; background: #262930; }
-.host-meta { min-width: 0; display: flex; flex-direction: column; padding-right: 2px; }
-.host-store { font-size: 12.5px; font-weight: 600; line-height: 1.2; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.host-stats { font-size: 9.5px; line-height: 1.25; color: rgba(255, 255, 255, 0.72); white-space: nowrap; }
-.studio-follow {
-  margin: 0;
-  height: 24px;
-  line-height: 24px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #ff385c 0%, #fe2c55 100%);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  flex: none;
-}
-.studio-follow.done { background: rgba(255, 255, 255, 0.18); color: rgba(255, 255, 255, 0.9); }
-.top-right-tools { display: flex; align-items: center; gap: 6px; flex: none; }
-.viewer-count-pill {
-  height: 28px;
-  line-height: 28px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.28);
-  color: rgba(255, 255, 255, 0.92);
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.circle-tool {
-  position: relative;
-  margin: 0;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.28);
-  color: #fff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  flex: none;
-}
-.mute-alert-dot {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #ff385c;
-}
-.tool-svg { width: 15px; height: 15px; display: block; }
-
-/* 次级轻挂件行：仿抖音左微公告 + 右上角精致领券挂件 */
+/* 次级轻挂件（靠视频顶部，不遮挡主播与商品） */
 .studio-subbar {
   position: absolute;
-  top: calc(env(safe-area-inset-top, 12px) + 52px);
+  top: 10px;
   left: 12px;
   right: 12px;
   z-index: 18;
@@ -1748,258 +1743,223 @@ onShareTimeline(() => ({
   gap: 8px;
   pointer-events: none;
 }
-.subbar-left { flex: 1; min-width: 0; max-width: 64%; display: flex; flex-direction: column; align-items: flex-start; pointer-events: none; }
-.subbar-right { flex: none; display: flex; flex-direction: column; align-items: flex-end; pointer-events: none; }
+.subbar-left { flex: 1; min-width: 0; max-width: 68%; pointer-events: none; }
+.subbar-right { flex: none; pointer-events: none; }
 
 .notice-mini {
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   max-width: 100%;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.26);
-  font-size: 11px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: rgba(16, 41, 31, 0.84);
+  font-size: 14px;
   line-height: 1.4;
 }
-.notice-mini.expanded {
-  border-radius: 11px;
-  align-items: flex-start;
-  padding: 6px 9px;
-  background: rgba(0, 0, 0, 0.56);
-}
-.notice-mini-tag {
-  color: #ffd666;
-  font-size: 10.5px;
-  font-weight: 700;
-  flex: none;
-}
-.notice-mini-text {
-  color: rgba(255, 255, 255, 0.9);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-  flex: 1;
-}
+.notice-mini.expanded { align-items: flex-start; }
+.notice-mini-tag { color: #FFF1D6; font-weight: 700; flex: none; }
+.notice-mini-text { color: #FFFFFF; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
 .notice-mini.expanded .notice-mini-text { white-space: normal; overflow: visible; }
-.notice-mini-close { color: rgba(255, 255, 255, 0.55); font-size: 13px; line-height: 1; padding: 0 2px; flex: none; }
+.notice-mini-close { color: rgba(255, 255, 255, 0.8); font-size: 18px; line-height: 1; padding: 0 4px; flex: none; }
 
 .coupon-pendant {
   pointer-events: auto;
-  width: 82px;
-  padding: 6px 6px 7px;
-  border-radius: 11px;
-  background: linear-gradient(160deg, rgba(255, 56, 92, 0.94) 0%, rgba(212, 26, 46, 0.94) 100%);
-  border: 1px solid rgba(255, 224, 230, 0.34);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.24);
+  margin: 0;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: var(--ui-brand, #B92329);
+  border: 1px solid rgba(255, 241, 214, 0.45);
+  color: #FFFFFF;
   display: flex;
   flex-direction: column;
   align-items: center;
-  text-align: center;
+  justify-content: center;
   gap: 2px;
 }
-.coupon-pendant.claimed { background: rgba(0, 0, 0, 0.36); border-color: rgba(255, 255, 255, 0.14); box-shadow: none; }
-.coupon-pendant-tag { font-size: 9.5px; color: #ffe4b5; font-weight: 700; letter-spacing: 0.4px; }
-.coupon-pendant-val { font-size: 11.5px; font-weight: 800; color: #fff; line-height: 1.25; white-space: nowrap; }
-.coupon-pendant-cta {
-  margin-top: 2px;
-  padding: 1.5px 10px;
-  border-radius: 999px;
-  background: #fff;
-  color: #fe2c55;
-  font-size: 10px;
-  font-weight: 800;
-  line-height: 1.35;
-}
-.coupon-pendant.claimed .coupon-pendant-cta { background: rgba(255, 255, 255, 0.16); color: rgba(255, 255, 255, 0.8); }
+.coupon-pendant.claimed { background: rgba(16, 41, 31, 0.82); }
+.coupon-pendant-val { font-size: 13px; font-weight: 700; color: #FFFFFF; white-space: nowrap; }
+.coupon-pendant-cta { font-size: 12px; font-weight: 700; color: #FFF1D6; }
 
 .clean-restore-btn {
   position: absolute;
-  right: 14px;
-  bottom: calc(env(safe-area-inset-bottom, 10px) + 16px);
+  right: 16px;
+  bottom: calc(env(safe-area-inset-bottom, 10px) + 18px);
   z-index: 25;
   margin: 0;
-  padding: 6px 13px;
+  min-height: 44px;
+  padding: 0 18px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.42);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  color: #fff;
-  font-size: 11.5px;
-  font-weight: 600;
-  line-height: 1.3;
-}
-
-.studio-bottom-stage {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: calc(env(safe-area-inset-bottom, 10px) + 10px);
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.unmute-micro-row { display: flex; justify-content: flex-start; pointer-events: none; }
-.unmute-micro-pill {
-  pointer-events: auto;
-  margin: 0;
+  background: rgba(16, 41, 31, 0.88);
+  border: 1.5px solid rgba(255, 241, 214, 0.55);
+  color: #FFFFFF;
+  font-size: 15px;
+  font-weight: 700;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.42);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.35;
 }
-.unmute-micro-svg { width: 12px; height: 12px; display: block; }
 
-/* 底部抖音经典并排行：左弹幕（冰青昵称 + 顶部羽化）+ 右竖版商品小卡 */
-.studio-mid-row {
+/* 视频下沿状态横条 */
+.studio-status-bar {
+  flex: none;
+  background: #1B3B2B;
+  padding: 10px 14px;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
 }
-.chat-stream {
-  flex: 1;
+.status-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
-  max-height: 156px;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 24%, #000 100%);
-  mask-image: linear-gradient(to bottom, transparent 0%, #000 24%, #000 100%);
+  flex: 1;
 }
-.chat-welcome, .chat-bubble {
-  display: inline-block;
-  max-width: 100%;
-  margin-bottom: 5px;
-  padding: 4px 9px;
-  border-radius: 12px;
-  background: rgba(0, 0, 0, 0.25);
-  font-size: 12px;
-  line-height: 1.42;
-  word-break: break-word;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
-}
-.chat-sys-tag, .chat-host-tag {
-  display: inline-block;
-  margin-right: 4px;
-  padding: 0 5px;
-  border-radius: 4px;
-  font-size: 9.5px;
-  font-weight: 700;
-  line-height: 1.5;
-  vertical-align: 1px;
-}
-.chat-sys-tag { background: rgba(255, 214, 102, 0.22); color: #ffe082; }
-.chat-host-tag { background: linear-gradient(90deg, #ff385c, #fe2c55); color: #fff; }
-.chat-author { color: #8ce8ff; font-weight: 600; }
-.chat-welcome-text { color: rgba(255, 232, 173, 0.96); }
-.chat-content { color: rgba(255, 255, 255, 0.96); }
-
-/* 仿抖音右下角竖版讲解商品小卡 */
-.explaining-vcard {
-  width: 112px;
+.status-bar-dot { width: 8px; height: 8px; border-radius: 50%; background: #F4C46A; flex: none; }
+.status-bar-state { color: #FFF1D6; font-size: 15px; font-weight: 700; white-space: nowrap; flex: none; }
+.status-bar-sep { color: rgba(255, 255, 255, 0.45); font-size: 14px; flex: none; }
+.status-bar-title { color: #FFFFFF; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.status-follow-mini {
+  margin: 0;
   flex: none;
-  border-radius: 11px;
-  overflow: hidden;
-  background: #ffffff;
-  color: #161823;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
-}
-.vcard-media {
-  position: relative;
-  width: 112px;
-  height: 102px;
-  background: linear-gradient(180deg, #f3f6f4 0%, #e7ece9 100%);
-  overflow: hidden;
-}
-.vcard-live-tag {
-  position: absolute;
-  top: 5px;
-  left: 5px;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 241, 214, 0.5);
+  background: transparent;
+  color: #FFF1D6;
+  font-size: 13px;
+  font-weight: 700;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 2px 6px 2px 4px;
-  border-radius: 999px;
-  background: rgba(22, 24, 35, 0.68);
 }
-.vcard-idx {
-  min-width: 13px;
-  height: 13px;
-  line-height: 13px;
-  border-radius: 999px;
-  background: #fe2c55;
-  color: #fff;
-  font-size: 9px;
-  font-weight: 800;
-  text-align: center;
-}
-.eq-bars { display: inline-flex; align-items: flex-end; gap: 1.5px; height: 8px; }
-.eq-bar { width: 1.5px; border-radius: 1px; background: #fff; }
-.eq-b1 { height: 5px; animation: eqPulse 0.7s ease-in-out infinite; }
-.eq-b2 { height: 8px; animation: eqPulse 0.7s ease-in-out 0.18s infinite; }
-.eq-b3 { height: 4px; animation: eqPulse 0.7s ease-in-out 0.34s infinite; }
-@keyframes eqPulse {
-  0%, 100% { transform: scaleY(0.45); }
-  50% { transform: scaleY(1); }
-}
-.vcard-live-txt { color: #fff; font-size: 9px; font-weight: 700; line-height: 1.2; }
-.vcard-close {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 17px;
-  height: 17px;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.42);
-  color: #fff;
-  font-size: 11px;
-  line-height: 17px;
-  text-align: center;
-}
-.vcard-body { padding: 6px 7px 7px; display: flex; flex-direction: column; gap: 4px; }
-.vcard-name {
-  display: block;
-  font-size: 11.5px;
-  font-weight: 700;
-  color: #161823;
-  line-height: 1.25;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.vcard-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 4px; }
-.vcard-price-wrap { display: inline-flex; align-items: baseline; color: #fe2c55; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.vcard-yen { font-size: 10px; font-weight: 800; }
-.vcard-price-int { font-size: 15px; font-weight: 800; line-height: 1; }
-.vcard-price-dec { font-size: 10.5px; font-weight: 700; }
-.vcard-buy {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #ff385c 0%, #fe2c55 100%);
-  color: #fff;
-  font-size: 10px;
-  font-weight: 800;
-  line-height: 1.4;
+.status-follow-mini.done { opacity: 0.72; }
+
+/* 底部深松绿交互与讲解区（固定不压画面） */
+.studio-panel {
   flex: none;
-}
-@media (max-width: 360px) {
-  .explaining-vcard { width: 100px; }
-  .vcard-media { width: 100px; height: 90px; }
+  background: var(--ui-video, #10291F);
+  padding: 12px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
 }
 
-.hearts-layer { position: absolute; right: 0; bottom: 48px; width: 78px; height: 170px; pointer-events: none; overflow: visible; }
+.chat-two-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 54px;
+}
+.chat-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 16px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+.chat-author {
+  color: #F4C46A;
+  font-weight: 700;
+  flex: none;
+  white-space: nowrap;
+}
+.chat-author--host {
+  color: #B8F0CA;
+}
+.chat-content {
+  color: #FFFFFF;
+  flex: 1;
+  min-width: 0;
+}
+
+/* 大号白底讲解中商品横卡（96×54px 大红去选购按钮） */
+.explaining-hcard {
+  background: #FFFFFF;
+  border-radius: 16px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+}
+.hcard-thumb {
+  width: 74px;
+  height: 74px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #F6F3EC;
+  flex: none;
+}
+.hcard-mid {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.hcard-tag {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--ui-green-soft, #E8F2E8);
+  color: var(--ui-green, #234B36);
+  font-size: 13px;
+  font-weight: 700;
+}
+.hcard-name {
+  color: var(--ui-text, #202B23);
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hcard-price-row {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.hcard-price {
+  color: var(--ui-brand, #B92329);
+  font-size: 20px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.hcard-price-from {
+  color: var(--ui-muted, #505D54);
+  font-size: 14px;
+  font-weight: 600;
+}
+.hcard-buy-btn {
+  flex: none;
+  margin: 0;
+  min-width: 96px;
+  min-height: 54px;
+  padding: 0 18px;
+  border-radius: 14px;
+  background: var(--ui-brand, #B92329);
+  color: #FFFFFF;
+  font-size: 18px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.hcard-buy-btn:active { background: var(--ui-pressed, #941B22); }
+
+.hearts-layer { position: absolute; right: 0; bottom: 16px; width: 78px; height: 170px; pointer-events: none; overflow: visible; z-index: 16; }
 .floating-heart {
   position: absolute;
   bottom: 0;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   animation: floatUp 1.05s ease-out forwards;
 }
 @keyframes floatUp {
@@ -2007,123 +1967,84 @@ onShareTimeline(() => ({
   100% { transform: translateY(-150px) scale(1.25); opacity: 0; }
 }
 
-/* 仿抖音底栏：左说点什么 + 右小黄车/分享/轻透点赞 */
-.studio-dock { display: flex; align-items: center; gap: 8px; }
+/* 底栏 3 大控件：说句话 / 麦穗金本场商品 / 发给好友 */
+.studio-dock { display: flex; align-items: center; gap: 10px; }
 .comment-trigger {
   flex: 1;
   min-width: 0;
   margin: 0;
-  height: 36px;
-  line-height: 36px;
-  padding: 0 13px;
+  min-height: 46px;
+  padding: 0 16px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.28);
-  color: rgba(255, 255, 255, 0.78);
-  font-size: 12.5px;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 16px;
   text-align: left;
+  display: flex;
+  align-items: center;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.bag-dock-btn {
-  position: relative;
+.bag-pill-btn {
+  flex: none;
   margin: 0;
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: linear-gradient(155deg, #ffb020 0%, #ff6a00 55%, #fe2c55 100%);
-  color: #fff;
-  display: flex;
+  min-height: 46px;
+  padding: 0 16px;
+  border-radius: 14px;
+  background: var(--ui-gold-soft, #FFF1D6);
+  color: var(--ui-text, #202B23);
+  font-size: 16px;
+  font-weight: 700;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0;
+  gap: 4px;
+  white-space: nowrap;
+}
+.bag-pill-count { font-size: 14px; font-weight: 700; color: var(--ui-green, #234B36); }
+.dock-share-text {
   flex: none;
-  box-shadow: 0 4px 12px rgba(254, 44, 85, 0.32);
-}
-.bag-dock-svg { width: 19px; height: 19px; display: block; }
-.bag-dock-count {
-  position: absolute;
-  top: -4px;
-  right: -4px;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: #fff;
-  color: #fe2c55;
-  font-size: 9.5px;
-  font-weight: 800;
-  line-height: 16px;
-  text-align: center;
-}
-.bag-dock-dot {
-  position: absolute;
-  left: -2px;
-  top: -2px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #fde047;
-  border: 1.5px solid #101216;
-}
-.dock-circle, .dock-heart {
-  position: relative;
-  overflow: visible;
   margin: 0;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.28);
-  color: #fff;
-  display: flex;
+  min-height: 46px;
+  padding: 0 8px;
+  background: transparent;
+  color: #FFFFFF;
+  font-size: 16px;
+  font-weight: 700;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0;
-  flex: none;
-}
-.dock-heart-svg { width: 18px; height: 18px; display: block; }
-.dock-heart-badge {
-  position: absolute;
-  top: -3px;
-  right: -3px;
-  min-width: 17px;
-  height: 14px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #ff385c, #fe2c55);
-  color: #fff;
-  font-size: 9px;
-  font-weight: 800;
-  line-height: 14px;
-  text-align: center;
+  white-space: nowrap;
 }
 
-.comment-input-bar { display: flex; align-items: center; gap: 8px; background: rgba(24, 24, 27, 0.94); padding: 8px; border-radius: 14px; }
-.comment-input { flex: 1; height: 38px; padding: 0 12px; border-radius: 999px; background: #27272a; color: #fff; font-size: 13px; }
-.comment-send { margin: 0; padding: 0 14px; height: 36px; line-height: 36px; border-radius: 999px; background: #dc2430; color: #fff; font-size: 13px; font-weight: 700; }
-.comment-cancel { margin: 0; padding: 0 10px; height: 36px; line-height: 36px; border-radius: 999px; background: transparent; color: #a1a1aa; font-size: 12px; }
+.comment-input-bar { display: flex; align-items: center; gap: 8px; background: #1B3B2B; padding: 8px; border-radius: 14px; }
+.comment-input { flex: 1; height: 44px; padding: 0 14px; border-radius: 999px; background: #10291F; border: 1px solid rgba(255, 255, 255, 0.25); color: #FFFFFF; font-size: 16px; }
+.comment-send { margin: 0; padding: 0 18px; min-height: 44px; border-radius: 999px; background: var(--ui-brand, #B92329); color: #FFFFFF; font-size: 16px; font-weight: 700; display: inline-flex; align-items: center; }
+.comment-cancel { margin: 0; padding: 0 12px; min-height: 44px; border-radius: 999px; background: transparent; color: #FFF1D6; font-size: 15px; font-weight: 600; display: inline-flex; align-items: center; }
 
-.bag-mask { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, 0.55); display: flex; align-items: flex-end; justify-content: center; }
-.bag-sheet { width: min(100%, var(--ui-max-width, 760px)); max-height: 70vh; background: #fff; color: #18181b; border-radius: 20px 20px 0 0; display: flex; flex-direction: column; overflow: hidden; }
-.bag-sheet-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; border-bottom: 1px solid #f1f1f4; }
-.bag-sheet-title { font-size: 15px; font-weight: 800; }
-.bag-sheet-close { margin: 0; padding: 6px 12px; background: #f4f4f5; color: #52525b; border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 1.2; }
-.bag-sheet-list { width: 100%; box-sizing: border-box; padding: 12px 16px calc(env(safe-area-inset-bottom, 12px) + 12px); max-height: 56vh; }
-.bag-empty { text-align: center; color: #71717a; padding: 30px 0; font-size: 13px; }
-.bag-item { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid #f4f4f5; }
-.bag-item-thumb { position: relative; width: 72px; height: 72px; border-radius: 10px; overflow: hidden; flex: none; }
-.bag-item-index { position: absolute; top: 4px; left: 4px; padding: 1px 6px; border-radius: 6px; background: rgba(0, 0, 0, 0.65); color: #fff; font-size: 10px; font-weight: 700; }
-.bag-item-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; }
-.bag-item-title-row { display: flex; align-items: center; gap: 5px; }
-.bag-item-live { padding: 1px 6px; border-radius: 4px; background: #dc2430; color: #fff; font-size: 10px; font-weight: 700; flex: none; }
-.bag-item-name { font-size: 14px; font-weight: 700; color: #18181b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bag-item-stock { font-size: 11px; color: #71717a; }
+.bag-mask { position: fixed; inset: 0; z-index: 40; background: rgba(16, 41, 31, 0.62); display: flex; align-items: flex-end; justify-content: center; }
+.bag-sheet { width: min(100%, var(--ui-max-width, 760px)); max-height: 74vh; background: var(--ui-surface, #FFFFFF); color: var(--ui-text, #202B23); border-radius: 20px 20px 0 0; display: flex; flex-direction: column; overflow: hidden; }
+.bag-sheet-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--ui-line, #DFE4DC); }
+.bag-sheet-title { font-size: 18px; font-weight: 800; color: var(--ui-text, #202B23); }
+.bag-sheet-close { margin: 0; min-height: 44px; padding: 0 14px; background: var(--ui-bg, #F6F3EC); color: var(--ui-text, #202B23); border-radius: 999px; font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; }
+.bag-sheet-list { width: 100%; box-sizing: border-box; padding: 12px 16px calc(env(safe-area-inset-bottom, 12px) + 12px); max-height: 58vh; }
+.bag-empty { text-align: center; color: var(--ui-muted, #505D54); padding: 30px 0; font-size: 16px; }
+.bag-item { display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--ui-line, #DFE4DC); }
+.bag-item-thumb { position: relative; width: 84px; height: 84px; border-radius: 12px; overflow: hidden; flex: none; background: var(--ui-bg, #F6F3EC); }
+.bag-item-index { position: absolute; top: 4px; left: 4px; padding: 2px 7px; border-radius: 6px; background: rgba(16, 41, 31, 0.8); color: #FFFFFF; font-size: 12px; font-weight: 700; }
+.bag-item-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; }
+.bag-item-title-row { display: flex; align-items: center; gap: 6px; }
+.bag-item-live { padding: 2px 7px; border-radius: 6px; background: var(--ui-green-soft, #E8F2E8); color: var(--ui-green, #234B36); font-size: 12px; font-weight: 700; flex: none; }
+.bag-item-name { font-size: 17px; font-weight: 700; color: var(--ui-text, #202B23); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bag-item-stock { font-size: 14px; color: var(--ui-muted, #505D54); }
 .bag-item-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.bag-item-price { font-size: 16px; font-weight: 800; color: #dc2430; }
-.bag-item-btns { display: flex; gap: 6px; }
-.bag-add-btn, .bag-buy-btn { margin: 0; padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; line-height: 1.3; }
-.bag-add-btn { background: #fff1f2; color: #dc2430; }
-.bag-buy-btn { background: #dc2430; color: #fff; }
+.bag-item-price { font-size: 20px; font-weight: 800; color: var(--ui-brand, #B92329); font-variant-numeric: tabular-nums; }
+.bag-item-btns { display: flex; gap: 8px; }
+.bag-add-btn, .bag-buy-btn { margin: 0; min-height: 44px; padding: 0 14px; border-radius: 12px; font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; }
+.bag-add-btn { border: 1.5px solid var(--ui-green, #234B36); background: #FFFFFF; color: var(--ui-green, #234B36); }
+.bag-buy-btn { background: var(--ui-brand, #B92329); color: #FFFFFF; }
 
 /* === 模式 2：视频号 / 结束场次统一样式 === */
 .live-detail-page { padding-top:0; background:#f5f5f7; }
