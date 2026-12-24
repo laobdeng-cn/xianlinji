@@ -6,8 +6,8 @@ import InviteGateCard from '@/components/InviteGateCard.vue'
 import StoreMedia from '@/components/StoreMedia.vue'
 import ProductCover from '@/components/ProductCover.vue'
 import { CatalogApiError, fetchStore, yuan, type Product, type ProductSpec } from '@/services/api'
-import { addToCart } from '@/services/cart'
-import { resolveLiveCartAddResult } from '@/services/product-detail-helpers'
+import { addToCartDetailed, syncCart } from '@/services/cart'
+import { resolveLiveCartAddResult, resolveSheetSpecSelection } from '@/services/product-detail-helpers'
 import { fetchMe, isLoggedIn } from '@/services/consumer'
 import { useLibraryToggle } from '@/services/consumer-library'
 import {
@@ -968,10 +968,18 @@ const activeSpecsForSheet = computed<ProductSpec[]>(() =>
   (skuSheetProduct.value?.specs || []).filter(s => s.is_active)
 )
 
-const selectedSheetSpec = computed<ProductSpec | null>(() => {
-  const list = activeSpecsForSheet.value
-  if (!list.length) return null
-  return list.find(s => s.id === skuSelectedId.value) ?? list[0]
+const sheetSpecState = computed(() =>
+  resolveSheetSpecSelection(skuSheetProduct.value?.specs || [], skuSelectedId.value)
+)
+
+const selectedSheetSpec = computed<ProductSpec | null>(() => sheetSpecState.value.selected)
+
+const skuConfirmLabel = computed(() => {
+  if (skuBusy.value) return '加入中…'
+  if (sheetSpecState.value.invalidReason === 'unavailable') return '请重选规格'
+  if (sheetSpecState.value.invalidReason === 'soldout') return '该规格已售罄'
+  if (!selectedSheetSpec.value) return '请先选择规格'
+  return '加入菜篮'
 })
 
 function openSkuProductDetail() {
@@ -1000,10 +1008,15 @@ async function quickAddCart(product: Product) {
   }
   if (detail.value?.status === 'live') void captureLiveVisit(id.value, product.id)
   try {
-    const added = await addToCart(product, 1)
-    const outcome = resolveLiveCartAddResult(added)
+    if (isLoggedIn()) await syncCart()
+    const result = await addToCartDetailed(product, 1)
+    const outcome = resolveLiveCartAddResult({
+      requested: result.requested,
+      added: result.added,
+      unitLabel: product.unit || '件',
+    })
     if (outcome.shouldRefresh) await load(true)
-    uni.showToast({ title: outcome.toastTitle, icon: outcome.ok ? 'success' : 'none' })
+    uni.showToast({ title: outcome.toastTitle, icon: outcome.ok ? 'success' : 'none', duration: outcome.ok ? 1500 : 2200 })
   } catch (reason) {
     uni.showToast({ title: reason instanceof Error ? reason.message : '加入菜篮子失败', icon: 'none' })
   }
@@ -1012,17 +1025,27 @@ async function quickAddCart(product: Product) {
 async function confirmSkuAddCart() {
   const prod = skuSheetProduct.value
   const spec = selectedSheetSpec.value
-  if (!prod || !spec || skuBusy.value) return
+  if (!prod || skuBusy.value) return
+  if (!spec || sheetSpecState.value.invalidReason === 'unavailable') {
+    uni.showToast({ title: '原选规格已失效，请重新选择规格', icon: 'none' })
+    return
+  }
   if (spec.stock_quantity < 1) {
-    uni.showToast({ title: '该规格暂时售罄', icon: 'none' })
+    uni.showToast({ title: '该规格暂时售罄，请切换其他规格', icon: 'none' })
     return
   }
   skuBusy.value = true
   if (detail.value?.status === 'live') void captureLiveVisit(id.value, prod.id)
   try {
+    if (isLoggedIn()) await syncCart()
     const qty = Math.max(1, skuQty.value)
-    const added = await addToCart(prod, qty, spec.id)
-    const outcome = resolveLiveCartAddResult(added, spec.label, qty)
+    const result = await addToCartDetailed(prod, qty, spec.id)
+    const outcome = resolveLiveCartAddResult({
+      requested: result.requested,
+      added: result.added,
+      specLabel: spec.label,
+      unitLabel: spec.unit || prod.unit || '件',
+    })
     if (outcome.closeSheet) skuSheetProductId.value = null
     if (outcome.shouldRefresh) {
       await load(true)
@@ -1031,7 +1054,7 @@ async function confirmSkuAddCart() {
         skuQty.value = latestSpec.stock_quantity
       }
     }
-    uni.showToast({ title: outcome.toastTitle, icon: outcome.ok ? 'success' : 'none' })
+    uni.showToast({ title: outcome.toastTitle, icon: outcome.ok ? 'success' : 'none', duration: outcome.ok ? 1500 : 2200 })
   } catch (reason) {
     uni.showToast({ title: reason instanceof Error ? reason.message : '加入菜篮子失败', icon: 'none' })
   } finally {
@@ -1498,17 +1521,26 @@ onShareTimeline(() => ({
       </view>
     </view>
 
-    <!-- 直播间内多规格 SKU 选择弹窗（响应绑定 detail.products，库存实时同步） -->
-    <view v-if="skuSheetProduct && selectedSheetSpec" class="bag-mask sku-mask" @tap="skuSheetProductId = null">
+    <!-- 直播间内多规格 SKU 选择弹窗（响应绑定 detail.products，原规格失效时不静默切换） -->
+    <view v-if="skuSheetProduct" class="bag-mask sku-mask" @tap="skuSheetProductId = null">
       <view class="sku-sheet" @tap.stop>
         <view class="sku-head">
           <view class="sku-thumb">
             <ProductCover :src="storefrontPhotos(skuSheetProduct)[0]" :name="skuSheetProduct.name" :emoji-size="44" />
           </view>
           <view class="sku-head-meta">
-            <text class="sku-price">¥{{ yuan(selectedSheetSpec.price) }}</text>
-            <text class="sku-stock">库存 {{ selectedSheetSpec.stock_quantity }} · {{ selectedSheetSpec.unit }}</text>
-            <text class="sku-picked">已选：{{ selectedSheetSpec.label }}</text>
+            <text class="sku-price">¥{{ yuan(selectedSheetSpec ? selectedSheetSpec.price : skuSheetProduct.price) }}</text>
+            <text class="sku-stock">
+              {{ selectedSheetSpec ? `库存 ${selectedSheetSpec.stock_quantity} · ${selectedSheetSpec.unit}` : `当前可选规格 ${activeSpecsForSheet.length} 种` }}
+            </text>
+            <text v-if="sheetSpecState.invalidReason === 'unavailable'" class="sku-picked sku-picked--warn">
+              原选规格已失效或下架，请重新选择规格
+            </text>
+            <text v-else-if="sheetSpecState.invalidReason === 'soldout'" class="sku-picked sku-picked--warn">
+              已选「{{ selectedSheetSpec?.label }}」已售罄，请切换其他规格
+            </text>
+            <text v-else-if="selectedSheetSpec" class="sku-picked">已选：{{ selectedSheetSpec.label }}</text>
+            <text v-else class="sku-picked sku-picked--warn">请选择规格</text>
           </view>
           <button class="bag-sheet-close" @tap="skuSheetProductId = null">关闭</button>
         </view>
@@ -1519,7 +1551,7 @@ onShareTimeline(() => ({
               v-for="spec in activeSpecsForSheet"
               :key="spec.id"
               class="sku-pill"
-              :class="{ active: spec.id === selectedSheetSpec.id, soldout: spec.stock_quantity < 1 }"
+              :class="{ active: spec.id === selectedSheetSpec?.id, soldout: spec.stock_quantity < 1 }"
               :disabled="spec.stock_quantity < 1"
               @tap="skuSelectedId = spec.id; skuQty = 1"
             >
@@ -1530,15 +1562,15 @@ onShareTimeline(() => ({
         <view class="sku-qty-row">
           <text class="sku-group-label">购买数量</text>
           <view class="sku-stepper">
-            <button class="sku-step-btn" :disabled="skuQty <= 1" @tap="skuQty = Math.max(1, skuQty - 1)">-</button>
+            <button class="sku-step-btn" :disabled="!selectedSheetSpec || skuQty <= 1" @tap="skuQty = Math.max(1, skuQty - 1)">-</button>
             <text class="sku-step-val">{{ skuQty }}</text>
-            <button class="sku-step-btn" :disabled="skuQty >= selectedSheetSpec.stock_quantity" @tap="skuQty = Math.min(selectedSheetSpec.stock_quantity, skuQty + 1)">+</button>
+            <button class="sku-step-btn" :disabled="!selectedSheetSpec || skuQty >= selectedSheetSpec.stock_quantity" @tap="selectedSheetSpec && (skuQty = Math.min(selectedSheetSpec.stock_quantity, skuQty + 1))">+</button>
           </view>
         </view>
         <view class="sku-actions">
           <button class="sku-detail-btn" @tap="openSkuProductDetail">查看详情</button>
-          <button class="sku-confirm-btn" :disabled="skuBusy || selectedSheetSpec.stock_quantity < 1" @tap="confirmSkuAddCart">
-            {{ skuBusy ? '加入中…' : '加入菜篮' }}
+          <button class="sku-confirm-btn" :disabled="skuBusy || !selectedSheetSpec || selectedSheetSpec.stock_quantity < 1" @tap="confirmSkuAddCart">
+            {{ skuConfirmLabel }}
           </button>
         </view>
       </view>
@@ -2202,6 +2234,7 @@ onShareTimeline(() => ({
 .sku-price { font-size: 18px; font-weight: 800; color: #dc2430; }
 .sku-stock { font-size: 12px; color: #6b7280; }
 .sku-picked { font-size: 12px; color: #111827; font-weight: 600; }
+.sku-picked--warn { color: #b92329; }
 .sku-group { margin-bottom: 14px; }
 .sku-group-label { display: block; font-size: 13px; font-weight: 700; color: #1f2937; margin-bottom: 8px; }
 .sku-pills { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -2237,5 +2270,6 @@ onShareTimeline(() => ({
   height: 40px; line-height: 40px; margin: 0; border-radius: 999px; border: 0;
   background: #dc2430; color: #fff; font-size: 14px; font-weight: 700;
 }
+.sku-confirm-btn[disabled] { background: #e5e9e5; color: #505d54; }
 .sku-confirm-btn::after { border: 0; }
 </style>

@@ -935,21 +935,38 @@ async function purchase(direct: boolean) {
       uni.showToast({ title: '库存不足，请调整数量', icon: 'none' })
       return
     }
-    const result = await addToCartDetailed(current, quantity.value, selectedSpec.value?.id)
+    const targetSpecId = selectedSpec.value?.id
+    const targetSpecLabel = selectedSpec.value?.label
+    const result = await addToCartDetailed(current, quantity.value, targetSpecId)
+    cartItems.value = cartCount()
+    if (result.added < result.requested) {
+      // 先刷新商品实时库存，再以最新库存上限生成提示，避免页面剩余库存与上限提示矛盾（P1-01）
+      const refreshed = await load(false)
+      const refreshedSpec = targetSpecId
+        ? refreshed?.specs?.find(s => s.id === targetSpecId && s.is_active)
+        : undefined
+      const refreshedStock = refreshed
+        ? (targetSpecId ? (refreshedSpec?.stock_quantity ?? 0) : refreshed.stock_quantity)
+        : activeStock.value
+      const refreshedMax = Math.max(0, Math.min(99, refreshedStock))
+      const outcome = evaluateDetailAddResult({
+        requested: result.requested,
+        added: result.added,
+        maxQuantity: refreshedMax,
+        unitLabel: refreshedSpec?.unit || refreshed?.unit || unitLabel.value,
+        specLabel: refreshedSpec?.label ?? targetSpecLabel,
+      })
+      cartAddNote.value = outcome.note
+      uni.showToast({ title: outcome.toastTitle, icon: 'none', duration: 2200 })
+      return
+    }
     const outcome = evaluateDetailAddResult({
       requested: result.requested,
       added: result.added,
       maxQuantity: maxQuantity.value,
       unitLabel: unitLabel.value,
-      specLabel: selectedSpec.value?.label,
+      specLabel: targetSpecLabel,
     })
-    cartItems.value = cartCount()
-    if (outcome.status !== 'full') {
-      await load(false)
-      cartAddNote.value = outcome.note
-      uni.showToast({ title: outcome.toastTitle, icon: 'none', duration: 2200 })
-      return
-    }
     cartAddNote.value = ''
     uni.showToast({ title: outcome.toastTitle, icon: 'success' })
   } catch {

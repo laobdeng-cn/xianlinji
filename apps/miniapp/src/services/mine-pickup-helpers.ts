@@ -25,10 +25,15 @@ export type MinePickupBanner =
   | { kind: 'multiple'; count: number; pointsSummary: string; ctaLabel: '查自提订单' }
   | { kind: 'unverified'; ctaLabel: '查自提订单' }
 
-const CLOSED_STORE_STATUSES = new Set(['cancelled', 'refunded', 'completed'])
+/**
+ * Strict allowlist matching backend verify_order_pickup (MerchantOrder.status in awaiting_fulfillment/shipped).
+ * Orders with empty stores, pending_payment, expired, cancelled, completed, refunded, or blocking after-sales
+ * are never eligible to display an active pickup verification voucher.
+ */
+const VERIFIABLE_STORE_STATUSES = new Set(['awaiting_fulfillment', 'shipped'])
 
 function isStoreEligibleForPickup(store: PickupStoreLike): boolean {
-  if (CLOSED_STORE_STATUSES.has(store.status)) return false
+  if (!VERIFIABLE_STORE_STATUSES.has(store.status)) return false
   if (store.after_sale_options?.fulfillment_skipped) return false
   if (store.after_sale_options?.in_progress) return false
   return true
@@ -40,11 +45,9 @@ export function isActivePaidPickupOrder(order: PickupOrderLike): boolean {
   if (order.payment_pending_confirmation || order.payment_requires_review) return false
   if (order.pickup_verified_at) return false
   if (!order.pickup_code || !order.pickup_code.trim()) return false
-  if (order.stores && order.stores.length > 0) {
-    const hasEligibleStore = order.stores.some(isStoreEligibleForPickup)
-    if (!hasEligibleStore) return false
-  }
-  return true
+  if (!Array.isArray(order.stores) || order.stores.length === 0) return false
+  if (order.stores.some(store => store.after_sale_options?.in_progress)) return false
+  return order.stores.some(isStoreEligibleForPickup)
 }
 
 /**

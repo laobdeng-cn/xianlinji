@@ -49,6 +49,13 @@ export function evaluateDetailAddResult(params: {
 }): { status: 'full' | 'partial' | 'none'; toastTitle: string; note: string } {
   const specHint = params.specLabel ? `该规格（${params.specLabel}）` : '该商品'
   if (params.added <= 0) {
+    if (params.maxQuantity <= 0) {
+      return {
+        status: 'none',
+        toastTitle: '库存不足或已售罄',
+        note: `${specHint}当前暂无可买库存，请切换规格或稍后再看。`,
+      }
+    }
     return {
       status: 'none',
       toastTitle: '库存不足，请调整数量',
@@ -69,24 +76,65 @@ export function evaluateDetailAddResult(params: {
   }
 }
 
+export interface SheetSpecLike {
+  id: string
+  is_active?: boolean
+  stock_quantity: number
+}
+
 /**
- * Resolves live-room add-to-cart UI feedback strictly from the boolean return value of addToCart.
+ * Resolves live-room SKU sheet selection without silently switching to a sibling spec
+ * when the previously selected spec becomes inactive/removed or sold out.
  */
-export function resolveLiveCartAddResult(
-  added: boolean,
-  specLabel?: string | null,
-  quantity = 1,
-): { ok: boolean; closeSheet: boolean; shouldRefresh: boolean; toastTitle: string } {
-  if (!added) {
+export function resolveSheetSpecSelection<T extends SheetSpecLike>(
+  specs: readonly T[],
+  selectedId?: string | null,
+): { selected: T | null; invalidReason: 'unavailable' | 'soldout' | 'unselected' | null } {
+  const active = specs.filter(s => s.is_active !== false)
+  if (!selectedId) {
+    return { selected: null, invalidReason: 'unselected' }
+  }
+  const matched = active.find(s => s.id === selectedId)
+  if (!matched) {
+    return { selected: null, invalidReason: 'unavailable' }
+  }
+  if (matched.stock_quantity < 1) {
+    return { selected: matched, invalidReason: 'soldout' }
+  }
+  return { selected: matched, invalidReason: null }
+}
+
+/**
+ * Resolves live-room add-to-cart UI feedback strictly from actual added vs requested quantities.
+ */
+export function resolveLiveCartAddResult(params: {
+  requested: number
+  added: number
+  specLabel?: string | null
+  unitLabel?: string
+}): { status: 'full' | 'partial' | 'none'; ok: boolean; closeSheet: boolean; shouldRefresh: boolean; toastTitle: string } {
+  const unit = params.unitLabel || '件'
+  if (params.added <= 0) {
     return {
+      status: 'none',
       ok: false,
       closeSheet: false,
       shouldRefresh: true,
       toastTitle: '库存不足或已售罄，请重新核对',
     }
   }
-  const label = specLabel ? `${specLabel} × ${Math.max(1, quantity)}` : ''
+  if (params.added < params.requested) {
+    return {
+      status: 'partial',
+      ok: false,
+      closeSheet: false,
+      shouldRefresh: true,
+      toastTitle: `库存有限，仅加入 ${params.added} ${unit}`,
+    }
+  }
+  const label = params.specLabel ? `${params.specLabel} × ${params.added}` : ''
   return {
+    status: 'full',
     ok: true,
     closeSheet: true,
     shouldRefresh: false,
