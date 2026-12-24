@@ -17,6 +17,7 @@ import {
   PENDING_RESERVE_MAP_KEY,
   pickSellableProductAndSpec,
   resolveSubmitReservationAction,
+  syncConfirmedEntriesFromList,
   type StorageAdapter,
 } from '../src/services/pickup-reserve-helpers.ts'
 
@@ -243,4 +244,94 @@ test('confirmedReservationStatusNotice reports exact status for reserved, cancel
   assert.match(confirmedReservationStatusNotice({ ...base, status: 'cancelled' }), /已取消.*ZT-8888/)
   assert.match(confirmedReservationStatusNotice({ ...base, status: 'expired' }), /已过期.*ZT-8888/)
   assert.match(confirmedReservationStatusNotice({ ...base, status: 'picked_up' }), /已核销.*ZT-8888/)
+})
+
+test('R7-P1-02: syncConfirmedEntriesFromList refreshes confirmed status to cancelled, expired, and picked_up without dropping lock', () => {
+  const storage = createMemoryStorage()
+  const scope = deriveUserScopeFromToken(makeFakeJwt('user-status-sync', 'tok-1'))
+  const intentA = hashReserveIntent({
+    pointId: 'pt-1',
+    productId: 'prod-1',
+    productSpecId: '',
+    quantity: 1,
+    pickupDate: '2026-12-25',
+    contactName: '张三',
+    contactPhone: '13800001515',
+    note: '',
+  })
+
+  const act = resolveSubmitReservationAction(storage, scope, intentA, 'pt-1', () => 'req-sync-1', 1000)
+  assert.equal(act.kind, 'proceed')
+  markPendingEntryConfirmed(
+    storage,
+    scope,
+    intentA,
+    { id: 'res-1', pickupCode: 'ZT-SYNC1', status: 'reserved', productName: '鲜橙', quantity: 1, pickupDate: '2026-12-25' },
+    1500,
+  )
+
+  for (const nextStatus of ['cancelled', 'expired', 'picked_up'] as const) {
+    const changed = syncConfirmedEntriesFromList(
+      storage,
+      scope,
+      [{ id: 'res-1', client_request_id: 'req-sync-1', pickup_code: 'ZT-SYNC1', status: nextStatus, product_name: '鲜橙', quantity: 1, pickup_date: '2026-12-25' }],
+      2000,
+    )
+    assert.equal(changed, true)
+    const entry = getPendingEntryForIntent(storage, scope, intentA, 2100)
+    assert.equal(entry?.confirmed?.status, nextStatus)
+    // Lock MUST still hold until explicit rebook confirmation
+    const blocked = resolveSubmitReservationAction(storage, scope, intentA, 'pt-1', () => 'req-should-not-mint', 2200)
+    assert.equal(blocked.kind, 'already_confirmed')
+    assert.equal(blocked.requestId, 'req-sync-1')
+  }
+})
+
+test('R7-P1-03: creating 25 new distinct pending intents NEVER evicts an active confirmed reservation lock', () => {
+  const storage = createMemoryStorage()
+  const scope = deriveUserScopeFromToken(makeFakeJwt('user-quota', 'tok-1'))
+  let seq = 0
+  const nextUuid = () => `00000000-0000-4000-8000-00000000${String(++seq).padStart(4, '0')}`
+
+  const intentA = hashReserveIntent({
+    pointId: 'pt-1',
+    productId: 'prod-A',
+    productSpecId: '',
+    quantity: 1,
+    pickupDate: '2026-12-25',
+    contactName: '陈叔',
+    contactPhone: '13900001516',
+    note: '核心确认锁',
+  })
+  const actA = resolveSubmitReservationAction(storage, scope, intentA, 'pt-1', nextUuid, 1000)
+  assert.equal(actA.kind, 'proceed')
+  markPendingEntryConfirmed(
+    storage,
+    scope,
+    intentA,
+    { id: 'res-A', pickupCode: 'ZT-LOCKA', status: 'reserved', productName: '贡米', quantity: 1, pickupDate: '2026-12-25' },
+    1100,
+  )
+
+  // Add 25 brand-new unconfirmed pending intents (exceeding MAX_PENDING_ENTRIES_PER_USER=20)
+  for (let i = 0; i < 25; i += 1) {
+    const intentX = hashReserveIntent({
+      pointId: 'pt-1',
+      productId: `prod-X-${i}`,
+      productSpecId: '',
+      quantity: 1,
+      pickupDate: '2026-12-25',
+      contactName: '陈叔',
+      contactPhone: '13900001516',
+      note: `挂起${i}`,
+    })
+    const resX = resolveSubmitReservationAction(storage, scope, intentX, 'pt-1', nextUuid, 2000 + i * 10)
+    assert.equal(resX.kind, 'proceed')
+  }
+
+  // Confirmed A MUST still be intact and block generating a new UUID!
+  const retryA = resolveSubmitReservationAction(storage, scope, intentA, 'pt-1', nextUuid, 5000)
+  assert.equal(retryA.kind, 'already_confirmed')
+  assert.equal(retryA.requestId, actA.requestId)
+  assert.equal(retryA.confirmed.pickupCode, 'ZT-LOCKA')
 })

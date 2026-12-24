@@ -421,6 +421,7 @@ import {
   markPendingEntryConfirmed,
   pickSellableProductAndSpec,
   resolveSubmitReservationAction,
+  syncConfirmedEntriesFromList,
   type ConfirmedReservationBrief,
   type StorageAdapter,
 } from '../../services/pickup-reserve-helpers'
@@ -715,14 +716,15 @@ async function reconcilePendingPointReservations(pt: PickupPointItem) {
   if (!scope) return
   const entries = listPendingEntriesForPoint(uniStorage, scope, pt.id)
   if (!entries.length) return
-  let anyMatched = false
-  for (const entry of entries.slice(0, 5)) {
-    if (entry.confirmed) continue
+  let anyChanged = false
+  // R7-P1-02: Refresh BOTH pending AND already-confirmed entries by original request_id so
+  // cancelled/expired/picked_up transitions always show accurate status without dropping the lock.
+  for (const entry of entries.slice(0, 10)) {
     try {
       const check = await fetchMyPickupReservations(entry.requestId)
       const matched = (check.items || []).find(item => item.client_request_id === entry.requestId)
       if (matched) {
-        // Keep the confirmed record in storage until user explicitly acknowledges / requests a new booking.
+        const prevStatus = entry.confirmed?.status
         markPendingEntryConfirmed(uniStorage, scope, entry.intentHash, {
           id: matched.id,
           pickupCode: matched.pickup_code,
@@ -731,15 +733,22 @@ async function reconcilePendingPointReservations(pt: PickupPointItem) {
           quantity: matched.quantity,
           pickupDate: matched.pickup_date,
         })
-        anyMatched = true
+        if (!entry.confirmed || prevStatus !== matched.status) {
+          anyChanged = true
+        }
       }
     } catch {
       // ignore network failure during passive reconciliation
     }
   }
-  if (anyMatched) {
+  if (anyChanged) {
     pendingMapVersion.value += 1
-    void fetchMyPickupReservations().then(r => { reservations.value = r.items || [] }).catch(() => {})
+    void fetchMyPickupReservations().then(r => {
+      reservations.value = r.items || []
+      if (syncConfirmedEntriesFromList(uniStorage, scope, reservations.value)) {
+        pendingMapVersion.value += 1
+      }
+    }).catch(() => {})
   }
 }
 
@@ -894,6 +903,10 @@ async function onCancelReservation(res: PickupReservationItem) {
   busy.value = true
   try {
     const updated = await cancelPickupReservation(res.id)
+    const scope = currentUserScope()
+    if (scope && updated && syncConfirmedEntriesFromList(uniStorage, scope, [updated])) {
+      pendingMapVersion.value += 1
+    }
     uni.showToast({ title: cancelReservationNotice(updated?.stock_release_status), icon: 'none', duration: 2400 })
     await loadAll()
   } catch (e) {
@@ -953,6 +966,10 @@ async function loadAll() {
     points.value = pts.items || []
     products.value = prods.items || []
     reservations.value = resList.items || []
+    const scope = currentUserScope()
+    if (scope && syncConfirmedEntriesFromList(uniStorage, scope, reservations.value)) {
+      pendingMapVersion.value += 1
+    }
     inquiries.value = inqList.items || []
     referral.value = refSum
   } finally {

@@ -52,7 +52,8 @@ export interface SellableProductLike {
 export const PENDING_RESERVE_MAP_KEY = 'zrgg:pending-pickup-reserve-map:v2'
 export const LEGACY_PENDING_RESERVE_KEY = 'zrgg:pending-pickup-reserve:v1'
 export const PENDING_RESERVE_TTL_MS = 48 * 3600 * 1000
-const MAX_ENTRIES_PER_USER = 20
+const MAX_PENDING_ENTRIES_PER_USER = 20
+const MAX_CONFIRMED_ENTRIES_PER_USER = 100
 
 /**
  * WeChat-compatible query string builder (does NOT depend on global URLSearchParams).
@@ -230,6 +231,86 @@ export function getPendingRequestIdForIntent(
   return getPendingEntryForIntent(storage, userScope, intentHash, nowMs)?.requestId || null
 }
 
+function pruneBucketRespectingConfirmedLocks(bucket: Record<string, PendingReserveEntry>): void {
+  const pendingKeys: string[] = []
+  const confirmedKeys: string[] = []
+  for (const [k, v] of Object.entries(bucket)) {
+    if (v.confirmed) confirmedKeys.push(k)
+    else pendingKeys.push(k)
+  }
+  // R7-P1-03: Separate quotas — adding new unconfirmed pending intents NEVER evicts confirmed locks.
+  if (pendingKeys.length > MAX_PENDING_ENTRIES_PER_USER) {
+    pendingKeys
+      .sort((a, b) => (bucket[a]?.createdAt || 0) - (bucket[b]?.createdAt || 0))
+      .slice(0, pendingKeys.length - MAX_PENDING_ENTRIES_PER_USER)
+      .forEach((oldKey) => {
+        delete bucket[oldKey]
+      })
+  }
+  if (confirmedKeys.length > MAX_CONFIRMED_ENTRIES_PER_USER) {
+    // Only prune terminal-status confirmed entries first; keep active 'reserved' locks longest.
+    confirmedKeys
+      .sort((a, b) => {
+        const aActive = bucket[a]?.confirmed?.status === 'reserved' ? 1 : 0
+        const bActive = bucket[b]?.confirmed?.status === 'reserved' ? 1 : 0
+        if (aActive !== bActive) return aActive - bActive
+        return (bucket[a]?.createdAt || 0) - (bucket[b]?.createdAt || 0)
+      })
+      .slice(0, confirmedKeys.length - MAX_CONFIRMED_ENTRIES_PER_USER)
+      .forEach((oldKey) => {
+        delete bucket[oldKey]
+      })
+  }
+}
+
+export function syncConfirmedEntriesFromList(
+  storage: StorageAdapter,
+  userScope: string,
+  serverItems: Array<{
+    id: string
+    client_request_id?: string | null
+    pickup_code: string
+    status: string
+    product_name: string
+    quantity: number
+    pickup_date: string
+  }>,
+  nowMs = Date.now(),
+): boolean {
+  if (!userScope || !serverItems.length) return false
+  const map = readPendingMap(storage, nowMs)
+  const bucket = map[userScope]
+  if (!bucket) return false
+  const byReqId = new Map<string, (typeof serverItems)[number]>()
+  const byResId = new Map<string, (typeof serverItems)[number]>()
+  for (const item of serverItems) {
+    if (item.client_request_id) byReqId.set(item.client_request_id, item)
+    if (item.id) byResId.set(item.id, item)
+  }
+  let changed = false
+  for (const entry of Object.values(bucket)) {
+    const matched = byReqId.get(entry.requestId) || (entry.confirmed?.id ? byResId.get(entry.confirmed.id) : undefined)
+    if (!matched) continue
+    if (
+      !entry.confirmed ||
+      entry.confirmed.status !== matched.status ||
+      entry.confirmed.pickupCode !== matched.pickup_code
+    ) {
+      entry.confirmed = sanitizeConfirmed({
+        id: matched.id,
+        pickupCode: matched.pickup_code,
+        status: matched.status,
+        productName: matched.product_name,
+        quantity: matched.quantity,
+        pickupDate: matched.pickup_date,
+      })
+      changed = true
+    }
+  }
+  if (changed) writePendingMap(storage, map)
+  return changed
+}
+
 export function markPendingEntryConfirmed(
   storage: StorageAdapter,
   userScope: string,
@@ -242,6 +323,7 @@ export function markPendingEntryConfirmed(
   const entry = map[userScope]?.[intentHash]
   if (!entry) return
   entry.confirmed = sanitizeConfirmed(confirmed)
+  pruneBucketRespectingConfirmedLocks(map[userScope]!)
   writePendingMap(storage, map)
 }
 
@@ -283,15 +365,7 @@ export function resolveSubmitReservationAction(
   }
   const requestId = uuidFactory()
   bucket[intentHash] = { requestId, pointId, createdAt: nowMs }
-  const keys = Object.keys(bucket)
-  if (keys.length > MAX_ENTRIES_PER_USER) {
-    keys
-      .sort((a, b) => (bucket[a]?.createdAt || 0) - (bucket[b]?.createdAt || 0))
-      .slice(0, keys.length - MAX_ENTRIES_PER_USER)
-      .forEach((oldKey) => {
-        delete bucket[oldKey]
-      })
-  }
+  pruneBucketRespectingConfirmedLocks(bucket)
   map[userScope] = bucket
   writePendingMap(storage, map)
   return { kind: 'proceed', requestId, reused: false }
