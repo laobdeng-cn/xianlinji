@@ -29,10 +29,10 @@
 /* ===== 上半纯白清爽画布 ===== */
 .home-top-canvas {
   background: #FFFFFF;
-  padding: 0 24rpx 22rpx;
+  padding: 0 24rpx 14rpx;
   display: flex;
   flex-direction: column;
-  gap: 18rpx;
+  gap: 14rpx;
   box-sizing: border-box;
 }
 
@@ -165,7 +165,7 @@
 
 /* 4 大高频频道图标（无框浮排于纯白画布） */
 .cat-strip {
-  padding: 4rpx 0 2rpx;
+  padding: 0;
 }
 
 .cat-grid {
@@ -176,18 +176,18 @@
 
 .cat-item {
   min-height: 44px;
-  padding: 2rpx 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  gap: 10rpx;
+  gap: 6rpx;
   min-width: 0;
 }
 
 .cat-img-box {
-  width: 112rpx;
-  height: 112rpx;
+  width: 100rpx;
+  height: 100rpx;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -195,8 +195,8 @@
 }
 
 .cat-photo {
-  width: 108rpx;
-  height: 108rpx;
+  width: 96rpx;
+  height: 96rpx;
   display: block;
 }
 
@@ -223,13 +223,13 @@
 
 .hero-swiper {
   width: 100%;
-  height: 268rpx;
+  height: 244rpx;
 }
 
 .live-hero-card {
   position: relative;
   width: 100%;
-  height: 268rpx;
+  height: 244rpx;
   border-radius: 24rpx;
   background: linear-gradient(125deg, #F3FBF6 0%, #E3F5EB 100%);
   overflow: hidden;
@@ -461,8 +461,8 @@
 /* 暖金私域邀请条 */
 .invite-strip {
   width: 100%;
-  min-height: 92rpx;
-  padding: 14rpx 20rpx 14rpx 22rpx;
+  min-height: 82rpx;
+  padding: 10rpx 18rpx 10rpx 20rpx;
   border-radius: 20rpx;
   background: linear-gradient(90deg, #FBF2E1 0%, #F7EAD2 100%);
   display: flex;
@@ -573,10 +573,10 @@
 
 /* ===== 下半浅灰绿商品画布 ===== */
 .home-feed-canvas {
-  padding: 14rpx 24rpx 20rpx;
+  padding: 10rpx 24rpx 20rpx;
   display: flex;
   flex-direction: column;
-  gap: 16rpx;
+  gap: 12rpx;
 }
 
 /* 4 标签切换栏 */
@@ -584,13 +584,13 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: center;
-  padding: 4rpx 0 6rpx;
+  padding: 2rpx 0 4rpx;
 }
 
 .feed-tab {
   position: relative;
-  min-height: 44px;
-  padding: 4rpx 4rpx 14rpx;
+  min-height: 38px;
+  padding: 2rpx 4rpx 10rpx;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -638,7 +638,7 @@
 .goods-photo-wrap {
   position: relative;
   width: 100%;
-  height: 296rpx;
+  height: 268rpx;
   background: #EDF1EE;
   overflow: hidden;
 }
@@ -821,7 +821,7 @@
 
 .sk-photo {
   width: 100%;
-  height: 296rpx;
+  height: 268rpx;
   background: #E8EEEC;
 }
 
