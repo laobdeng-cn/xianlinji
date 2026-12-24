@@ -149,7 +149,7 @@
             </view>
             <view class="test-copy">
               <text class="test-title">{{ passcodeRequired ? '开发测试登录' : oneClickTestLogin ? '演练消费者' : '本地测试账号' }}</text>
-              <text class="test-note">{{ passcodeRequired ? '输入临时测试口令，登录演练消费者账号' : oneClickTestLogin ? '体验订单、购物车和收货地址' : '使用本机创建的测试邮箱和密码' }}</text>
+              <text class="test-note">{{ passcodeRequired ? '输入临时测试口令，登录演练消费者账号' : oneClickTestLogin ? '体验订单、菜篮子和收货地址' : '使用本机创建的测试邮箱和密码' }}</text>
             </view>
           </view>
           <view v-if="passcodeRequired" class="login-field">

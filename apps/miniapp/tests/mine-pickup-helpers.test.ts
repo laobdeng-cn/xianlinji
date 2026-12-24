@@ -37,6 +37,10 @@ test('verified, cancelled, expired, unpaid, delivery, or refunded orders never r
     { id: '5', status: 'paid' as const, fulfillment_mode: 'delivery' as const, pickup_code: null, pickup_verified_at: null },
     { id: '6', status: 'paid' as const, fulfillment_mode: 'pickup' as const, pickup_code: 'ZT6', pickup_verified_at: null, stores: [{ status: 'refunded' }] },
     { id: '7', status: 'paid' as const, fulfillment_mode: 'pickup' as const, pickup_code: '', pickup_verified_at: null },
+    { id: '8', status: 'paid' as const, fulfillment_mode: 'pickup' as const, pickup_code: 'ZT8', pickup_verified_at: null, stores: [{ status: 'paid', after_sale_options: { fulfillment_skipped: true } }] },
+    { id: '9', status: 'paid' as const, fulfillment_mode: 'pickup' as const, pickup_code: 'ZT9', pickup_verified_at: null, stores: [{ status: 'paid', after_sale_options: { in_progress: true } }] },
+    { id: '10', status: 'paid' as const, fulfillment_mode: 'pickup' as const, pickup_code: 'ZT10', pickup_verified_at: null, payment_pending_confirmation: true, stores: [{ status: 'paid' }] },
+    { id: '11', status: 'paid' as const, fulfillment_mode: 'pickup' as const, pickup_code: 'ZT11', pickup_verified_at: null, payment_requires_review: true, stores: [{ status: 'paid' }] },
   ]
   for (const order of nonActive) {
     assert.equal(isActivePaidPickupOrder(order), false)

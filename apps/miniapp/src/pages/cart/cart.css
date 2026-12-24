@@ -358,6 +358,13 @@
 
 .item-foot {
   display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12rpx;
+}
+
+.issue-block .item-foot {
+  flex-direction: row;
   align-items: center;
   justify-content: space-between;
   gap: 10rpx;
@@ -366,6 +373,7 @@
 .item-prices {
   display: inline-flex;
   align-items: baseline;
+  flex-wrap: wrap;
   min-width: 0;
   font-variant-numeric: tabular-nums;
 }
@@ -391,8 +399,9 @@
   text-decoration: line-through;
 }
 
-/* 44px 大触控数量步进器（Astra 第 5 页规范） */
+/* 44px 大触控数量步进器（Astra 第 5 页规范，独立折行确保与大字价格零遮挡） */
 .stepper {
+  align-self: flex-end;
   display: inline-flex;
   align-items: center;
   height: 44px;

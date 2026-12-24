@@ -91,7 +91,7 @@
                 <text class="offer-price">¥{{ displayPrice(product.price) }}</text>
                 <button
                   class="offer-add"
-                  :aria-label="'加入购物车 ' + product.name"
+                  :aria-label="'加入菜篮子 ' + product.name"
                   :disabled="adding.includes(product.id)"
                   @tap="add(product.id)"
                 >
@@ -310,9 +310,9 @@ async function add(id: string) {
       return
     }
     if (!(await addToCart(product, 1, specChoice.specId))) return toast('商品暂时缺货')
-    uni.showToast({ title: '已加入购物车', icon: 'success' })
+    uni.showToast({ title: '已加入菜篮子', icon: 'success' })
   } catch (reason) {
-    toast(reason instanceof Error ? reason.message : '加入购物车失败')
+    toast(reason instanceof Error ? reason.message : '加入菜篮子失败')
   } finally {
     adding.value = adding.value.filter(item => item !== id)
   }

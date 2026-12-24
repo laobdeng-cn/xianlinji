@@ -30,11 +30,11 @@
           <text v-if="!detailed && !shop" class="fresh-unit">/{{ product.unit }}</text>
           <text v-if="(catalog || detailed || shop) && hasDiscount" class="fresh-old-price">¥{{ displayPrice(product.list_price || '') }}</text>
         </view>
-        <button v-if="product.stock_quantity" class="fresh-add" :class="{ 'fresh-add--labelled': labelledAdd, 'fresh-add--detailed': detailed }" :aria-label="'加入购物车 ' + product.name" @tap.stop="add">
+        <button v-if="product.stock_quantity" class="fresh-add" :class="{ 'fresh-add--labelled': labelledAdd, 'fresh-add--detailed': detailed }" :aria-label="'加入菜篮子 ' + product.name" @tap.stop="add">
           <view class="fresh-add-surface">
             <MarketIcon v-if="detailed" name="cart-white" :size="24" />
             <text v-if="detailed">加购</text>
-            <text v-else-if="labelledAdd">加入购物车</text>
+            <text v-else-if="labelledAdd">加入菜篮子</text>
             <MarketIcon v-else name="cart-white" :size="33" />
           </view>
         </button>
@@ -68,8 +68,8 @@ async function add() {
   try {
     if (!await addToCart(props.product)) return uni.showToast({ title: '该商品暂时无货', icon: 'none' })
     emit('added')
-    uni.showToast({ title: '已加入购物车', icon: 'success' })
-  } catch { uni.showToast({ title: '购物车更新失败，请重试', icon: 'none' }) }
+    uni.showToast({ title: '已加入菜篮子', icon: 'success' })
+  } catch { uni.showToast({ title: '菜篮子更新失败，请重试', icon: 'none' }) }
 }
 </script>
 

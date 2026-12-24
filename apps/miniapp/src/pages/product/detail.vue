@@ -524,10 +524,15 @@ import { createGiftOrder, togglePresaleReminder } from '@/services/gifts-presale
 import { claimCampaign, fetchCampaigns, fetchCouponWallet, type CouponCampaign } from '@/services/platform-coupons'
 import { recordProductVisit, updateVisitedStore } from '@/services/browsing-history'
 import { useLibraryToggle } from '@/services/consumer-library'
-import { addToCart, cartCount, getCart, MAX_PURCHASE_QUANTITY, productStock } from '@/services/cart'
+import { addToCartDetailed, cartCount, getCart, MAX_PURCHASE_QUANTITY, productStock, syncCart } from '@/services/cart'
 import { checkoutUrl, parseCheckoutEntry } from '@/services/checkout-entry'
 import { captureLiveVisit } from '@/services/live'
-import { afterSalesQuestionForProduct, cartQuantityForLine } from '@/services/product-detail-helpers'
+import {
+  afterSalesQuestionForProduct,
+  cartQuantityForLine,
+  evaluateDetailAddResult,
+  findCartLineForEntry,
+} from '@/services/product-detail-helpers'
 import { productImageSource } from '@/services/product-image'
 import { capturePromotion } from '@/services/promotion'
 import { reviewFeedUrl, reviewTime, type Review } from '@/services/reviews'
@@ -714,7 +719,32 @@ async function focusSpecsIfRequested() {
   if (!shouldScrollToSpecs || !activeSpecs.value.length) return
   shouldScrollToSpecs = false
   await nextTick()
-  uni.pageScrollTo({ selector: '#product-specs', duration: 220 })
+  await new Promise(resolve => setTimeout(resolve, 60))
+  const query = uni.createSelectorQuery()
+  query.select('#product-specs').boundingClientRect()
+  query.select('.detail-nav').boundingClientRect()
+  query.select('.purchase-dock').boundingClientRect()
+  query.selectViewport().scrollOffset(() => {})
+  query.exec(([specRect, navRect, dockRect, viewport]) => {
+    const winHeight = typeof uni.getWindowInfo === 'function'
+      ? uni.getWindowInfo().windowHeight
+      : uni.getSystemInfoSync().windowHeight
+    if (specRect && viewport) {
+      const navBottom = navRect?.height ?? (navTop.value + navHeight.value)
+      const dockHeight = dockRect?.height ?? 104
+      const visibleBottom = winHeight - dockHeight - 16
+      const specBottomAbs = specRect.bottom + viewport.scrollTop
+      const specTopAbs = specRect.top + viewport.scrollTop
+      // Scroll far enough that the entire spec card (including the 3rd spec & quantity row)
+      // clears the fixed bottom purchase dock, even on 375×667 short viewports.
+      const minTopForBottomClear = specBottomAbs - visibleBottom
+      const maxTopForHeaderClear = Math.max(0, specTopAbs - navBottom - 10)
+      const targetScrollTop = Math.max(0, minTopForBottomClear, maxTopForHeaderClear)
+      uni.pageScrollTo({ scrollTop: targetScrollTop, duration: 220 })
+    } else {
+      uni.pageScrollTo({ selector: '#product-specs', duration: 220 })
+    }
+  })
   specHighlight.value = true
   if (specHighlightTimer) clearTimeout(specHighlightTimer)
   specHighlightTimer = setTimeout(() => { specHighlight.value = false }, 1600)
@@ -896,21 +926,32 @@ async function purchase(direct: boolean) {
       })
       return
     }
-    const existing = cartQuantityForLine(getCart(), current.id, selectedSpec.value?.id)
+    // 登录态直接进入商品详情时，先同步云端菜篮子，避免未加载快照导致跨页超库存误放行（P1-01）
+    const latestCart = isLoggedIn() ? await syncCart() : getCart()
+    const existing = cartQuantityForLine(latestCart, current.id, selectedSpec.value?.id)
     if (productStock(activeStock.value, existing + quantity.value) === 'insufficient') {
       const specHint = selectedSpec.value ? `该规格（${selectedSpec.value.label}）` : '该商品'
       cartAddNote.value = `菜篮子已有 ${specHint} ${existing} ${unitLabel.value}，最多可买 ${maxQuantity.value} ${unitLabel.value}。`
       uni.showToast({ title: '库存不足，请调整数量', icon: 'none' })
       return
     }
-    if (!await addToCart(current, quantity.value, selectedSpec.value?.id)) {
+    const result = await addToCartDetailed(current, quantity.value, selectedSpec.value?.id)
+    const outcome = evaluateDetailAddResult({
+      requested: result.requested,
+      added: result.added,
+      maxQuantity: maxQuantity.value,
+      unitLabel: unitLabel.value,
+      specLabel: selectedSpec.value?.label,
+    })
+    cartItems.value = cartCount()
+    if (outcome.status !== 'full') {
       await load(false)
-      uni.showToast({ title: '库存不足，请调整数量', icon: 'none' })
+      cartAddNote.value = outcome.note
+      uni.showToast({ title: outcome.toastTitle, icon: 'none', duration: 2200 })
       return
     }
     cartAddNote.value = ''
-    cartItems.value = cartCount()
-    uni.showToast({ title: '已加入菜篮子', icon: 'success' })
+    uni.showToast({ title: outcome.toastTitle, icon: 'success' })
   } catch {
     uni.showToast({ title: '菜篮子更新失败，请重试', icon: 'none' })
   } finally {
@@ -1031,7 +1072,8 @@ onLoad(params => {
   const entry = parseCheckoutEntry({ mode: 'direct', productId: params.id, quantity: params.quantity })
   if (entry.mode === 'direct') quantity.value = entry.quantity
   if (fromCart.value) {
-    const item = getCart().find(row => row.productId === params.id)
+    const requestedSpecId = typeof params.specId === 'string' && params.specId ? params.specId : null
+    const item = findCartLineForEntry(getCart(), params.id, requestedSpecId)
     lastKnownName.value = item?.name || ''
     if (item?.availability === 'insufficient') quantity.value = item.quantity
   }

@@ -118,7 +118,7 @@
                 <button
                   v-if="product.stock_quantity"
                   class="rec-add"
-                  :aria-label="'加入购物车 ' + product.name"
+                  :aria-label="'加入菜篮子 ' + product.name"
                   :disabled="addingIds.includes(product.id)"
                   @tap.stop="quickAdd(product)"
                 >
@@ -244,7 +244,7 @@
                   <button
                     v-if="product.stock_quantity"
                     class="rec-add"
-                    :aria-label="'加入购物车 ' + product.name"
+                    :aria-label="'加入菜篮子 ' + product.name"
                     :disabled="addingIds.includes(product.id)"
                     @tap.stop="quickAdd(product)"
                   >
@@ -429,7 +429,7 @@
                   <button
                     v-if="product.stock_quantity"
                     class="rec-add"
-                    :aria-label="'加入购物车 ' + product.name"
+                    :aria-label="'加入菜篮子 ' + product.name"
                     :disabled="addingIds.includes(product.id)"
                     @tap.stop="quickAdd(product)"
                   >
@@ -725,9 +725,9 @@ async function quickAdd(product: Product) {
       return
     }
     refreshCart()
-    uni.showToast({ title: '已加入购物车', icon: 'success' })
+    uni.showToast({ title: '已加入菜篮子', icon: 'success' })
   } catch {
-    uni.showToast({ title: '购物车更新失败，请重试', icon: 'none' })
+    uni.showToast({ title: '菜篮子更新失败，请重试', icon: 'none' })
   } finally {
     addingIds.value = addingIds.value.filter(id => id !== product.id)
   }
@@ -911,7 +911,11 @@ function openLive(id: string) {
 
 onLoad(options => {
   history.value = readSearchHistory()
-  let keyword = typeof options?.q === 'string' ? options.q : ''
+  let keyword = typeof options?.q === 'string'
+    ? options.q
+    : typeof options?.keyword === 'string'
+      ? options.keyword
+      : ''
   // #ifdef MP-WEIXIN
   try {
     keyword = decodeURIComponent(keyword)

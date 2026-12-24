@@ -105,7 +105,7 @@ function saveGuest(items: CartItem[]) {
 }
 
 function cartReply(access: string, value: CartReply) {
-  if (token() !== access) throw new Error('账号已切换，请重新加载购物车')
+  if (token() !== access) throw new Error('账号已切换，请重新加载菜篮子')
   const items = value.items.map((row): CartItem => row.product
     ? { ...purchaseLine(row.product, row.quantity, row.spec_id), selected: row.selected }
     : { productId: row.product_id, specId: row.spec_id ?? null, storeId: '', name: row.label, unit: '', price: '0.00', imageUrl: null,
@@ -152,14 +152,14 @@ async function mergeGuest(access: string) {
 
 function accountCart(access: string, operation?: CartMutation, lines: CartCommand[] = []) {
   const task = pending.then(async () => {
-    if (token() !== access) throw new Error('账号已切换，请重新加载购物车')
+    if (token() !== access) throw new Error('账号已切换，请重新加载菜篮子')
     await mergeGuest(access)
-    if (token() !== access) throw new Error('账号已切换，请重新加载购物车')
+    if (token() !== access) throw new Error('账号已切换，请重新加载菜篮子')
     let result: CartReply | undefined
     let added = 0
     if (operation) {
       for (let offset = 0; offset < lines.length; offset += 100) {
-        if (token() !== access) throw new Error('账号已切换，请重新加载购物车')
+        if (token() !== access) throw new Error('账号已切换，请重新加载菜篮子')
         result = await sendChange(operation, lines.slice(offset, offset + 100))
         added += result.added
       }
@@ -177,35 +177,56 @@ export async function syncCart() {
   return access ? (await accountCart(access)).items : guestCart()
 }
 
-export async function addToCart(product: Product, count = 1, specId?: string | null) {
+export interface AddToCartResult {
+  ok: boolean
+  added: number
+  requested: number
+}
+
+export async function addToCartDetailed(product: Product, count = 1, specId?: string | null): Promise<AddToCartResult> {
+  const requested = Math.max(1, Math.min(MAX_PURCHASE_QUANTITY, Math.floor(count)))
   const activeSpecs = (product.specs || []).filter(s => s.is_active)
-  if (!specId && activeSpecs.length > 1) return false
+  if (!specId && activeSpecs.length > 1) return { ok: false, added: 0, requested }
   const effectiveSpecId = specId || (activeSpecs.length === 1 ? activeSpecs[0].id : null)
   const chosenSpec = effectiveSpecId ? activeSpecs.find(s => s.id === effectiveSpecId) : undefined
-  if (effectiveSpecId && !chosenSpec) return false
+  if (effectiveSpecId && !chosenSpec) return { ok: false, added: 0, requested }
   const availStock = chosenSpec ? chosenSpec.stock_quantity : product.stock_quantity
-  if (availStock < 1) return false
+  if (availStock < 1) return { ok: false, added: 0, requested }
   const session = token()
-  if (session) return (await accountCart(session, 'add', [{ product_id: product.id,
-    ...(chosenSpec ? { spec_id: chosenSpec.id } : {}),
-    quantity: Math.max(1, Math.min(MAX_PURCHASE_QUANTITY, Math.floor(count))) }])).added > 0
+  if (session) {
+    const reply = await accountCart(session, 'add', [{
+      product_id: product.id,
+      ...(chosenSpec ? { spec_id: chosenSpec.id } : {}),
+      quantity: requested,
+    }])
+    return { ok: reply.added >= requested, added: reply.added, requested }
+  }
   const cart = getCart()
   const targetKey = cartLineKey(product.id, chosenSpec?.id ?? null)
   const entry = cart.find(item => cartLineKey(item.productId, item.specId) === targetKey)
-  const add = Math.max(1, Math.floor(count))
   const max = Math.min(MAX_PURCHASE_QUANTITY, availStock)
+  let added = 0
   if (entry) {
-    if (entry.quantity > max) {
+    if (entry.quantity >= max) {
       Object.assign(entry, purchaseLine(product, entry.quantity, chosenSpec?.id))
       saveGuest(cart)
-      return false
+      return { ok: false, added: 0, requested }
     }
-    Object.assign(entry, purchaseLine(product, Math.min(max, entry.quantity + add), chosenSpec?.id))
+    const next = Math.min(max, entry.quantity + requested)
+    added = Math.max(0, next - entry.quantity)
+    Object.assign(entry, purchaseLine(product, next, chosenSpec?.id))
   } else {
-    cart.push(purchaseLine(product, Math.min(max, add), chosenSpec?.id))
+    const next = Math.min(max, requested)
+    added = next
+    cart.push(purchaseLine(product, next, chosenSpec?.id))
   }
   saveGuest(cart)
-  return true
+  return { ok: added >= requested, added, requested }
+}
+
+export async function addToCart(product: Product, count = 1, specId?: string | null) {
+  const result = await addToCartDetailed(product, count, specId)
+  return result.added > 0
 }
 
 export async function addReorderedProducts(lines: { product: Product; quantity: number; specId?: string | null }[]) {

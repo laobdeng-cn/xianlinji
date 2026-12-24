@@ -45,7 +45,7 @@ export function checkoutLoginUrl(entry: PurchaseEntry, expired: boolean): string
 
 export function checkoutSourceLabel(entry: CheckoutEntry): string {
   if (entry.mode === 'direct') return '返回商品详情'
-  if (entry.mode === 'cart') return '返回购物车'
+  if (entry.mode === 'cart') return '返回菜篮子'
   return '返回选购'
 }
 

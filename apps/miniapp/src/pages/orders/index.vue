@@ -363,14 +363,14 @@ async function reorder(card: OrderListCard) {
   if (!added) {
     const failure = lines.find(result => result.status === 'rejected')
     if (!available.length && failure?.status === 'rejected') showError(failure.reason, '商品暂不可购')
-    else uni.showToast({ title: '暂无可再加入购物车的商品', icon: 'none' })
+    else uni.showToast({ title: '暂无可再加入菜篮子的商品', icon: 'none' })
     return
   }
   const expected = card.products.reduce((total, item) => total + item.quantity, 0)
   uni.showModal({
-    title: '已加入购物车',
-    content: added < expected ? '已按最新库存加入部分商品，请前往购物车核对。' : '请前往购物车核对最新价格和库存。',
-    confirmText: '去购物车', cancelText: '继续查看',
+    title: '已加入菜篮子',
+    content: added < expected ? '已按最新库存加入部分商品，请前往菜篮子核对。' : '请前往菜篮子核对最新价格和库存。',
+    confirmText: '去菜篮子', cancelText: '继续查看',
     success: result => { if (result.confirm) uni.navigateTo({ url: '/pages/cart/index' }) },
   })
 }

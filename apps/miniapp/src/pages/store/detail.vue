@@ -136,7 +136,7 @@
         <view class="shop-dock ui-fixed">
           <button class="dock-link" @tap="go('/pages/index/index')"><MarketIcon name="home-outline" :size="37" />首页</button>
           <button class="dock-link" @tap="activate('categories')"><MarketIcon name="grid" :size="36" />分类</button>
-          <button class="dock-link dock-cart" @tap="openCart"><MarketIcon name="cart" :size="37" />购物车
+          <button class="dock-link dock-cart" @tap="openCart"><MarketIcon name="cart" :size="37" />菜篮子
             <text v-if="cartBadge" class="cart-dot">{{ cartBadge > 99 ? '99+' : cartBadge }}</text>
           </button>
           <button class="shop-action dock-cta" @tap="activate('products')">进店逛逛</button>

@@ -97,7 +97,7 @@
         <button class="dock-icon" open-type="contact" :session-from="'review-product-' + id"><MarketIcon name="headset" :size="32" /><text>客服</text></button>
         <!-- #endif -->
         <button class="dock-icon" @tap="openStore"><MarketIcon name="store" :size="32" /><text>店铺</text></button>
-        <button class="review-outline" :disabled="!product?.stock_quantity" @tap="add">加入购物车</button>
+        <button class="review-outline" :disabled="!product?.stock_quantity" @tap="add">加入菜篮子</button>
         <button class="review-primary" :disabled="!product?.stock_quantity" @tap="buy">立即购买</button>
       </template>
       <template v-else>
@@ -256,9 +256,9 @@ async function add() {
       return
     }
     if (!await addToCart(current, 1, specChoice.specId)) throw new Error('商品暂无库存')
-    uni.showToast({ title: '已加入购物车', icon: 'success' })
+    uni.showToast({ title: '已加入菜篮子', icon: 'success' })
   } catch (reason) {
-    uni.showToast({ title: reason instanceof Error ? reason.message : '加入购物车失败', icon: 'none' })
+    uni.showToast({ title: reason instanceof Error ? reason.message : '加入菜篮子失败', icon: 'none' })
   }
 }
 function buy() {

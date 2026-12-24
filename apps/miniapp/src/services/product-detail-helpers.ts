@@ -24,6 +24,52 @@ export function cartQuantityForLine(
 }
 
 /**
+ * Finds the exact cart row matching (productId, specId) so entering from cart
+ * for one SKU never inherits another SKU's quantity or stock status.
+ */
+export function findCartLineForEntry<T extends { productId: string; specId?: string | null }>(
+  items: readonly T[],
+  productId: string,
+  specId?: string | null,
+): T | undefined {
+  const targetKey = lineKey(productId, specId)
+  return items.find(row => lineKey(row.productId, row.specId) === targetKey)
+}
+
+/**
+ * Evaluates detail-page add-to-cart result so partial or zero additions
+ * never falsely toast full success.
+ */
+export function evaluateDetailAddResult(params: {
+  requested: number
+  added: number
+  maxQuantity: number
+  unitLabel: string
+  specLabel?: string | null
+}): { status: 'full' | 'partial' | 'none'; toastTitle: string; note: string } {
+  const specHint = params.specLabel ? `该规格（${params.specLabel}）` : '该商品'
+  if (params.added <= 0) {
+    return {
+      status: 'none',
+      toastTitle: '库存不足，请调整数量',
+      note: `菜篮子中${specHint}已达可买上限（最多 ${params.maxQuantity} ${params.unitLabel}）。`,
+    }
+  }
+  if (params.added < params.requested) {
+    return {
+      status: 'partial',
+      toastTitle: `已按余量加入 ${params.added} ${params.unitLabel}`,
+      note: `库存有限，仅新增 ${params.added} ${params.unitLabel}，菜篮子中${specHint}已达上限 ${params.maxQuantity} ${params.unitLabel}。`,
+    }
+  }
+  return {
+    status: 'full',
+    toastTitle: '已加入菜篮子',
+    note: '',
+  }
+}
+
+/**
  * Resolves live-room add-to-cart UI feedback strictly from the boolean return value of addToCart.
  */
 export function resolveLiveCartAddResult(

@@ -1130,3 +1130,138 @@
     font-size: 28rpx;
   }
 }
+
+/* 375×667 等短屏紧凑排布：保持 44px 触控热区，确保首屏完整露出第 1 件商品价格与购买按钮 */
+@media (max-height: 700px) {
+  .home-header {
+    padding-bottom: 4rpx;
+  }
+
+  .home-nav-row {
+    padding: 6rpx 28rpx 4rpx;
+  }
+
+  .search-wrap {
+    padding: 2rpx 28rpx 2rpx;
+  }
+
+  .search-bar {
+    min-height: 44px;
+    padding: 2px 4px 2px 20rpx;
+  }
+
+  .home-body {
+    padding: 6rpx 28rpx 0;
+    gap: 10rpx;
+  }
+
+  .live-hero-card,
+  .hero-slide {
+    min-height: 212rpx;
+  }
+
+  .hero-swiper {
+    height: 212rpx;
+  }
+
+  .live-hero-left,
+  .hero-slide-left {
+    padding: 16rpx 12rpx 16rpx 24rpx;
+    gap: 6rpx;
+  }
+
+  .live-hero-title,
+  .hero-title {
+    font-size: 34rpx;
+    -webkit-line-clamp: 1;
+  }
+
+  .live-hero-store,
+  .hero-sub {
+    font-size: 24rpx;
+  }
+
+  .live-hero-cta {
+    margin-top: 2rpx;
+    padding: 0 24rpx;
+  }
+
+  .live-hero-cta-text {
+    font-size: 28rpx;
+  }
+
+  .help-strip {
+    margin: -8rpx 0 -8rpx;
+  }
+
+  .invite-strip {
+    min-height: 48px;
+    padding: 6rpx 14rpx 6rpx 22rpx;
+    border-radius: 22rpx;
+  }
+
+  .invite-copy {
+    font-size: 28rpx;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .cat-card {
+    padding: 10rpx 8rpx 8rpx;
+  }
+
+  .cat-item {
+    gap: 4rpx;
+    padding: 2rpx 4rpx;
+  }
+
+  .cat-icon-box {
+    width: 60rpx;
+    height: 60rpx;
+  }
+
+  .cat-photo {
+    width: 58rpx;
+    height: 58rpx;
+  }
+
+  .cat-svg {
+    width: 38rpx;
+    height: 38rpx;
+  }
+
+  .cat-name {
+    font-size: 26rpx;
+  }
+
+  .picks-section {
+    gap: 8rpx;
+  }
+
+  .section-head {
+    padding: 0 4rpx;
+  }
+
+  .section-title {
+    font-size: 34rpx;
+  }
+
+  .product-row-card {
+    padding: 16rpx;
+    gap: 16rpx;
+  }
+
+  .product-row-thumb {
+    width: 172rpx;
+    height: 180rpx;
+  }
+
+  .product-row-title {
+    font-size: 30rpx;
+  }
+
+  .price-num {
+    font-size: 40rpx;
+  }
+}

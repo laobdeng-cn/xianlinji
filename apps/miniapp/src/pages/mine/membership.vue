@@ -150,10 +150,12 @@
             <text class="invite-code-tag">免费邀请码</text>
           </view>
           <view class="invite-actions">
-            <button class="mem-outline invite-btn" @tap="copyMyInviteCode">复制邀请码</button>
-            <button class="mem-outline invite-btn" @tap="copyMyInviteLink">复制邀请链接</button>
+            <button class="mem-outline invite-btn" :disabled="inviteExhausted" @tap="copyMyInviteCode">复制邀请码</button>
+            <button class="mem-outline invite-btn" :disabled="inviteExhausted" @tap="copyMyInviteLink">复制邀请链接</button>
           </view>
-          <button class="poster-launch-btn" @tap="posterOpen = true">做邀请海报</button>
+          <button class="poster-launch-btn" :disabled="inviteExhausted" @tap="openInvitePoster">
+            {{ inviteExhausted ? '本期名额已用完' : '做邀请海报' }}
+          </button>
           <view class="club-quick-links">
             <button class="gift-history-link" @tap="openMyGifts">我的赠礼 ›</button>
             <button class="gift-history-link" @tap="openClubWallet('wallet')">会员储值 ›</button>
@@ -350,6 +352,8 @@ const eventLabels: Record<string, string> = {
   expire: '积分到期',
 }
 
+const inviteExhausted = computed(() => Boolean(inviteInfo.value && inviteInfo.value.remaining_invites <= 0))
+
 const membershipLabel = computed(() =>
   membership.value?.status === 'active'
     ? '权益生效中'
@@ -381,9 +385,21 @@ function rowIconTone(kind: string) {
 }
 
 function copyMyInviteCode() {
+  if (inviteExhausted.value) {
+    uni.showToast({ title: '本期邀请名额已用完', icon: 'none' })
+    return
+  }
   const code = inviteInfo.value?.my_invite_code
   if (!code) return
   uni.setClipboardData({ data: code, success: () => uni.showToast({ title: '邀请码已复制', icon: 'none' }) })
+}
+
+function openInvitePoster() {
+  if (inviteExhausted.value) {
+    uni.showToast({ title: '本期邀请名额已用完', icon: 'none' })
+    return
+  }
+  posterOpen.value = true
 }
 
 function openMyGifts() {
@@ -399,6 +415,10 @@ function openLocalHub(tab: 'pickup' | 'group' | 'referral') {
 }
 
 function copyMyInviteLink() {
+  if (inviteExhausted.value) {
+    uni.showToast({ title: '本期邀请名额已用完', icon: 'none' })
+    return
+  }
   const code = inviteInfo.value?.my_invite_code
   if (!code) return
   const link = buildInviteShareUrl(code)

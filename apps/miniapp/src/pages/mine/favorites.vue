@@ -107,7 +107,7 @@
                 v-if="!managing"
                 class="cart-action"
                 :disabled="editing || (signedIn && (!item.available || item.stock === 0))"
-                :aria-label="'加入购物车 ' + item.title"
+                :aria-label="'加入菜篮子 ' + item.title"
                 @tap.stop="addFavorite(item)"
               >
                 <image class="cart-icon" src="/static/storefront/icons/fav-cart-white.png" mode="aspectFit" aria-hidden="true" />
@@ -347,7 +347,7 @@ async function addFavorite(item: FavoriteCard) {
         return
       }
       const added = await addToCart(product, 1, specChoice.specId)
-      uni.showToast({ title: added ? '已加入购物车' : '库存不足', icon: added ? 'success' : 'none' })
+      uni.showToast({ title: added ? '已加入菜篮子' : '库存不足', icon: added ? 'success' : 'none' })
     }
   } catch (reason) {
     uni.showToast({ title: libraryError(reason), icon: 'none' })

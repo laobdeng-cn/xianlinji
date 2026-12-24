@@ -427,11 +427,11 @@ const shortcuts: CategoryShortcut[] = [
   { icon: 'rice', label: '粮油副食', match: /粮油|粮食|副食|米面|谷物/, keyword: '米' },
 ]
 
-// 面向 40–70 岁的 4 大高频直达频道（按优先级匹配真实分类 ID，避免「粮油土货」误落地方特产）
+// 面向 40–70 岁的 4 大高频直达频道（按优先级匹配真实分类 ID，无对应分类时走关键词搜索，避免误落无关分类）
 const primaryChannels: PrimaryChannel[] = [
   { key: 'fruit', icon: 'fruit', label: '时令鲜果', matchOrder: [/时令水果|鲜果|水果|果品/], keyword: '水果' },
   { key: 'produce', icon: 'produce', label: '新鲜蔬菜', matchOrder: [/新鲜蔬菜|时令蔬菜|蔬菜|鲜菜|叶菜/], keyword: '菜' },
-  { key: 'rice', icon: 'rice', label: '粮油土货', matchOrder: [/粮油|米面|五谷|粮食|副食|干货|杂粮/, /禽|蛋|肉|腊/, /特产|山珍/], keyword: '粮油' },
+  { key: 'rice', icon: 'rice', label: '粮油土货', matchOrder: [/粮油|米面|五谷|粮食|副食|干货|杂粮/], keyword: '粮油' },
   { key: 'pickup', icon: 'store', label: '定点自提', pickup: true },
 ]
 
@@ -771,7 +771,15 @@ function openPrimaryChannel(channel: PrimaryChannel) {
     return
   }
   const matched = matchCategoryByPriority(channel.matchOrder)
-  goCategory(matched?.id, channel.keyword)
+  if (matched?.id) {
+    goCategory(matched.id, channel.keyword)
+    return
+  }
+  if (channel.keyword) {
+    uni.navigateTo({ url: '/pages/search/index?q=' + encodeURIComponent(channel.keyword) })
+    return
+  }
+  goCategory()
 }
 
 function handleHelpEntry(entry: HelpEntry) {

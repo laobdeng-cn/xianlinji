@@ -671,6 +671,12 @@
   font-weight: 700;
   box-shadow: 0 8px 18px rgba(36, 27, 21, 0.16);
 }
+.poster-launch-btn[disabled] {
+  background: #e5e9e5;
+  color: #505d54;
+  box-shadow: none;
+  opacity: 0.85;
+}
 .poster-launch-btn::after,
 .gift-history-link::after {
   border: 0;

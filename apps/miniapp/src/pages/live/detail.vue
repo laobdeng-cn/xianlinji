@@ -77,11 +77,16 @@ const isMuted = ref(false)
 const orderTicker = ref<LiveOrderTickerEvent | null>(null)
 let orderTickerTimer: ReturnType<typeof setTimeout> | undefined
 
-// Multi-SKU picker sheet inside live room
-const skuSheetProduct = ref<Product | null>(null)
+// Multi-SKU picker sheet inside live room (bound by product ID so refresh updates stock live)
+const skuSheetProductId = ref<string | null>(null)
+const skuSheetProduct = computed<Product | null>(() => {
+  if (!skuSheetProductId.value) return null
+  return detail.value?.products.find(p => p.id === skuSheetProductId.value) ?? null
+})
 const skuSelectedId = ref<string | null>(null)
 const skuQty = ref(1)
 const skuBusy = ref(false)
+const playbackError = ref('')
 
 // Immersive room UI state
 const muted = ref(true)
@@ -238,9 +243,32 @@ const featuredHasMultiSpecs = computed(() =>
   Boolean(featuredProduct.value?.specs?.some(s => s.is_active))
 )
 
-function retryStream() {
+const showStreamFallback = computed(() =>
+  !memberLocked.value && (!streamOnline.value || !resolvedHls.value || Boolean(playbackError.value))
+)
+
+const streamFallbackTitle = computed(() => {
+  if (playbackError.value) return '直播画面加载异常'
+  if (streamOnline.value && !resolvedHls.value) return '暂未获取到播放地址'
+  return detail.value?.status === 'scheduled' ? '直播即将开始' : '等待主播画面接入'
+})
+
+const streamFallbackSub = computed(() => {
+  if (playbackError.value) return playbackError.value
+  if (streamOnline.value && !resolvedHls.value) return '主播端可能正在切流，请点下方重新连接'
+  return '本场商品和互动已开启，画面断流可点下方重试'
+})
+
+function onMpVideoError() {
+  if (streamOnline.value) playbackError.value = '直播画面播放中断，请点击下方重新连接'
+}
+
+async function retryStream() {
   if (!id.value) return
-  void load(false)
+  playbackError.value = ''
+  destroyHls()
+  await load(false)
+  void attachH5Video()
 }
 
 function scheduleUnmuteHintAutoHide() {
@@ -401,8 +429,13 @@ function createFreshNativeVideo(hostEl: HTMLElement): HTMLVideoElement {
   video.volume = 1
   video.controls = false
   video.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;background:#000;'
-  video.addEventListener('playing', () => { playerReady.value = true })
-  video.addEventListener('loadeddata', () => { playerReady.value = true })
+  video.addEventListener('playing', () => { playerReady.value = true; playbackError.value = '' })
+  video.addEventListener('loadeddata', () => { playerReady.value = true; playbackError.value = '' })
+  video.addEventListener('error', () => {
+    if (pageActive && streamOnline.value && nativeVideoEl === video) {
+      playbackError.value = '直播画面加载失败，请点击下方重新连接'
+    }
+  })
   video.addEventListener('canplay', () => {
     if (pageActive && streamOnline.value && video.paused) void video.play().catch(() => {})
   })
@@ -464,14 +497,19 @@ async function startHlsPlayback(hostEl: HTMLElement, src: string, seq: number) {
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         if (seq !== attachSeq) return
         playerReady.value = true
+        playbackError.value = ''
         void video.play().catch(() => {})
       })
+      let hlsNetworkRetries = 0
       hls.on(Hls.Events.ERROR, (_ev, data) => {
         if (!data.fatal || seq !== attachSeq) return
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && hlsNetworkRetries < 2) {
+          hlsNetworkRetries += 1
           setTimeout(() => { if (pageActive && streamOnline.value && seq === attachSeq) hls.startLoad() }, 1500)
         } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
           hls.recoverMediaError()
+        } else {
+          playbackError.value = '直播流连接中断，请点击下方重新连接'
         }
       })
     } else {
@@ -938,7 +976,7 @@ const selectedSheetSpec = computed<ProductSpec | null>(() => {
 
 function openSkuProductDetail() {
   const pid = skuSheetProduct.value?.id
-  skuSheetProduct.value = null
+  skuSheetProductId.value = null
   if (pid) openProduct(pid)
 }
 
@@ -950,7 +988,7 @@ function openLocalPickupFromLive() {
 async function quickAddCart(product: Product) {
   const activeSpecs = (product.specs || []).filter(s => s.is_active)
   if (activeSpecs.length > 0) {
-    skuSheetProduct.value = product
+    skuSheetProductId.value = product.id
     const firstInStock = activeSpecs.find(s => s.stock_quantity > 0) ?? activeSpecs[0]
     skuSelectedId.value = firstInStock?.id ?? null
     skuQty.value = 1
@@ -964,7 +1002,7 @@ async function quickAddCart(product: Product) {
   try {
     const added = await addToCart(product, 1)
     const outcome = resolveLiveCartAddResult(added)
-    if (outcome.shouldRefresh) void load(true)
+    if (outcome.shouldRefresh) await load(true)
     uni.showToast({ title: outcome.toastTitle, icon: outcome.ok ? 'success' : 'none' })
   } catch (reason) {
     uni.showToast({ title: reason instanceof Error ? reason.message : '加入菜篮子失败', icon: 'none' })
@@ -985,8 +1023,14 @@ async function confirmSkuAddCart() {
     const qty = Math.max(1, skuQty.value)
     const added = await addToCart(prod, qty, spec.id)
     const outcome = resolveLiveCartAddResult(added, spec.label, qty)
-    if (outcome.closeSheet) skuSheetProduct.value = null
-    if (outcome.shouldRefresh) void load(true)
+    if (outcome.closeSheet) skuSheetProductId.value = null
+    if (outcome.shouldRefresh) {
+      await load(true)
+      const latestSpec = selectedSheetSpec.value
+      if (latestSpec && latestSpec.stock_quantity > 0 && skuQty.value > latestSpec.stock_quantity) {
+        skuQty.value = latestSpec.stock_quantity
+      }
+    }
     uni.showToast({ title: outcome.toastTitle, icon: outcome.ok ? 'success' : 'none' })
   } catch (reason) {
     uni.showToast({ title: reason instanceof Error ? reason.message : '加入菜篮子失败', icon: 'none' })
@@ -1228,7 +1272,7 @@ onShareTimeline(() => ({
       <!-- #endif -->
       <!-- #ifdef MP-WEIXIN -->
       <video
-        v-if="streamOnline && resolvedHls"
+        v-if="streamOnline && resolvedHls && !playbackError"
         class="studio-video"
         :src="resolvedHls"
         autoplay
@@ -1237,10 +1281,11 @@ onShareTimeline(() => ({
         :show-center-play-btn="false"
         :enable-progress-gesture="false"
         object-fit="cover"
+        @error="onMpVideoError"
       />
       <!-- #endif -->
       <image
-        v-if="!streamOnline || !resolvedHls"
+        v-if="!streamOnline || !resolvedHls || playbackError"
         class="studio-backdrop"
         :src="cover || marketHero"
         mode="aspectFill"
@@ -1264,11 +1309,11 @@ onShareTimeline(() => ({
         </view>
       </view>
 
-      <!-- 待播/断流提示与重试（Astra 第 4 页要求） -->
-      <view v-if="!streamOnline && !memberLocked" class="studio-standby" @tap.stop>
+      <!-- 待播/缺流/断流提示与重试（P1-05：杜绝黑屏无重试入口） -->
+      <view v-if="showStreamFallback" class="studio-standby" @tap.stop>
         <view class="standby-pulse" />
-        <text class="standby-title">{{ detail.status === 'scheduled' ? '直播即将开始' : '等待主播画面接入' }}</text>
-        <text class="standby-sub">本场商品和互动已开启，画面断流可点下方重试</text>
+        <text class="standby-title">{{ streamFallbackTitle }}</text>
+        <text class="standby-sub">{{ streamFallbackSub }}</text>
         <view class="standby-actions">
           <button class="standby-retry-btn" @tap="retryStream">重新连接画面</button>
           <button class="standby-follow-btn" :class="{ done: followingLive }" :disabled="changingFollow" @tap="toggleFollow">
@@ -1453,8 +1498,8 @@ onShareTimeline(() => ({
       </view>
     </view>
 
-    <!-- 直播间内多规格 SKU 选择弹窗（不退出直播画面） -->
-    <view v-if="skuSheetProduct && selectedSheetSpec" class="bag-mask sku-mask" @tap="skuSheetProduct = null">
+    <!-- 直播间内多规格 SKU 选择弹窗（响应绑定 detail.products，库存实时同步） -->
+    <view v-if="skuSheetProduct && selectedSheetSpec" class="bag-mask sku-mask" @tap="skuSheetProductId = null">
       <view class="sku-sheet" @tap.stop>
         <view class="sku-head">
           <view class="sku-thumb">
@@ -1465,7 +1510,7 @@ onShareTimeline(() => ({
             <text class="sku-stock">库存 {{ selectedSheetSpec.stock_quantity }} · {{ selectedSheetSpec.unit }}</text>
             <text class="sku-picked">已选：{{ selectedSheetSpec.label }}</text>
           </view>
-          <button class="bag-sheet-close" @tap="skuSheetProduct = null">关闭</button>
+          <button class="bag-sheet-close" @tap="skuSheetProductId = null">关闭</button>
         </view>
         <view class="sku-group">
           <text class="sku-group-label">选择规格</text>

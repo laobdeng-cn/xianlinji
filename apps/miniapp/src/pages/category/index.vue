@@ -239,7 +239,7 @@
                   <button
                     v-if="product.stock_quantity"
                     class="goods-add-btn"
-                    :aria-label="'加入购物车 ' + product.name"
+                    :aria-label="'加入菜篮子 ' + product.name"
                     @tap.stop="addItem(product)"
                   >
                     + 加购
@@ -706,9 +706,9 @@ async function addItem(product: Product) {
   try {
     if (!await addToCart(product, 1, chosenSpecId)) return uni.showToast({ title: '该商品暂时无货', icon: 'none' })
     refreshCart()
-    uni.showToast({ title: '已加入购物车', icon: 'success' })
+    uni.showToast({ title: '已加入菜篮子', icon: 'success' })
   } catch {
-    uni.showToast({ title: '购物车更新失败，请重试', icon: 'none' })
+    uni.showToast({ title: '菜篮子更新失败，请重试', icon: 'none' })
   }
 }
 

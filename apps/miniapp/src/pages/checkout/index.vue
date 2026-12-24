@@ -645,12 +645,9 @@ const primaryLabel = computed(() => {
   if (primaryAction.value === 'review') return '提交订单'
   if (primaryAction.value === 'submit' && quote.value?.total_amount != null) {
     if (useWallet.value && walletAppliedCents.value > 0 && cashPayableCents.value === 0) {
-      return '储值全额支付 ¥' + yuan(walletAppliedCents.value / 100)
+      return '储值全额支付'
     }
-    if (useWallet.value && walletAppliedCents.value > 0 && cashPayableCents.value > 0) {
-      return '提交订单（另付 ¥' + yuan(cashPayableCents.value / 100) + '）'
-    }
-    return '提交订单 ¥' + yuan(quote.value.total_amount)
+    return '提交订单'
   }
   if (primaryAction.value === 'recover') return recoveryLabel.value
   if (pendingDelivery.value?.delivery_issue === 'slot_unavailable' && primaryAction.value === 'slots') {
@@ -1172,11 +1169,11 @@ async function loadItems(checkoutEntry: PurchaseEntry) {
     const selectedLines = lines.filter(item => matchesKey(item, requested))
     const expected = new Set(selected.value ?? checkoutEntry.productIds)
     if ([...expected].some(id => !selectedLines.some(item => cartLineKey(item.productId, item.specId) === id || item.productId === id))) {
-      throw new CheckoutAvailabilityError('购物车商品已变动，请返回购物车重新选择。')
+      throw new CheckoutAvailabilityError('菜篮子商品已变动，请返回菜篮子重新选择。')
     }
     const blocked = selectedLines.find(item => matchesKey(item, expected) && item.availability !== 'available')
     if (blocked && blocked.availability !== 'available') {
-      throw new CheckoutAvailabilityError('「' + blocked.name + '」' + availabilityLabel[blocked.availability] + '，请返回购物车处理。')
+      throw new CheckoutAvailabilityError('「' + blocked.name + '」' + availabilityLabel[blocked.availability] + '，请返回菜篮子处理。')
     }
     return selectedLines
   }
@@ -2113,13 +2110,13 @@ async function submit() {
   display: grid;
   place-items: center;
   flex: 0 0 auto;
-  width: 50%;
-  min-width: 156px;
-  max-width: 56%;
+  width: auto;
+  min-width: 146px;
+  max-width: 52%;
   min-height: 52px;
   height: auto;
   margin: 0;
-  padding: 10px 18px;
+  padding: 10px 22px;
   border: 0;
   border-radius: 14px;
   background: var(--ui-brand, #B92329);
@@ -2193,7 +2190,7 @@ async function submit() {
 }
 .pickup-contact-bar {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr;
   gap: 10px;
   padding: 12px 14px 14px;
   border-top: 1px solid var(--ui-line, #DFE4DC);
@@ -2201,11 +2198,12 @@ async function submit() {
 .pickup-contact-field {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   min-width: 0;
 }
 .pickup-contact-label {
   flex: none;
+  width: 54px;
   font-size: 15px;
   font-weight: 600;
   color: var(--ui-muted, #505D54);
@@ -2214,11 +2212,12 @@ async function submit() {
   flex: 1;
   min-width: 0;
   height: 44px;
-  padding: 0 10px;
+  padding: 0 12px;
   border-radius: 10px;
   background: var(--ui-bg, #F6F3EC);
   border: 1px solid var(--ui-line, #DFE4DC);
-  font-size: 15px;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
   color: var(--ui-text, #202B23);
 }
 
