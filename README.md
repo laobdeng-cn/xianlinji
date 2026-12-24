@@ -277,7 +277,6 @@ npm run build:mp-weixin
 | [docs/order-expiry-worker.md](docs/order-expiry-worker.md) | 订单超时关闭与库存释放 Worker 说明 |
 | [docs/phase6b-wechat-pay-fulfillment.md](docs/phase6b-wechat-pay-fulfillment.md) | 微信支付 v3 回调、履约与幂等设计 |
 | [docs/phase7-platform-operations-analytics.md](docs/phase7-platform-operations-analytics.md) | 平台运营数据分析与风控看板说明 |
-| [AGENTS.md](AGENTS.md) | 仓库多模型协作与验收规范 |
 
 ---
 
