@@ -802,13 +802,13 @@ async function reorderThisOrder() {
         ? `已加购 ${ready.length} 件，另有 ${skippedSpecCount} 件规格已调整需重选`
         : ready.length < entries.length
           ? `已加购 ${ready.length} 件可售商品`
-          : '已加入购物车',
+          : '已加入菜篮子',
       icon: 'success',
       duration: 2200,
     })
     uni.navigateTo({ url: '/pages/cart/index' })
   } catch {
-    uni.showToast({ title: '加入购物车失败，请重试', icon: 'none' })
+    uni.showToast({ title: '加入菜篮子失败，请重试', icon: 'none' })
   } finally {
     reordering.value = false
   }

@@ -1,14 +1,15 @@
+/* 自戎贡耕 · 我的（Astra 蓝图第 4 期：深松绿身份卡、麦穗金真实核验待自提亮码卡、清晰订单与 4 行常用服务） */
 .mine-page {
   min-height: 100vh;
-  background: #f5f5f7;
-  color: #1a1a1a;
+  background: var(--ui-bg, #F6F3EC);
+  color: var(--ui-text, #202B23);
   box-sizing: border-box;
-  padding-bottom: calc(var(--ui-nav-height, 56px) + 32rpx + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(var(--ui-nav-height, 62px) + 32rpx + env(safe-area-inset-bottom, 0px));
 }
 
 .mine-page button {
   margin: 0;
-  line-height: 1.2;
+  line-height: 1.25;
   box-sizing: border-box;
 }
 
@@ -16,90 +17,107 @@
   border: 0;
 }
 
-.tool-btn,
+.identity-left,
 .notice-retry,
 .card-more,
 .order-cell,
-.benefit-cell,
-.service-cell {
+.aftersale-row,
+.menu-row,
+.more-item {
   border: 0;
   background: transparent;
 }
 
-/* 顶部无缝浅灰个人信息区 */
-.mine-top {
-  max-width: 760px;
+/* 顶部暖米白导航 */
+.mine-header {
+  max-width: var(--ui-max-width, 760px);
   margin: 0 auto;
-  background: #f5f5f7;
+  background: var(--ui-bg, #F6F3EC);
 }
 
-.mine-tools-bar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  padding-left: 24rpx;
-  box-sizing: border-box;
-}
-
-.mine-tools {
-  display: inline-flex;
-  align-items: center;
-  gap: 20rpx;
-}
-
-.tool-btn {
-  position: relative;
-  width: 60rpx;
-  height: 60rpx;
-  padding: 0;
+.mine-nav-bar {
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 0 28rpx;
 }
 
-.tool-icon {
-  width: 42rpx;
-  height: 42rpx;
-  display: block;
+.mine-nav-title {
+  color: var(--ui-text, #202B23);
+  font-size: 38rpx;
+  font-weight: 800;
 }
 
-.red-badge {
-  position: absolute;
-  min-width: 30rpx;
-  height: 30rpx;
-  padding: 0 8rpx;
-  border-radius: 999rpx;
-  background: #dc2430;
-  color: #ffffff;
-  font-size: 19rpx;
-  font-weight: 700;
-  line-height: 30rpx;
-  text-align: center;
+/* 主体容器 */
+.mine-body {
+  max-width: var(--ui-max-width, 760px);
+  margin: 0 auto;
+  padding: 12rpx 28rpx 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 22rpx;
+}
+
+.mine-card {
+  background: var(--ui-surface, #FFFFFF);
+  border-radius: 32rpx;
+  border: 1px solid var(--ui-line, #DFE4DC);
   box-sizing: border-box;
 }
 
-.tool-badge {
-  top: 2rpx;
-  right: 0;
-}
-
-.profile-row {
+.notice-bar {
+  padding: 18rpx 24rpx;
   display: flex;
   align-items: center;
-  gap: 20rpx;
-  padding: 10rpx 24rpx 22rpx;
-  box-sizing: border-box;
+  justify-content: space-between;
+  gap: 12rpx;
 }
 
-.avatar-btn {
+.notice-text {
+  color: var(--ui-muted, #505D54);
+  font-size: 28rpx;
+}
+
+.notice-retry {
+  min-height: 44px;
+  padding: 0 12rpx;
+  color: var(--ui-green, #234B36);
+  font-size: 28rpx;
+  font-weight: 700;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* 深松绿会员身份卡（对应 06-我的.png） */
+.identity-card {
+  padding: 28rpx 26rpx;
+  border-radius: 34rpx;
+  background: var(--ui-green, #234B36);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18rpx;
+}
+
+.identity-left {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  gap: 22rpx;
+  text-align: left;
+}
+
+.avatar-ring {
   width: 112rpx;
   height: 112rpx;
-  padding: 0;
   border-radius: 50%;
   overflow: hidden;
-  background: #ffffff;
-  border: 4rpx solid #ffffff;
-  box-shadow: 0 4rpx 12rpx rgba(0, 0, 0, 0.06);
+  background: #FFFFFF;
+  border: 4rpx solid rgba(255, 255, 255, 0.85);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -115,280 +133,200 @@
 .avatar-fallback {
   width: 56rpx;
   height: 56rpx;
-  opacity: 0.45;
+  opacity: 0.5;
 }
 
-.profile-info {
+.identity-copy {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.user-name {
+  color: #FFFFFF;
+  font-size: 40rpx;
+  font-weight: 800;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-status {
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 30rpx;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.identity-cta {
+  flex: none;
+  min-height: 44px;
+  padding: 0 28rpx;
+  border: 0;
+  border-radius: 22rpx;
+  background: var(--ui-gold-soft, #FFF1D6);
+  color: var(--ui-text, #202B23);
+  font-size: 30rpx;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+/* 麦穗金待自提亮码卡（对应 06-我的.png） */
+.pickup-voucher-banner {
+  padding: 26rpx 24rpx;
+  border-radius: 32rpx;
+  background: var(--ui-gold-soft, #FFF1D6);
+  border: 1px solid #EED9AE;
   display: flex;
   flex-direction: column;
   gap: 10rpx;
 }
 
-.name-line {
+.pickup-kicker-row {
   display: flex;
   align-items: center;
-  gap: 12rpx;
-  min-width: 0;
+  gap: 10rpx;
 }
 
-.user-name {
-  color: #1a1a1a;
-  font-size: 36rpx;
+.pickup-kicker-icon {
+  width: 34rpx;
+  height: 34rpx;
+  flex: none;
+}
+
+.pickup-kicker-text {
+  color: var(--ui-gold, #805013);
+  font-size: 30rpx;
   font-weight: 700;
-  line-height: 1.2;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.role-tag {
-  flex: none;
-  padding: 4rpx 14rpx;
-  border-radius: 999rpx;
-  background: #fdecee;
-  color: #d92632;
-  font-size: 20rpx;
-  font-weight: 600;
-  line-height: 1.2;
+.pickup-point-title {
+  color: var(--ui-text, #202B23);
+  font-size: 40rpx;
+  font-weight: 800;
+  line-height: 1.3;
 }
 
-.user-sub {
-  color: #77777e;
-  font-size: 23rpx;
-  line-height: 1.25;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.profile-pill {
-  flex: none;
-  height: 56rpx;
-  padding: 0 22rpx;
-  border-radius: 999rpx;
-  border: 1px solid #dcdce2;
-  background: #ffffff;
-  color: #333333;
-  font-size: 24rpx;
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  gap: 6rpx;
-}
-
-.profile-pill--login {
-  border-color: #dc2430;
-  background: #dc2430;
-  color: #ffffff;
+.pickup-point-hours {
+  color: var(--ui-gold, #805013);
+  font-size: 30rpx;
   font-weight: 600;
 }
 
-/* 通用主体容器与白卡 */
-.mine-body {
-  max-width: 760px;
-  margin: 0 auto;
-  padding: 0 20rpx;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  gap: 20rpx;
-}
-
-.mine-card {
-  background: #ffffff;
+.pickup-code-btn {
+  margin-top: 12rpx;
+  width: 100%;
+  min-height: 52px;
+  border: 0;
   border-radius: 24rpx;
-  box-sizing: border-box;
-  box-shadow: 0 2rpx 10rpx rgba(0, 0, 0, 0.02);
+  background: var(--ui-green, #234B36);
+  color: #FFFFFF;
+  font-size: 34rpx;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.notice-bar {
-  padding: 18rpx 22rpx;
+.pickup-code-btn:active {
+  background: var(--ui-focus, #135F50);
+}
+
+.pickup-unverified-card {
+  padding: 22rpx 24rpx;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12rpx;
+  gap: 14rpx;
 }
 
-.notice-text {
-  color: #666666;
-  font-size: 24rpx;
+.pickup-unverified-text {
+  flex: 1;
+  color: var(--ui-muted, #505D54);
+  font-size: 28rpx;
+  line-height: 1.45;
 }
 
-.notice-retry {
-  padding: 0;
-  color: #dc2430;
-  font-size: 24rpx;
-  font-weight: 600;
+.pickup-unverified-btn {
   flex: none;
-}
-
-/* 黑金会员横条卡 */
-.member-card {
-  position: relative;
-  padding: 24rpx 24rpx;
-  border-radius: 24rpx;
-  background: linear-gradient(135deg, #25262c 0%, #383942 60%, #2a2b32 100%);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16rpx;
-  overflow: hidden;
-  box-shadow: 0 6rpx 18rpx rgba(25, 26, 32, 0.14);
-}
-
-.member-left {
-  display: flex;
-  align-items: center;
-  gap: 18rpx;
-  min-width: 0;
-}
-
-.member-crown {
-  width: 52rpx;
-  height: 46rpx;
-  flex: none;
-}
-
-.member-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 6rpx;
-  min-width: 0;
-}
-
-.member-title {
-  color: #f3d48c;
-  font-size: 31rpx;
-  font-weight: 700;
-  line-height: 1.2;
-}
-
-.member-sub {
-  color: rgba(243, 212, 140, 0.72);
-  font-size: 22rpx;
-  line-height: 1.25;
-}
-
-.member-btn {
-  flex: none;
-  height: 56rpx;
+  min-height: 44px;
   padding: 0 24rpx;
-  border-radius: 999rpx;
-  background: linear-gradient(90deg, #f6dca0 0%, #e5bc69 100%);
-  color: #262115;
-  font-size: 24rpx;
+  border-radius: 20rpx;
+  border: 2rpx solid var(--ui-green, #234B36);
+  background: #FFFFFF;
+  color: var(--ui-green, #234B36);
+  font-size: 28rpx;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
-  gap: 6rpx;
 }
 
-/* 通用卡片标题与箭头 */
+/* 我的订单白卡 */
+.orders-card {
+  padding: 24rpx 24rpx 8rpx;
+}
+
 .card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 24rpx;
+  margin-bottom: 20rpx;
 }
 
 .card-title-row {
   display: inline-flex;
   align-items: center;
-  gap: 10rpx;
+  gap: 12rpx;
 }
 
 .card-title {
-  color: #1a1a1a;
-  font-size: 31rpx;
-  font-weight: 700;
-  line-height: 1.2;
+  color: var(--ui-text, #202B23);
+  font-size: 36rpx;
+  font-weight: 800;
 }
 
 .demo-chip {
-  padding: 3rpx 12rpx;
-  border-radius: 8rpx;
-  background: #f2f2f5;
-  color: #8c8c8c;
-  font-size: 19rpx;
+  padding: 4rpx 14rpx;
+  border-radius: 10rpx;
+  background: var(--ui-bg, #F6F3EC);
+  color: var(--ui-muted, #505D54);
+  font-size: 22rpx;
+  font-weight: 600;
 }
 
 .card-more {
-  padding: 0;
+  min-height: 44px;
+  padding: 0 4rpx 0 12rpx;
   display: inline-flex;
   align-items: center;
-  gap: 6rpx;
-  color: #666666;
-  font-size: 24rpx;
-}
-
-.chevron-gray {
-  width: 10rpx;
-  height: 10rpx;
-  border-top: 2.2rpx solid #8c8c8c;
-  border-right: 2.2rpx solid #8c8c8c;
-  transform: rotate(45deg);
-  flex: none;
-}
-
-.chevron-xs {
-  width: 9rpx;
-  height: 9rpx;
-  border-top: 2.2rpx solid currentColor;
-  border-right: 2.2rpx solid currentColor;
-  transform: rotate(45deg);
-  flex: none;
-}
-
-.chevron-xs--muted {
-  border-top-color: #9e9ea6;
-  border-right-color: #9e9ea6;
-}
-
-.chevron-dark {
-  width: 9rpx;
-  height: 9rpx;
-  border-top: 2.4rpx solid #262115;
-  border-right: 2.4rpx solid #262115;
-  transform: rotate(45deg);
-  flex: none;
-}
-
-.chevron-white {
-  width: 9rpx;
-  height: 9rpx;
-  border-top: 2.4rpx solid #ffffff;
-  border-right: 2.4rpx solid #ffffff;
-  transform: rotate(45deg);
-  flex: none;
-}
-
-.chevron-red {
-  width: 9rpx;
-  height: 9rpx;
-  border-top: 2.4rpx solid #dc2430;
-  border-right: 2.4rpx solid #dc2430;
-  transform: rotate(45deg);
-  flex: none;
-}
-
-/* 我的订单白卡 */
-.orders-card {
-  padding: 24rpx 22rpx 26rpx;
+  gap: 8rpx;
+  color: var(--ui-muted, #505D54);
+  font-size: 30rpx;
+  font-weight: 600;
 }
 
 .order-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 6rpx;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8rpx;
+  padding-bottom: 18rpx;
 }
 
 .order-cell {
-  padding: 4rpx 0;
+  min-height: 54px;
+  padding: 6rpx 0;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 12rpx;
 }
 
@@ -402,212 +340,154 @@
 }
 
 .order-icon {
-  width: 46rpx;
-  height: 46rpx;
+  width: 48rpx;
+  height: 48rpx;
   display: block;
+}
+
+.red-badge {
+  position: absolute;
+  min-width: 34rpx;
+  height: 34rpx;
+  padding: 0 8rpx;
+  border-radius: 999rpx;
+  background: var(--ui-brand, #B92329);
+  color: #FFFFFF;
+  font-size: 20rpx;
+  font-weight: 800;
+  line-height: 34rpx;
+  text-align: center;
+  box-sizing: border-box;
 }
 
 .order-badge {
   top: -8rpx;
-  right: -10rpx;
+  right: -12rpx;
 }
 
 .order-label {
-  color: #333333;
-  font-size: 23rpx;
-  font-weight: 500;
+  color: var(--ui-text, #202B23);
+  font-size: 30rpx;
+  font-weight: 600;
   white-space: nowrap;
 }
 
-/* 账户权益三栏白卡 */
-.benefit-card {
-  padding: 24rpx 10rpx;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  align-items: center;
-}
-
-.benefit-cell {
-  padding: 4rpx 10rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12rpx;
-  text-align: left;
-  min-width: 0;
-}
-
-.benefit-cell--sep {
-  border-left: 1px solid #f0f0f4;
-}
-
-.benefit-icon {
-  width: 44rpx;
-  height: 44rpx;
-  flex: none;
-}
-
-.benefit-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 6rpx;
-  min-width: 0;
-}
-
-.benefit-title {
-  color: #1a1a1a;
-  font-size: 26rpx;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.benefit-sub-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 4rpx;
-}
-
-.benefit-note {
-  color: #8c8c8c;
-  font-size: 21rpx;
-  white-space: nowrap;
-}
-
-/* 关注直播间白卡 */
-.live-card {
-  padding: 22rpx 22rpx;
+/* 退款与售后独立行 + 4 行功能列表 */
+.aftersale-row,
+.menu-row {
+  width: 100%;
+  min-height: 56px;
+  padding: 16rpx 0;
+  border-top: 1px solid var(--ui-line, #DFE4DC);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20rpx;
+  gap: 16rpx;
+  text-align: left;
 }
 
-.live-copy {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10rpx;
+.menu-card {
+  padding: 4rpx 24rpx;
 }
 
-.live-title {
-  color: #1a1a1a;
-  font-size: 31rpx;
-  font-weight: 700;
+.menu-card > .menu-row:first-child {
+  border-top: 0;
 }
 
-.live-sub {
-  color: #8c8c8c;
-  font-size: 23rpx;
-}
-
-.live-btn {
-  margin-top: 8rpx;
-  height: 54rpx;
-  padding: 0 24rpx;
-  border-radius: 999rpx;
-  background: #dc2430;
-  color: #ffffff;
-  font-size: 24rpx;
-  font-weight: 600;
+.list-row-left {
   display: inline-flex;
   align-items: center;
-  gap: 8rpx;
+  gap: 18rpx;
+  min-width: 0;
+  flex: 1;
 }
 
-.play-tri {
-  width: 0;
-  height: 0;
-  border-top: 7rpx solid transparent;
-  border-bottom: 7rpx solid transparent;
-  border-left: 11rpx solid #ffffff;
-}
-
-.live-thumb {
-  position: relative;
-  width: 248rpx;
-  height: 156rpx;
-  border-radius: 18rpx;
-  overflow: hidden;
-  background: #232328;
+.list-row-icon {
+  width: 40rpx;
+  height: 40rpx;
   flex: none;
 }
 
-.cover-fill {
-  display: block;
-  width: 100%;
-  height: 100%;
+.list-row-title {
+  color: var(--ui-text, #202B23);
+  font-size: 34rpx;
+  font-weight: 700;
 }
 
-.live-pill {
-  position: absolute;
-  top: 12rpx;
-  left: 12rpx;
-  z-index: 2;
+.list-row-right {
   display: inline-flex;
   align-items: center;
-  gap: 6rpx;
-  padding: 5rpx 14rpx;
+  gap: 10rpx;
+  flex: none;
+}
+
+.list-row-note {
+  color: var(--ui-muted, #505D54);
+  font-size: 30rpx;
+  font-weight: 500;
+}
+
+.red-pill {
+  padding: 4rpx 14rpx;
   border-radius: 999rpx;
-  background: rgba(24, 24, 28, 0.68);
-  color: #ffffff;
-  font-size: 19rpx;
+  background: var(--ui-brand, #B92329);
+  color: #FFFFFF;
+  font-size: 22rpx;
+  font-weight: 700;
+}
+
+.chevron-gray {
+  width: 14rpx;
+  height: 14rpx;
+  border-top: 3rpx solid var(--ui-muted, #505D54);
+  border-right: 3rpx solid var(--ui-muted, #505D54);
+  transform: rotate(45deg);
+  transition: transform 0.2s ease;
+  flex: none;
+}
+
+.chevron-gray--down {
+  transform: rotate(135deg);
+}
+
+/* 更多服务展开面板 */
+.more-panel {
+  border-top: 1px solid var(--ui-line, #DFE4DC);
+  padding: 8rpx 0 12rpx;
+  display: flex;
+  flex-direction: column;
+}
+
+.more-item {
+  width: 100%;
+  min-height: 48px;
+  padding: 12rpx 8rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  border-bottom: 1px solid #EFF2ED;
+  text-align: left;
+}
+
+.more-item:last-child {
+  border-bottom: 0;
+}
+
+.more-item-title {
+  color: var(--ui-text, #202B23);
+  font-size: 30rpx;
   font-weight: 600;
 }
 
-.live-pill--on {
-  background: #dc2430;
+.more-item-note {
+  color: var(--ui-muted, #505D54);
+  font-size: 28rpx;
 }
 
-.live-dot {
-  width: 9rpx;
-  height: 9rpx;
-  border-radius: 50%;
-  background: #ffffff;
-}
-
-/* 常用服务 2x5 白卡 */
-.services-card {
-  padding: 24rpx 16rpx 26rpx;
-}
-
-.services-title {
-  display: block;
-  padding: 0 8rpx 24rpx;
-}
-
-.service-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  row-gap: 28rpx;
-  column-gap: 4rpx;
-}
-
-.service-cell {
-  padding: 4rpx 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12rpx;
-}
-
-.service-icon {
-  width: 46rpx;
-  height: 46rpx;
-  display: block;
-}
-
-.service-label {
-  color: #333333;
-  font-size: 22rpx;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-/* 我要成为商家 & 助农入口白卡 */
-.merchant-card {
-  padding: 24rpx 22rpx;
+/* 合作商家一键入口卡（仅商家可见） */
+.merchant-portal-card {
+  padding: 24rpx;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -615,170 +495,52 @@
 }
 
 .merchant-left {
-  display: flex;
-  align-items: center;
-  gap: 18rpx;
+  flex: 1;
   min-width: 0;
-}
-
-.merchant-icon {
-  width: 52rpx;
-  height: 52rpx;
-  flex: none;
-}
-
-.merchant-copy {
   display: flex;
   flex-direction: column;
-  gap: 6rpx;
-  min-width: 0;
-}
-
-.merchant-title {
-  color: #1a1a1a;
-  font-size: 29rpx;
-  font-weight: 700;
-}
-
-.merchant-sub {
-  color: #8c8c8c;
-  font-size: 22rpx;
-}
-
-.merchant-btn {
-  flex: none;
-  height: 54rpx;
-  padding: 0 24rpx;
-  border-radius: 999rpx;
-  border: 2rpx solid #dc2430;
-  background: #ffffff;
-  color: #dc2430;
-  font-size: 23rpx;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  gap: 6rpx;
-}
-
-.merchant-portal-card {
-  padding: 24rpx 22rpx;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16rpx;
-}
-
-.merchant-portal-icon-box {
-  width: 68rpx;
-  height: 68rpx;
-  border-radius: 16rpx;
-  background: #ffffff;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-}
-
-.merchant-portal-icon {
-  width: 68rpx;
-  height: 68rpx;
-  display: block;
+  gap: 8rpx;
 }
 
 .merchant-portal-title-row {
   display: flex;
   align-items: center;
   gap: 10rpx;
-  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.merchant-title {
+  color: var(--ui-text, #202B23);
+  font-size: 34rpx;
+  font-weight: 800;
 }
 
 .merchant-portal-tag {
-  flex: none;
-  padding: 2rpx 12rpx;
+  padding: 4rpx 14rpx;
   border-radius: 999rpx;
-  background: #231e18;
-  color: #f3d48c;
-  font-size: 19rpx;
+  background: var(--ui-green-soft, #E8F2E8);
+  color: var(--ui-green, #234B36);
+  font-size: 24rpx;
   font-weight: 700;
+}
+
+.merchant-sub {
+  color: var(--ui-muted, #505D54);
+  font-size: 28rpx;
+  line-height: 1.4;
 }
 
 .merchant-portal-btn {
   flex: none;
-  height: 54rpx;
-  padding: 0 22rpx;
-  border-radius: 999rpx;
-  border: 2rpx solid #dc2430;
-  background: #ffffff;
-  color: #dc2430;
-  font-size: 23rpx;
-  font-weight: 600;
+  min-height: 44px;
+  padding: 0 28rpx;
+  border: 0;
+  border-radius: 22rpx;
+  background: var(--ui-green, #234B36);
+  color: #FFFFFF;
+  font-size: 30rpx;
+  font-weight: 700;
   display: inline-flex;
   align-items: center;
-  gap: 6rpx;
-}
-
-.merchant-portal-btn--active {
-  border-color: transparent;
-  background: linear-gradient(90deg, #e83844 0%, #d92431 100%);
-  color: #ffffff;
-}
-
-.farm-card {
-  padding: 22rpx 24rpx;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14rpx;
-}
-
-.farm-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 10rpx;
-}
-
-.farm-title {
-  color: #1a1a1a;
-  font-size: 28rpx;
-  font-weight: 700;
-}
-
-.farm-tags {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-}
-
-.farm-tag {
-  padding: 4rpx 14rpx;
-  border-radius: 999rpx;
-  background: #f4f4f7;
-  color: #666666;
-  font-size: 20rpx;
-}
-
-@media (max-width: 340px) {
-  .order-label,
-  .service-label {
-    font-size: 20rpx;
-  }
-
-  .benefit-icon {
-    width: 34rpx;
-    height: 34rpx;
-  }
-
-  .benefit-title {
-    font-size: 23rpx;
-  }
-
-  .benefit-note {
-    font-size: 19rpx;
-  }
-
-  .live-thumb {
-    width: 204rpx;
-    height: 136rpx;
-  }
+  justify-content: center;
 }

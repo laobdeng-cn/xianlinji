@@ -1,72 +1,74 @@
 <template>
   <view class="mine-page ui-page ui-tab-page">
-    <!-- 顶部浅灰无缝工具栏 + 个人信息行 -->
-    <view class="mine-top" :style="{ paddingTop: navTop + 'px' }">
-      <view class="mine-tools-bar" :style="{ minHeight: navHeight + 'px', paddingRight: capsuleSpace + 'px' }">
-        <view class="mine-tools">
-          <button
-            class="tool-btn"
-            :aria-label="activityCount ? '消息通知，' + activityCount + '条未读' : '消息通知'"
-            @tap="openActivity"
-          >
-            <image class="tool-icon" src="/static/storefront/icons/mine-bell-dark.png" mode="aspectFit" aria-hidden="true" />
-            <text v-if="activityCount" class="red-badge tool-badge">{{ badgeText(activityCount) }}</text>
-          </button>
-          <button class="tool-btn" aria-label="账户设置" @tap="openSettings">
-            <image class="tool-icon" src="/static/storefront/icons/mine-gear-dark.png" mode="aspectFit" aria-hidden="true" />
-          </button>
-        </view>
-      </view>
-
-      <view class="profile-row">
-        <button class="avatar-btn" aria-label="查看个人资料" @tap="profileAction">
-          <image
-            v-if="profileAvatar || (preview && !session)"
-            class="avatar-img"
-            :src="profileAvatar || art + 'profile-avatar.jpg'"
-            mode="aspectFill"
-            aria-hidden="true"
-          />
-          <image v-else class="avatar-fallback" src="/static/storefront/icons/tab-mine.png" mode="aspectFit" aria-hidden="true" />
-        </button>
-
-        <view class="profile-info" @tap="profileAction">
-          <view class="name-line">
-            <text class="user-name">{{ displayName }}</text>
-            <text v-if="profile || preview" class="role-tag">消费者</text>
-          </view>
-          <text class="user-sub">{{ profileSubtitle }}</text>
-        </view>
-
-        <button class="profile-pill" :class="{ 'profile-pill--login': !session }" @tap="profileAction">
-          <text>{{ session ? '个人资料' : '去登录' }}</text>
-          <view class="chevron-xs" aria-hidden="true" />
-        </button>
+    <!-- 顶部暖米白标题栏（对应 06-我的.png，微信端自动避让胶囊） -->
+    <view class="mine-header" :style="{ paddingTop: navTop + 'px' }">
+      <view class="mine-nav-bar" :style="{ height: navHeight + 'px' }">
+        <text class="mine-nav-title" role="heading">我的</text>
       </view>
     </view>
 
     <view class="mine-body">
       <view v-if="session && profileError" class="mine-card notice-bar">
         <text class="notice-text">{{ profileError }}</text>
-        <button class="notice-retry" @tap="loadProfile">重新加载 ›</button>
+        <button class="notice-retry" @tap="loadProfile">重新加载</button>
       </view>
 
-      <!-- 黑金会员横卡 -->
-      <view class="member-card" @tap="showMembership">
-        <view class="member-left">
-          <image class="member-crown" src="/static/storefront/icons/home-perk-crown.png" mode="aspectFit" aria-hidden="true" />
-          <view class="member-copy">
-            <text class="member-title">{{ memberBannerTitle }}</text>
-            <text class="member-sub">{{ memberBannerSub }}</text>
+      <!-- 深松绿会员身份卡（对应 06-我的.png：头像 + 昵称 + 免费加入状态 + 麦穗金邀亲友按钮） -->
+      <view class="identity-card">
+        <button class="identity-left" aria-label="查看个人资料" @tap="profileAction">
+          <view class="avatar-ring">
+            <image
+              v-if="profileAvatar || (preview && !session)"
+              class="avatar-img"
+              :src="profileAvatar || art + 'profile-avatar.jpg'"
+              mode="aspectFill"
+              aria-hidden="true"
+            />
+            <image v-else class="avatar-fallback" src="/static/storefront/icons/tab-mine.png" mode="aspectFit" aria-hidden="true" />
           </view>
-        </view>
-        <button class="member-btn" @tap.stop="showMembership">
-          <text>{{ memberBannerCta }}</text>
-          <view class="chevron-dark" aria-hidden="true" />
+          <view class="identity-copy">
+            <text class="user-name">{{ displayName }}</text>
+            <text class="user-status">{{ identityStatusText }}</text>
+          </view>
+        </button>
+
+        <button class="identity-cta" @tap="identityCtaAction">
+          {{ identityCtaLabel }}
         </button>
       </view>
 
-      <!-- 我的订单白卡 -->
+      <!-- 麦穗金「待自提 · 订单已付款」一键亮码卡（严格基于已授权真实订单核验，不造假） -->
+      <view v-if="pickupBanner.kind === 'single'" class="pickup-voucher-banner">
+        <view class="pickup-kicker-row">
+          <image class="pickup-kicker-icon" src="/static/storefront/icons/home-srv-store.png" mode="aspectFit" aria-hidden="true" />
+          <text class="pickup-kicker-text">待自提 · 订单已付款</text>
+        </view>
+        <text class="pickup-point-title">{{ pickupBanner.pointName }}</text>
+        <text v-if="pickupBanner.hours" class="pickup-point-hours">取货时间 {{ pickupBanner.hours }}</text>
+        <button class="pickup-code-btn" @tap="openSinglePickupOrder(pickupBanner.orderId)">
+          {{ pickupBanner.ctaLabel }}
+        </button>
+      </view>
+
+      <view v-else-if="pickupBanner.kind === 'multiple'" class="pickup-voucher-banner">
+        <view class="pickup-kicker-row">
+          <image class="pickup-kicker-icon" src="/static/storefront/icons/home-srv-store.png" mode="aspectFit" aria-hidden="true" />
+          <text class="pickup-kicker-text">待自提 · {{ pickupBanner.count }} 笔订单已付款</text>
+        </view>
+        <text class="pickup-point-title">{{ pickupBanner.pointsSummary }}</text>
+        <button class="pickup-code-btn" @tap="openOrders('awaiting_fulfillment')">
+          {{ pickupBanner.ctaLabel }}
+        </button>
+      </view>
+
+      <view v-else-if="pickupBanner.kind === 'unverified'" class="mine-card pickup-unverified-card">
+        <text class="pickup-unverified-text">待自提订单核对中，请进入订单列表查看最新取货码</text>
+        <button class="pickup-unverified-btn" @tap="openOrders('awaiting_fulfillment')">
+          {{ pickupBanner.ctaLabel }}
+        </button>
+      </view>
+
+      <!-- 我的订单白卡：待付款 / 待发货 / 待收货 / 待评价 并排 + 退款与售后独立一行（对应 06-我的.png） -->
       <view class="mine-card orders-card">
         <view class="card-head">
           <view class="card-title-row">
@@ -81,7 +83,7 @@
 
         <view class="order-grid" aria-label="订单状态">
           <button
-            v-for="shortcut in orderShortcuts"
+            v-for="shortcut in primaryOrderShortcuts"
             :key="shortcut.key"
             class="order-cell"
             @tap="openOrders(shortcut.key)"
@@ -93,109 +95,131 @@
             <text class="order-label">{{ shortcut.label }}</text>
           </button>
         </view>
-      </view>
 
-      <!-- 账户权益三栏白卡 -->
-      <view class="mine-card benefit-card" aria-label="账户权益">
-        <button
-          v-for="(benefit, idx) in benefits"
-          :key="benefit.key"
-          class="benefit-cell"
-          :class="{ 'benefit-cell--sep': idx > 0 }"
-          @tap="openBenefit(benefit.key)"
-        >
-          <image class="benefit-icon" :src="'/static/storefront/icons/' + benefit.icon + '.png'" mode="aspectFit" aria-hidden="true" />
-          <view class="benefit-copy">
-            <text class="benefit-title">{{ benefit.label }}</text>
-            <view class="benefit-sub-row">
-              <text class="benefit-note">{{ benefit.note }}</text>
-              <view class="chevron-xs chevron-xs--muted" aria-hidden="true" />
-            </view>
+        <button class="aftersale-row" @tap="openOrders('after_sale')">
+          <view class="list-row-left">
+            <image class="list-row-icon" src="/static/storefront/icons/home-srv-shield.png" mode="aspectFit" aria-hidden="true" />
+            <text class="list-row-title">退款与售后</text>
+          </view>
+          <view class="list-row-right">
+            <text class="list-row-note">查进度</text>
+            <view class="chevron-gray" aria-hidden="true" />
           </view>
         </button>
       </view>
 
-      <!-- 关注直播间白卡 -->
-      <view class="mine-card live-card" @tap="openLive">
-        <view class="live-copy">
-          <text class="live-title">关注直播间</text>
-          <text class="live-sub">走进产地 · 发现当季好物</text>
-          <button class="live-btn" @tap.stop="openLive">
-            <view class="play-tri" aria-hidden="true" />
-            <text>{{ live ? '立即观看' : '查看场次' }}</text>
-            <view class="chevron-white" aria-hidden="true" />
+      <!-- 4 行常用功能白卡：预约自提 / 邀请亲友 / 联系客服 / 更多服务（对应 06-我的.png 长图） -->
+      <view class="mine-card menu-card">
+        <button class="menu-row" @tap="openService('pickup')">
+          <view class="list-row-left">
+            <image class="list-row-icon" src="/static/storefront/icons/mine-srv-pin.png" mode="aspectFit" aria-hidden="true" />
+            <text class="list-row-title">预约自提</text>
+          </view>
+          <view class="list-row-right">
+            <text class="list-row-note">到点付</text>
+            <view class="chevron-gray" aria-hidden="true" />
+          </view>
+        </button>
+
+        <button class="menu-row" @tap="showMembership">
+          <view class="list-row-left">
+            <image class="list-row-icon" src="/static/storefront/icons/mine-ben-coupon.png" mode="aspectFit" aria-hidden="true" />
+            <text class="list-row-title">邀请亲友</text>
+          </view>
+          <view class="list-row-right">
+            <text class="list-row-note">{{ membershipInfo?.status === 'active' ? '享邀友名额' : '免费加入' }}</text>
+            <view class="chevron-gray" aria-hidden="true" />
+          </view>
+        </button>
+
+        <!-- #ifdef MP-WEIXIN -->
+        <button class="menu-row" open-type="contact">
+          <view class="list-row-left">
+            <image class="list-row-icon" src="/static/storefront/icons/mine-srv-headset.png" mode="aspectFit" aria-hidden="true" />
+            <text class="list-row-title">联系客服</text>
+          </view>
+          <view class="list-row-right">
+            <view class="chevron-gray" aria-hidden="true" />
+          </view>
+        </button>
+        <!-- #endif -->
+        <!-- #ifndef MP-WEIXIN -->
+        <button class="menu-row" @tap="openService('contact')">
+          <view class="list-row-left">
+            <image class="list-row-icon" src="/static/storefront/icons/mine-srv-headset.png" mode="aspectFit" aria-hidden="true" />
+            <text class="list-row-title">联系客服</text>
+          </view>
+          <view class="list-row-right">
+            <view class="chevron-gray" aria-hidden="true" />
+          </view>
+        </button>
+        <!-- #endif -->
+
+        <button class="menu-row" :aria-expanded="moreOpen" @tap="moreOpen = !moreOpen">
+          <view class="list-row-left">
+            <image class="list-row-icon" src="/static/storefront/icons/tab-category.png" mode="aspectFit" aria-hidden="true" />
+            <text class="list-row-title">更多服务</text>
+          </view>
+          <view class="list-row-right">
+            <text v-if="activityCount" class="red-pill">{{ badgeText(activityCount) }}条消息</text>
+            <text class="list-row-note">{{ moreOpen ? '收起' : '地址 · 券包 · 设置' }}</text>
+            <view class="chevron-gray" :class="{ 'chevron-gray--down': moreOpen }" aria-hidden="true" />
+          </view>
+        </button>
+
+        <!-- 展开的更多服务（完整保留全部既有能力，同时保持主屏像 06-我的.png 一样干净） -->
+        <view v-if="moreOpen" class="more-panel">
+          <button class="more-item" @tap="openService('addresses')">
+            <text class="more-item-title">收货地址</text>
+            <text class="more-item-note">管理家庭地址 ›</text>
+          </button>
+          <button class="more-item" @tap="openBenefit('coupons')">
+            <text class="more-item-title">优惠券</text>
+            <text class="more-item-note">{{ session && usableCouponCount !== null ? usableCouponCount + ' 张可用 ›' : '查看券包 ›' }}</text>
+          </button>
+          <button class="more-item" @tap="openBenefit('points')">
+            <text class="more-item-title">我的积分</text>
+            <text class="more-item-note">{{ session && pointsBalance !== null ? pointsBalance + ' 积分 ›' : '查看积分 ›' }}</text>
+          </button>
+          <button class="more-item" @tap="openBenefit('wallet')">
+            <text class="more-item-title">钱包与提货卡</text>
+            <text class="more-item-note">查看余额 ›</text>
+          </button>
+          <button class="more-item" @tap="openService('favorites')">
+            <text class="more-item-title">我的收藏</text>
+            <text class="more-item-note">常买商品 ›</text>
+          </button>
+          <button class="more-item" @tap="openActivity">
+            <text class="more-item-title">消息通知</text>
+            <text class="more-item-note">{{ activityCount ? activityCount + ' 条未读 ›' : '查看消息 ›' }}</text>
+          </button>
+          <button class="more-item" @tap="openSettings">
+            <text class="more-item-title">账户与安全设置</text>
+            <text class="more-item-note">管理设置 ›</text>
+          </button>
+          <button v-if="!showMerchantShortcutCard" class="more-item" @tap="openMerchantWorkbench">
+            <text class="more-item-title">合作商家工作台</text>
+            <text class="more-item-note">商家登录 / 入驻 ›</text>
           </button>
         </view>
-        <view class="live-thumb">
-          <ProductCover class="cover-fill" :src="livePhoto" name="农场直播" :emoji-size="48" />
-          <view class="live-pill" :class="{ 'live-pill--on': !!live }">
-            <view v-if="live" class="live-dot" aria-hidden="true" />
-            <text>{{ live ? '直播中' : '直播精选' }}</text>
-          </view>
-        </view>
       </view>
 
-      <!-- 常用服务 2x5 白卡 -->
-      <view class="mine-card services-card">
-        <text class="card-title services-title">常用服务</text>
-        <view class="service-grid" aria-label="常用服务">
-          <template v-for="service in services" :key="service.key">
-            <!-- #ifdef MP-WEIXIN -->
-            <button v-if="service.key === 'contact'" class="service-cell" open-type="contact">
-              <image class="service-icon" :src="'/static/storefront/icons/' + service.icon + '.png'" mode="aspectFit" aria-hidden="true" />
-              <text class="service-label">{{ service.label }}</text>
-            </button>
-            <button v-else class="service-cell" @tap="openService(service.key)">
-              <image class="service-icon" :src="'/static/storefront/icons/' + service.icon + '.png'" mode="aspectFit" aria-hidden="true" />
-              <text class="service-label">{{ service.label }}</text>
-            </button>
-            <!-- #endif -->
-            <!-- #ifndef MP-WEIXIN -->
-            <button class="service-cell" @tap="openService(service.key)">
-              <image class="service-icon" :src="'/static/storefront/icons/' + service.icon + '.png'" mode="aspectFit" aria-hidden="true" />
-              <text class="service-label">{{ service.label }}</text>
-            </button>
-            <!-- #endif -->
-          </template>
-        </view>
-      </view>
-
-      <!-- 合作商家工作台入口（与小程序白卡 + 朱红体系保持一致） -->
-      <view class="mine-card merchant-portal-card" @tap="openMerchantWorkbench">
+      <!-- 仅对已绑定/已登录商家或员工展示一键工作台入口，不打扰普通 40–70 岁买菜用户 -->
+      <view v-if="showMerchantShortcutCard" class="mine-card merchant-portal-card" @tap="openMerchantWorkbench">
         <view class="merchant-left">
-          <view class="merchant-portal-icon-box" aria-hidden="true">
-            <image class="merchant-portal-icon" src="/static/storefront/merchant/workbench-icon.jpg" mode="aspectFit" />
+          <view class="merchant-portal-title-row">
+            <text class="merchant-title">{{ merchantPortalTitle }}</text>
+            <text v-if="merchantPortalLinked" class="merchant-portal-tag">{{ merchantPortalRoleLabel }}</text>
           </view>
-          <view class="merchant-copy">
-            <view class="merchant-portal-title-row">
-              <text class="merchant-title">{{ merchantPortalTitle }}</text>
-              <text v-if="merchantPortalLinked" class="merchant-portal-tag">{{ merchantPortalRoleLabel }}</text>
-            </view>
-            <text class="merchant-sub">{{ merchantPortalSub }}</text>
-          </view>
+          <text class="merchant-sub">{{ merchantPortalSub }}</text>
         </view>
         <button
           class="merchant-portal-btn"
-          :class="{ 'merchant-portal-btn--active': merchantPortalReady }"
           :disabled="merchantEntering"
           @tap.stop="openMerchantWorkbench"
         >
-          <text>{{ merchantEntering ? '进入中…' : merchantPortalCta }}</text>
-          <view :class="merchantPortalReady ? 'chevron-white' : 'chevron-red'" aria-hidden="true" />
+          {{ merchantEntering ? '进入中…' : merchantPortalCta }}
         </button>
-      </view>
-
-      <!-- 助农好物底部入口 -->
-      <view class="mine-card farm-card" @tap="openFarms">
-        <view class="farm-copy">
-          <text class="farm-title">乡村好物 · 助农惠农</text>
-          <view class="farm-tags">
-            <text class="farm-tag">产地直供</text>
-            <text class="farm-tag">新鲜直达</text>
-            <text class="farm-tag">本地农场</text>
-          </view>
-        </view>
-        <view class="chevron-gray" aria-hidden="true" />
       </view>
     </view>
 
@@ -207,13 +231,19 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import BottomNav from '@/components/BottomNav.vue'
-import ProductCover from '@/components/ProductCover.vue'
-import { fetchStore } from '@/services/api'
 import { caseUrl } from '@/services/after-sale-ui'
 import { cartCount } from '@/services/cart'
-import { downloadConsumerPhoto, fetchMe, fetchOrderCounts, isLoggedIn, token, type ConsumerProfile } from '@/services/consumer'
+import {
+  downloadConsumerPhoto,
+  fetchMe,
+  fetchOrderCounts,
+  fetchOrders,
+  isLoggedIn,
+  token,
+  type ConsumerOrder,
+  type ConsumerProfile,
+} from '@/services/consumer'
 import { couponWalletUrl } from '@/services/coupons-ui'
-import { fetchLiveSessions, type LiveSession } from '@/services/live'
 import { fetchMembership, fetchPoints } from '@/services/membership'
 import {
   enterLinkedMerchantPortal,
@@ -222,17 +252,16 @@ import {
   merchantRoleLabel,
   type MerchantPortalStatus,
 } from '@/services/merchant'
+import { resolveMinePickupBanner } from '@/services/mine-pickup-helpers'
 import { demoInboxEnabled, demoMessages, fetchInbox, readMessageIds } from '@/services/notifications'
 import type { OrderFilter } from '@/services/order-list'
 import { demoOrderGroups, orderPreviewEnabled } from '@/services/order-list-demo'
 import { fetchCouponWallet } from '@/services/platform-coupons'
 import { securityHome } from '@/services/security-preview'
 import { readPreferences } from '@/services/settings'
-import { marketHero, storefrontCover } from '@/services/storefront-media'
 
 const navTop = ref(0)
 const navHeight = ref(44)
-const capsuleSpace = ref(16)
 // #ifdef MP-WEIXIN
 function measureHeader() {
   const info = typeof uni.getWindowInfo === 'function' ? uni.getWindowInfo() : uni.getSystemInfoSync()
@@ -240,7 +269,6 @@ function measureHeader() {
   navTop.value = info.statusBarHeight || 0
   const valid = capsule.width > 0 && capsule.top >= navTop.value
   navHeight.value = valid ? Math.max(44, capsule.height + 2 * (capsule.top - navTop.value)) : 44
-  capsuleSpace.value = valid ? Math.max(16, info.windowWidth - capsule.left + 12) : 16
 }
 measureHeader()
 onMounted(() => uni.onWindowResize?.(measureHeader))
@@ -249,22 +277,27 @@ onUnmounted(() => uni.offWindowResize?.(measureHeader))
 
 const art = '/static/storefront/mine/'
 const preview = import.meta.env.VITE_STOREFRONT_PREVIEW === '1'
-const orderShortcuts = [
+const primaryOrderShortcuts = [
   { key: 'pending_payment', label: '待付款', icon: 'mine-ord-pay' },
   { key: 'awaiting_fulfillment', label: '待发货', icon: 'mine-ord-ship' },
   { key: 'shipped', label: '待收货', icon: 'mine-ord-recv' },
   { key: 'review', label: '待评价', icon: 'mine-ord-rate' },
-  { key: 'after_sale', label: '退款/售后', icon: 'mine-ord-refund' },
 ] as const
+
 const membershipInfo = ref<Awaited<ReturnType<typeof fetchMembership>> | null>(null)
 const usableCouponCount = ref<number | null>(null)
 const pointsBalance = ref<number | null>(null)
 const merchantPortal = ref<MerchantPortalStatus | null>(null)
 const merchantSessionReady = ref(false)
 const merchantEntering = ref(false)
+const moreOpen = ref(false)
+
+const recentOrders = ref<ConsumerOrder[]>([])
+const ordersFetchFailed = ref(false)
 
 const merchantPortalLinked = computed(() => Boolean(merchantPortal.value?.linked && merchantPortal.value?.can_enter))
 const merchantPortalReady = computed(() => merchantSessionReady.value || merchantPortalLinked.value)
+const showMerchantShortcutCard = computed(() => merchantPortalReady.value || Boolean(merchantPortal.value?.linked))
 const merchantPortalRoleLabel = computed(() => merchantRoleLabel(merchantPortal.value?.role))
 const merchantPortalTitle = computed(() => {
   if (merchantPortal.value?.linked && merchantPortal.value?.business_name) {
@@ -274,71 +307,18 @@ const merchantPortalTitle = computed(() => {
 })
 const merchantPortalSub = computed(() => {
   if (merchantPortal.value?.linked) {
-    if (merchantPortal.value.can_enter) {
-      return '已绑定商家身份 · 手机随时改价、补库存与核销自提'
-    }
+    if (merchantPortal.value.can_enter) return '手机改价、补库存、直播控场与核销自提'
     return merchantPortal.value.qualification_status === 'pending'
       ? '商家资质审核中，通过后即可进入工作台'
       : '商家账号当前暂不可用，请联系平台'
   }
-  if (merchantSessionReady.value) {
-    return '已登录商家工作台 · 点击快速切换进入'
-  }
-  return '合作农户专属 · 手机改价补库与核销'
+  return '已登录商家工作台 · 点击进入'
 })
 const merchantPortalCta = computed(() => {
   if (merchantPortalReady.value) return '进入工作台'
   if (merchantPortal.value?.linked && !merchantPortal.value.can_enter) return '查看状态'
   return '商家登录'
 })
-
-const benefits = computed(() => [
-  { key: 'wallet' as const, label: '会员储值', icon: 'mine-ben-wallet', note: '充赠通用' },
-  {
-    key: 'coupons' as const,
-    label: '优惠券',
-    icon: 'mine-ben-coupon',
-    note: session.value && usableCouponCount.value !== null ? `${usableCouponCount.value} 张可用` : '查看券包',
-  },
-  {
-    key: 'points' as const,
-    label: '我的积分',
-    icon: 'mine-ben-coins',
-    note: session.value && pointsBalance.value !== null ? `${pointsBalance.value} 积分` : '查看积分',
-  },
-])
-
-const memberBannerTitle = computed(() =>
-  membershipInfo.value?.status === 'active' ? '自戎贡耕私域会员 · 生效中' : '自戎贡耕会员',
-)
-const memberBannerSub = computed(() => {
-  const m = membershipInfo.value
-  if (m?.status === 'active') {
-    const exp = m.expires_at ? m.expires_at.slice(0, 10) : ''
-    return exp ? `有效期至 ${exp} · 享邀请名额` : '受邀权益已生效 · 享邀请名额'
-  }
-  if (session.value) return '凭邀请码立即开通 · 赠积分与无门槛礼券'
-  return '会员推荐邀请制 · 会员权益与积分记录'
-})
-const memberBannerCta = computed(() => {
-  if (membershipInfo.value?.status === 'active') return '我的邀请函'
-  return session.value ? '去开通' : '了解会员'
-})
-const services = [
-  { key: 'pickup', label: '定点自提', icon: 'mine-srv-pin' },
-  { key: 'group', label: '单位集采', icon: 'mine-srv-promo' },
-  { key: 'subs', label: '周期购', icon: 'mine-srv-clock' },
-  { key: 'card', label: '提货卡', icon: 'mine-srv-invoice' },
-  { key: 'referral', label: '老带新榜', icon: 'mine-srv-follow' },
-  { key: 'addresses', label: '收货地址', icon: 'mine-srv-pin' },
-  { key: 'favorites', label: '我的收藏', icon: 'mine-srv-heart' },
-  { key: 'contact', label: '联系客服', icon: 'mine-srv-headset' },
-  { key: 'security', label: '账号与安全', icon: 'mine-srv-shield' },
-  { key: 'help', label: '帮助中心', icon: 'mine-srv-help' },
-] as const
-
-type Benefit = 'wallet' | 'coupons' | 'points'
-type Service = typeof services[number]['key']
 
 const session = ref(false)
 const profile = ref<ConsumerProfile | null>(null)
@@ -348,21 +328,28 @@ const serverUnread = ref(0)
 const accountOrderCounts = ref<Awaited<ReturnType<typeof fetchOrderCounts>>>()
 const showOrderBadges = ref(true)
 const cartItems = ref(0)
-const live = ref<LiveSession>()
-const liveCover = ref('')
-let liveVersion = 0
 let requestVersion = 0
 
-const displayName = computed(() => session.value ? profile.value?.nickname || '自戎贡耕用户' : '登录自戎贡耕')
-const profileSubtitle = computed(() => {
-  if (session.value) {
-    if (profile.value) return '自戎贡耕消费者账号 · 已登录'
-    if (profileError.value) return '自戎贡耕消费者账号 · 待同步'
-    return '自戎贡耕消费者账号 · 同步中'
-  }
-  return '登录后查看订单和收货地址'
+const displayName = computed(() => session.value ? profile.value?.nickname || '自戎贡耕会员' : '点击登录')
+const identityStatusText = computed(() => {
+  if (!session.value) return '免费邀请制 · 登录后查订单与自提码'
+  if (membershipInfo.value?.status === 'active') return '已免费加入'
+  if (membershipInfo.value?.status === 'suspended') return '会员资格已暂停'
+  return '凭邀请码免费加入'
 })
-const livePhoto = computed(() => preview ? '/static/storefront/home/strawberry-live.jpg' : liveCover.value || marketHero)
+const identityCtaLabel = computed(() => {
+  if (!session.value) return '去登录'
+  if (membershipInfo.value?.status === 'active') return '邀亲友'
+  return '填邀请码'
+})
+
+const pickupBanner = computed(() => resolveMinePickupBanner({
+  loggedIn: session.value,
+  orders: recentOrders.value,
+  fetchFailed: ordersFetchFailed.value,
+  hasPotentialOrdersHint: Boolean((accountOrderCounts.value?.shipped ?? 0) > 0),
+}))
+
 const showDemoOrders = computed(() => orderPreviewEnabled && !session.value)
 const orderCounts = computed<Partial<Record<OrderFilter, number>>>(() => {
   if (!showOrderBadges.value) return {}
@@ -390,6 +377,8 @@ function resetAccount() {
   usableCouponCount.value = null
   pointsBalance.value = null
   merchantPortal.value = null
+  recentOrders.value = []
+  ordersFetchFailed.value = false
 }
 
 async function loadProfile() {
@@ -414,13 +403,14 @@ async function loadProfile() {
     return
   }
 
-  const [inbox, counts, memRes, ptsRes, walletRes, portalRes] = await Promise.allSettled([
+  const [inbox, counts, memRes, ptsRes, walletRes, portalRes, ordersRes] = await Promise.allSettled([
     fetchInbox('all', true, 0, 1),
     fetchOrderCounts(),
     fetchMembership(),
     fetchPoints(0),
     fetchCouponWallet(),
     fetchMerchantPortalStatus(),
+    fetchOrders(20, 0),
   ])
   if (version !== requestVersion || access !== token()) return
   if (!isLoggedIn()) {
@@ -436,21 +426,14 @@ async function loadProfile() {
     const nowMs = Date.now()
     usableCouponCount.value = walletRes.value.filter(c => c.status === 'available' && (!c.ends_at || Date.parse(c.ends_at) > nowMs)).length
   }
-  if (portalRes.status === 'fulfilled') {
-    merchantPortal.value = portalRes.value
+  if (portalRes.status === 'fulfilled') merchantPortal.value = portalRes.value
+  if (ordersRes.status === 'fulfilled') {
+    recentOrders.value = ordersRes.value.items
+    ordersFetchFailed.value = false
+  } else {
+    recentOrders.value = []
+    ordersFetchFailed.value = true
   }
-}
-
-async function loadLive() {
-  const version = ++liveVersion
-  const { items } = await fetchLiveSessions()
-  if (version !== liveVersion) return
-  const next = items.find(item => item.status === 'live')
-  if (next?.id !== live.value?.id) liveCover.value = ''
-  live.value = next
-  if (!next || preview || liveCover.value) return
-  const store = await fetchStore(next.store_id)
-  if (version === liveVersion) liveCover.value = storefrontCover(store)
 }
 
 function login() { uni.navigateTo({ url: '/pages/auth/login' }) }
@@ -462,38 +445,34 @@ function openOrders(filter: OrderFilter) {
   if (filter === 'after_sale') return uni.navigateTo({ url: caseUrl() })
   uni.navigateTo({ url: '/pages/orders/index?filter=' + encodeURIComponent(filter) })
 }
+function openSinglePickupOrder(orderId: string) {
+  uni.navigateTo({ url: '/pages/orders/detail?id=' + encodeURIComponent(orderId) })
+}
 function openActivity() { uni.navigateTo({ url: '/pages/mine/notifications' }) }
-function notice(title: string, content: string) { uni.showModal({ title, content, showCancel: false }) }
 function profileAction() {
   if (!isLoggedIn()) return login()
   uni.navigateTo({ url: '/pages/mine/profile' })
 }
+function identityCtaAction() {
+  if (!session.value) return login()
+  return showMembership()
+}
 function openSettings() { uni.navigateTo({ url: '/pages/mine/settings' }) }
 function showMembership() { return uni.navigateTo({ url: '/pages/mine/membership' }) }
-function openBenefit(key: Benefit) {
+function openBenefit(key: 'wallet' | 'coupons' | 'points') {
   if (key === 'wallet') return goProtected('/pages/club/wallet?tab=wallet')
   if (key === 'coupons') return uni.navigateTo({ url: couponWalletUrl })
   return goProtected('/pages/mine/membership?focus=points')
 }
-function openLive() {
-  const url = live.value ? '/pages/live/detail?id=' + encodeURIComponent(live.value.id) : '/pages/live/index'
-  uni.navigateTo({ url })
-}
-function openService(key: Service) {
+function openService(key: 'pickup' | 'addresses' | 'favorites' | 'contact' | 'security') {
   switch (key) {
     case 'pickup': return uni.navigateTo({ url: '/pages/club/local?tab=pickup' })
-    case 'group': return uni.navigateTo({ url: '/pages/club/local?tab=group' })
-    case 'referral': return uni.navigateTo({ url: '/pages/club/local?tab=referral' })
-    case 'subs': return uni.navigateTo({ url: '/pages/club/wallet?tab=subs' })
-    case 'card': return uni.navigateTo({ url: '/pages/club/wallet?tab=card' })
     case 'addresses': return goProtected('/pages/address/index')
     case 'security': return uni.navigateTo({ url: securityHome })
     case 'contact': return uni.navigateTo({ url: '/pages/support/help' })
     case 'favorites': return uni.navigateTo({ url: '/pages/mine/favorites' })
-    case 'help': return uni.navigateTo({ url: '/pages/support/help' })
   }
 }
-function openFarms() { uni.navigateTo({ url: '/pages/nearby/index' }) }
 
 async function openMerchantWorkbench() {
   if (merchantEntering.value) return
@@ -523,7 +502,6 @@ onShow(() => {
   showOrderBadges.value = readPreferences().orderBadges
   merchantSessionReady.value = hasMerchantSession()
   void loadProfile()
-  void loadLive().catch(() => {})
 })
 </script>
 

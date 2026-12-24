@@ -517,11 +517,11 @@ watch(
   width: min(100%, 360px);
   max-height: 92vh;
   overflow-y: auto;
-  background: #1c1714;
-  border: 1px solid rgba(232, 195, 130, 0.36);
+  background: var(--ui-video, #10291F);
+  border: 1px solid rgba(255, 241, 214, 0.36);
   border-radius: 20px;
-  padding: 14px 14px 16px;
-  color: #fff8ed;
+  padding: 16px 16px 18px;
+  color: #FFFFFF;
   box-sizing: border-box;
 }
 .poster-head {
@@ -531,21 +531,21 @@ watch(
   margin-bottom: 10px;
 }
 .poster-head-title {
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 700;
-  color: #f5d8a2;
+  color: #FFF1D6;
 }
 .poster-close {
   margin: 0;
-  width: 30px;
-  height: 30px;
-  line-height: 28px;
+  width: 44px;
+  height: 44px;
+  line-height: 42px;
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff8ed;
-  font-size: 20px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #FFFFFF;
+  font-size: 24px;
 }
 .poster-close::after,
 .poster-btn::after {
@@ -607,37 +607,37 @@ watch(
   border: 0;
 }
 .poster-retry-btn {
-  height: 38px;
-  line-height: 38px;
-  background: linear-gradient(135deg, #f3d499 0%, #dfb062 100%);
-  color: #211810;
+  min-height: 44px;
+  line-height: 44px;
+  background: var(--ui-gold-soft, #FFF1D6);
+  color: var(--ui-text, #202B23);
 }
 .poster-copy-code-btn {
-  height: 38px;
-  line-height: 38px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(232, 195, 130, 0.42);
-  color: #f5d8a2;
+  min-height: 44px;
+  line-height: 42px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 241, 214, 0.45);
+  color: #FFF1D6;
 }
 .poster-code-fallback {
   margin-top: 8px;
   width: 100%;
-  height: 34px;
-  line-height: 34px;
+  min-height: 44px;
+  line-height: 44px;
   background: transparent;
-  color: rgba(245, 216, 162, 0.85);
-  font-size: 12px;
+  color: #FFF1D6;
+  font-size: 14px;
 }
 .poster-wxacode-retry {
   margin: 0 0 10px;
   width: 100%;
-  height: 36px;
-  line-height: 36px;
-  border-radius: 10px;
-  background: rgba(232, 195, 130, 0.14);
-  border: 1px solid rgba(232, 195, 130, 0.45);
-  color: #f8dfa8;
-  font-size: 12px;
+  min-height: 44px;
+  line-height: 44px;
+  border-radius: 12px;
+  background: rgba(255, 241, 214, 0.16);
+  border: 1px solid rgba(255, 241, 214, 0.45);
+  color: #FFF1D6;
+  font-size: 14px;
   font-weight: 700;
 }
 .poster-wxacode-retry::after {

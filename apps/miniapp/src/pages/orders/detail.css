@@ -1,8 +1,8 @@
 .detail-page {
   --det-inset: max(14px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
   min-height: 100vh;
-  background: #f5f5f7;
-  color: #1a1a1a;
+  background: var(--ui-bg, #F6F3EC);
+  color: var(--ui-text, #202B23);
   box-sizing: border-box;
 }
 
@@ -10,7 +10,7 @@
   position: sticky;
   top: 0;
   z-index: 20;
-  background: #f5f5f7;
+  background: var(--ui-bg, #F6F3EC);
 }
 
 .det-nav-bar {
@@ -87,10 +87,11 @@
 
 .surface-card {
   width: 100%;
-  padding: 15px 16px;
+  padding: 16px 16px;
   border-radius: 16px;
-  background: #ffffff;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.025);
+  border: 1px solid var(--ui-line, #DFE4DC);
+  background: var(--ui-surface, #FFFFFF);
+  box-shadow: none;
   box-sizing: border-box;
 }
 
@@ -916,39 +917,39 @@
   align-items: center;
   justify-content: center;
   margin: 0;
-  height: 38px;
-  min-width: 90px;
+  min-height: 44px;
+  min-width: 96px;
   padding: 0 18px;
-  border-radius: 999px;
-  border: 1px solid #d5d6da;
-  background: #ffffff;
-  color: #333333;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1;
+  border-radius: 14px;
+  border: 1.5px solid var(--ui-green, #234B36);
+  background: #FFFFFF;
+  color: var(--ui-green, #234B36);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
   white-space: nowrap;
   box-sizing: border-box;
 }
 
 .detail-button.sm {
-  height: 30px;
-  min-width: 74px;
-  padding: 0 13px;
-  font-size: 12.5px;
+  min-height: 40px;
+  min-width: 80px;
+  padding: 0 14px;
+  font-size: 14px;
 }
 
 .detail-button.solid {
   border-color: transparent;
-  background: linear-gradient(90deg, #e83844 0%, #d92431 100%);
-  color: #ffffff;
+  background: var(--ui-brand, #B92329);
+  color: #FFFFFF;
   font-weight: 700;
 }
 
 .detail-button.soft {
-  border-color: #e56870;
-  background: #fff4f5;
-  color: #dc2430;
-  font-weight: 600;
+  border-color: var(--ui-brand, #B92329);
+  background: var(--ui-brand-soft, #FFF0EC);
+  color: var(--ui-brand, #B92329);
+  font-weight: 700;
 }
 
 .detail-button[disabled] {
@@ -1028,14 +1029,14 @@
 .pickup-voucher-card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  border: 1px solid rgba(21, 128, 61, 0.24);
-  background: linear-gradient(180deg, #f0fdf4 0%, #ffffff 48%);
+  gap: 12px;
+  border: 1.5px solid #EED9AE;
+  background: linear-gradient(180deg, #FFF1D6 0%, #FFFFFF 46%);
 }
 .pickup-voucher-head {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 .pickup-voucher-title-row {
   display: flex;
@@ -1044,10 +1045,10 @@
   gap: 8px;
 }
 .pickup-voucher-tag {
-  padding: 2px 8px;
+  padding: 3px 10px;
   border-radius: 999px;
-  background: #15803d;
-  color: #ffffff;
+  background: var(--ui-green, #234B36);
+  color: #FFFFFF;
   font-size: 11px;
   font-weight: 700;
 }

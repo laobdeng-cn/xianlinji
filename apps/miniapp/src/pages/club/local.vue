@@ -992,14 +992,14 @@ onShow(() => {
 <style scoped>
 .local-page {
   min-height: 100vh;
-  background: #f5f5f7;
-  color: #1c1917;
+  background: var(--ui-bg, #F6F3EC);
+  color: var(--ui-text, #202B23);
   padding-bottom: calc(36px + env(safe-area-inset-bottom, 0px));
   box-sizing: border-box;
 }
 .local-nav {
-  background: #1c1714;
-  color: #fff8ed;
+  background: var(--ui-green, #234B36);
+  color: #FFFFFF;
 }
 .local-nav-bar {
   display: flex;
@@ -1008,11 +1008,11 @@ onShow(() => {
   padding: 0 12px;
 }
 .nav-back {
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   border: 0;
   background: transparent;
-  color: #fff8ed;
+  color: #FFFFFF;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1020,38 +1020,38 @@ onShow(() => {
   padding: 0;
 }
 .nav-back::after { border: 0; }
-.nav-back-arrow { font-size: 26px; line-height: 1; }
-.nav-title { font-size: 16px; font-weight: 700; color: #fff8ed; }
-.nav-spacer { width: 36px; }
+.nav-back-arrow { font-size: 28px; line-height: 1; }
+.nav-title { font-size: 18px; font-weight: 700; color: #FFFFFF; }
+.nav-spacer { width: 44px; }
 
 .local-hero {
-  background: linear-gradient(155deg, #27221c 0%, #171411 100%);
+  background: linear-gradient(155deg, #234B36 0%, #10291F 100%);
   padding: 12px 16px 18px;
-  color: #fff8ed;
+  color: #FFFFFF;
 }
 .hero-kicker {
   display: inline-block;
-  padding: 3px 10px;
+  padding: 4px 12px;
   border-radius: 999px;
-  background: rgba(243, 212, 140, 0.16);
-  border: 1px solid rgba(243, 212, 140, 0.36);
-  font-size: 11px;
-  font-weight: 600;
-  color: #f3d48c;
+  background: rgba(255, 241, 214, 0.18);
+  border: 1px solid rgba(255, 241, 214, 0.4);
+  font-size: 13px;
+  font-weight: 700;
+  color: #FFF1D6;
 }
 .hero-title {
   display: block;
   margin-top: 8px;
-  font-size: 19px;
+  font-size: 21px;
   font-weight: 800;
-  color: #fff8ed;
+  color: #FFFFFF;
 }
 .hero-sub {
   display: block;
   margin-top: 4px;
-  font-size: 12px;
-  line-height: 1.45;
-  color: rgba(255, 248, 237, 0.78);
+  font-size: 14px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.86);
 }
 .tab-bar {
   display: grid;
@@ -1060,22 +1060,24 @@ onShow(() => {
   margin-top: 14px;
 }
 .tab-btn {
-  height: 36px;
-  border-radius: 999px;
-  border: 1px solid rgba(243, 212, 140, 0.28);
-  background: rgba(255, 255, 255, 0.08);
-  color: #f5e6c8;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 34px;
+  min-height: 44px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 241, 214, 0.32);
+  background: rgba(255, 255, 255, 0.1);
+  color: #FFFFFF;
+  font-size: 15px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: 0;
   margin: 0;
 }
 .tab-btn::after { border: 0; }
 .tab-btn.active {
-  background: linear-gradient(135deg, #f3d48c 0%, #e0b564 100%);
-  color: #211810;
-  border-color: #f3d48c;
+  background: var(--ui-gold-soft, #FFF1D6);
+  color: var(--ui-text, #202B23);
+  border-color: var(--ui-gold-soft, #FFF1D6);
   font-weight: 800;
 }
 

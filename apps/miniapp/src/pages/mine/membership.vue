@@ -136,21 +136,24 @@
           <view class="card-head">
             <text class="card-title">我的专属邀请函</text>
             <view class="quota-pill">
-              <text>剩余名额 {{ inviteInfo.remaining_invites }} / {{ inviteInfo.invite_quota }}</text>
+              <text>{{ inviteInfo.remaining_invites > 0 ? `剩余名额 ${inviteInfo.remaining_invites} / ${inviteInfo.invite_quota}` : '本期名额已用完' }}</text>
             </view>
           </view>
-          <text class="invite-desc">
-            限额邀请好友加入自戎贡耕：好友校验通过立即开通，好友得 {{ inviteInfo.reward_points }} 积分<template v-if="inviteInfo.welcome_coupon"> + {{ couponGiftLabel(inviteInfo.welcome_coupon) }}</template>，您获 {{ inviteInfo.inviter_reward_points }} 积分<template v-if="inviteInfo.inviter_coupon"> + {{ couponGiftLabel(inviteInfo.inviter_coupon) }}</template>。
+          <text v-if="inviteInfo.remaining_invites <= 0" class="invite-desc">
+            您的本期免费邀请名额已全部用完，已成功邀请的好友权益不受影响。
+          </text>
+          <text v-else class="invite-desc">
+            免费邀请亲友加入自戎贡耕：亲友校验通过立即加入，亲友得 {{ inviteInfo.reward_points }} 积分<template v-if="inviteInfo.welcome_coupon"> + {{ couponGiftLabel(inviteInfo.welcome_coupon) }}</template>，您获 {{ inviteInfo.inviter_reward_points }} 积分<template v-if="inviteInfo.inviter_coupon"> + {{ couponGiftLabel(inviteInfo.inviter_coupon) }}</template>。
           </text>
           <view class="invite-code-box">
             <text class="invite-code-val">{{ inviteInfo.my_invite_code }}</text>
-            <text class="invite-code-tag">一码直通</text>
+            <text class="invite-code-tag">免费邀请码</text>
           </view>
           <view class="invite-actions">
             <button class="mem-outline invite-btn" @tap="copyMyInviteCode">复制邀请码</button>
-            <button class="mem-outline invite-btn" @tap="copyMyInviteLink">复制链接</button>
+            <button class="mem-outline invite-btn" @tap="copyMyInviteLink">复制邀请链接</button>
           </view>
-          <button class="poster-launch-btn" @tap="posterOpen = true">生成黑金专属邀请海报</button>
+          <button class="poster-launch-btn" @tap="posterOpen = true">做邀请海报</button>
           <view class="club-quick-links">
             <button class="gift-history-link" @tap="openMyGifts">我的赠礼 ›</button>
             <button class="gift-history-link" @tap="openClubWallet('wallet')">会员储值 ›</button>
