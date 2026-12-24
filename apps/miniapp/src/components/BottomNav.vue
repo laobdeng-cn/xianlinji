@@ -31,8 +31,8 @@ const props = withDefaults(defineProps<{ current: string; homeStyle?: boolean; f
 const tabs = [
   { key: 'home', label: '首页', url: '/pages/index/index' },
   { key: 'category', label: '分类', url: '/pages/category/index' },
-  { key: 'live', label: '直播', url: '/pages/live/index' },
-  { key: 'cart', label: '购物车', url: '/pages/cart/index' },
+  { key: 'live', label: '看直播', url: '/pages/live/index' },
+  { key: 'cart', label: '菜篮子', url: '/pages/cart/index' },
   { key: 'mine', label: '我的', url: '/pages/mine/index' },
 ] as const
 
@@ -74,41 +74,43 @@ function go(url: string, key: string) {
   z-index: 20;
   box-sizing: border-box;
   max-width: var(--ui-max-width, 760px);
-  height: calc(var(--ui-nav-height, 56px) + env(safe-area-inset-bottom, 0px));
+  height: calc(var(--ui-nav-height, 60px) + env(safe-area-inset-bottom, 0px));
   margin: 0 auto;
   display: flex;
   align-items: stretch;
   justify-content: space-around;
   background: #ffffff;
-  border-top: 1px solid #ececf0;
-  padding: 0 8px env(safe-area-inset-bottom, 0px);
+  border-top: 1px solid #e7e1d6;
+  box-shadow: 0 -2px 10px rgba(28, 25, 23, 0.04);
+  padding: 2px 6px env(safe-area-inset-bottom, 0px);
 }
 .bottom-nav-item {
   flex: 1;
   min-width: 0;
-  min-height: var(--ui-tap, 44px);
+  min-height: var(--ui-tap, 48px);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  color: #3f3f46;
-  font-size: 11px;
-  font-weight: 500;
+  gap: 3px;
+  color: #44403c;
+  font-size: 12px;
+  font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
 }
 .bottom-nav-item:active { opacity: 0.72; }
-.bottom-nav-item.chosen { color: #dc2430; font-weight: 600; }
+.bottom-nav-item.chosen { color: #c8232c; font-weight: 700; }
+.bottom-nav-item.live-nav:not(.chosen) { color: #234b36; }
 .nav-icon-wrap {
   position: relative;
-  width: 38px;
-  height: 26px;
+  width: 40px;
+  height: 28px;
   display: flex;
   align-items: center;
   justify-content: center;
 }
-.nav-svg { width: 24px; height: 24px; display: block; }
+.nav-svg { width: 26px; height: 26px; display: block; }
 @keyframes badgePop {
   0% { transform: scale(1); }
   45% { transform: scale(1.28); }

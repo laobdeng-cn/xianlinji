@@ -10,18 +10,21 @@ onLaunch((options) => {
 </script>
 <style>
 page {
-  --ui-bg: #f5f5f7;
+  --ui-bg: #f6f3ec;
   --ui-surface: #ffffff;
-  --ui-text: #18181b;
-  --ui-muted: #6b7280;
-  --ui-line: #ececf0;
-  --ui-brand: #dc2430;
-  --ui-brand-soft: #fff1f2;
-  --ui-purchase: #dc2430;
-  --ui-green: #15803d;
-  --ui-radius-sm: 8px;
-  --ui-radius: 10px;
-  --ui-radius-lg: 14px;
+  --ui-text: #1c1917;
+  --ui-muted: #57534e;
+  --ui-line: #e7e1d6;
+  --ui-brand: #c8232c;
+  --ui-brand-soft: #fef2f2;
+  --ui-purchase: #c8232c;
+  --ui-green: #234b36;
+  --ui-green-soft: #edf5f0;
+  --ui-gold: #b68232;
+  --ui-gold-soft: #fdf6e7;
+  --ui-radius-sm: 10px;
+  --ui-radius: 12px;
+  --ui-radius-lg: 16px;
   background: var(--ui-bg);
   color: var(--ui-text);
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -69,34 +72,37 @@ button::after { border: none; }
 .market-footer { position: fixed; z-index: 10; right: 0; bottom: 0; left: 0; max-width: var(--ui-max-width, 760px); margin-inline: auto; padding: 16rpx 25rpx calc(14rpx + env(safe-area-inset-bottom)); border-top: 1px solid var(--ui-line, #ececf0); background: var(--ui-surface, #ffffff); }
 
 .ui-page {
-  --ui-bg: #f5f5f7;
+  --ui-bg: #f6f3ec;
   --ui-surface: #ffffff;
-  --ui-text: #18181b;
-  --ui-muted: #6b7280;
-  --ui-line: #ececf0;
-  --ui-brand: #dc2430;
-  --ui-brand-soft: #fff1f2;
-  --ui-purchase: #dc2430;
-  --ui-green: #15803d;
-  --ui-radius-sm: 8px;
-  --ui-radius: 10px;
-  --ui-radius-lg: 14px;
+  --ui-text: #1c1917;
+  --ui-muted: #57534e;
+  --ui-line: #e7e1d6;
+  --ui-brand: #c8232c;
+  --ui-brand-soft: #fef2f2;
+  --ui-purchase: #c8232c;
+  --ui-green: #234b36;
+  --ui-green-soft: #edf5f0;
+  --ui-gold: #b68232;
+  --ui-gold-soft: #fdf6e7;
+  --ui-radius-sm: 10px;
+  --ui-radius: 12px;
+  --ui-radius-lg: 16px;
   --ui-max-width: 760px;
   --ui-gutter: max(clamp(12px, 4vw, 24px), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
   --ui-section-gap: clamp(14px, 4vw, 24px);
-  --ui-card-pad: clamp(12px, 3.5vw, 20px);
+  --ui-card-pad: clamp(14px, 3.8vw, 22px);
   --ui-grid-gap: clamp(10px, 3vw, 18px);
-  --ui-tap: 44px;
-  --ui-nav-height: 56px;
+  --ui-tap: 48px;
+  --ui-nav-height: 60px;
   --ui-safe-bottom: env(safe-area-inset-bottom, 0px);
-  --ui-dock-height: 64px;
+  --ui-dock-height: 68px;
   box-sizing: border-box;
   width: 100%;
   max-width: var(--ui-max-width);
   margin: 0 auto;
   color: var(--ui-text);
-  font-size: 15px;
-  line-height: 1.5;
+  font-size: 16px;
+  line-height: 1.55;
 }
 .ui-page.page-root, .ui-page.market-address-page { padding-inline: var(--ui-gutter); }
 .ui-page.ui-tab-page { padding-bottom: calc(var(--ui-nav-height) + var(--ui-safe-bottom) + var(--ui-section-gap)); }
@@ -106,17 +112,17 @@ button::after { border: none; }
 .ui-page .market-action, .ui-page .primary-button, .ui-page .ghost-button, .ui-page .purchase-button {
   min-height: var(--ui-tap);
   height: auto;
-  padding: 10px 16px;
+  padding: 11px 18px;
   border-radius: var(--ui-radius);
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.35;
 }
 .ui-page .empty-panel { padding: var(--ui-section-gap) var(--ui-card-pad); }
-.ui-page .empty-title { font-size: 16px; line-height: 1.4; }
-.ui-page .empty-note, .ui-page .muted { font-size: 13px; }
+.ui-page .empty-title { font-size: 17px; line-height: 1.45; }
+.ui-page .empty-note, .ui-page .muted { font-size: 14px; }
 .ui-page .section-header { gap: 12px; margin: var(--ui-section-gap) 0 12px; }
-.ui-page .section-name { font-size: 18px; }
-.ui-page .section-more { min-height: var(--ui-tap); font-size: 13px; }
+.ui-page .section-name { font-size: 20px; }
+.ui-page .section-more { min-height: var(--ui-tap); font-size: 14px; }
 .ui-tab-page .search-slot { margin: 8px var(--ui-gutter) 0; padding: 0; }
 .ui-tab-page .market-search, .ui-tab-page .catalog-search { min-height: var(--ui-tap); gap: 8px; padding: 0 0 0 12px; border-radius: var(--ui-radius); }
 .ui-tab-page .search-action { display: grid; place-items: center; min-width: 64px; min-height: var(--ui-tap); padding: 0 14px; border-radius: var(--ui-radius-sm); font-size: 13px; line-height: 1.25; }

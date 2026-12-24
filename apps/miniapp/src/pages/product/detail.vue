@@ -29,7 +29,7 @@
         <text class="empty-title">暂时无法查看商品</text>
         <text class="empty-note">{{ error }}</text>
         <view class="empty-actions">
-          <button class="btn-outline" @tap="back">{{ fromCart ? '返回购物车' : '返回' }}</button>
+          <button class="btn-outline" @tap="back">{{ fromCart ? '返回菜篮子' : '返回' }}</button>
           <button v-if="productId" class="btn-primary" @tap="load()">重新加载</button>
         </view>
       </view>
@@ -87,13 +87,15 @@
             <view class="price-right">
               <text class="stock-text">库存 {{ activeStock }} {{ unitLabel }}</text>
               <!-- #ifdef MP-WEIXIN -->
-              <button class="share-box" open-type="share" aria-label="分享商品">
+              <button class="share-box" open-type="share" aria-label="发给好友">
                 <image class="share-icon" src="/static/storefront/icons/detail-share-dark.png" mode="aspectFit" aria-hidden="true" />
+                <text class="share-text">发给好友</text>
               </button>
               <!-- #endif -->
               <!-- #ifndef MP-WEIXIN -->
-              <button class="share-box" aria-label="复制商品链接" @tap="copyProductLink">
+              <button class="share-box" aria-label="发给好友" @tap="copyProductLink">
                 <image class="share-icon" src="/static/storefront/icons/detail-share-dark.png" mode="aspectFit" aria-hidden="true" />
+                <text class="share-text">发给好友</text>
               </button>
               <!-- #endif -->
             </view>
@@ -106,6 +108,16 @@
             </view>
             <text v-if="fullSubtitle" class="product-sub">{{ fullSubtitle }}</text>
           </view>
+
+          <!-- 松柏绿产地保障条（40–70 岁用户首屏定心丸） -->
+          <button class="detail-trust-strip" aria-label="查看产地与售后保障" @tap="openSection('service')">
+            <view class="detail-trust-items">
+              <text class="detail-trust-item">✓ 产地直发</text>
+              <text class="detail-trust-item">✓ 坏果包赔</text>
+              <text class="detail-trust-item">✓ 售后无忧</text>
+            </view>
+            <text class="detail-trust-more">详情 ›</text>
+          </button>
 
           <!-- P0-3：应季节气预售条 -->
           <view v-if="product.is_presale" class="presale-strip">
@@ -137,7 +149,7 @@
           <view v-if="error || cartAddNote" class="inline-alert" role="status">
             <text class="alert-copy">{{ error || cartAddNote }}</text>
             <button v-if="error" class="alert-link" :disabled="checking || purchasePending" @tap="load(false)">重新核对</button>
-            <button v-else class="alert-link" @tap="openCart">查看购物车</button>
+            <button v-else class="alert-link" @tap="openCart">查看菜篮子</button>
           </view>
 
           <view v-if="stockState === 'insufficient'" class="inline-alert" role="status">
@@ -163,6 +175,7 @@
               >
                 <text class="sku-chip-label">{{ spec.label }}</text>
                 <text class="sku-chip-price">¥{{ yuan(spec.price) }}</text>
+                <text v-if="spec.is_default" class="sku-chip-rec">推荐</text>
               </button>
             </view>
           </view>
@@ -219,7 +232,7 @@
             <text class="alert-copy">{{ store ? '该商品已下架，可进店查看其他在售商品。' : '该商品已下架，原商品链接可能已失效。' }}</text>
           </view>
           <view v-if="!store" class="empty-actions">
-            <button class="btn-outline" @tap="back">{{ fromCart ? '返回购物车' : '返回' }}</button>
+            <button class="btn-outline" @tap="back">{{ fromCart ? '返回菜篮子' : '返回' }}</button>
             <button class="btn-primary" @tap="browseProducts">继续选购</button>
           </view>
         </view>
@@ -288,7 +301,7 @@
               </view>
               <view class="review-copy">
                 <view class="review-byline">
-                  <text class="review-author">{{ latestReview.anonymous ? '匿名用户' : (latestReview.author || '鲜邻用户') }}</text>
+                  <text class="review-author">{{ latestReview.anonymous ? '匿名用户' : (latestReview.author || '会员用户') }}</text>
                   <ReviewStars :value="latestReview.score" />
                   <text class="review-date">{{ reviewTime(latestReview.createdAt) }}</text>
                 </view>
@@ -404,18 +417,18 @@
         </button>
         <!-- #endif -->
 
-        <button class="dock-icon-btn" aria-label="查看购物车" @tap="openCart">
+        <button class="dock-icon-btn" aria-label="查看菜篮子" @tap="openCart">
           <view class="dock-cart-wrap">
             <image class="dock-svg" src="/static/storefront/icons/tab-cart.png" mode="aspectFit" aria-hidden="true" />
             <text v-if="cartItems" class="dock-badge">{{ cartItems > 99 ? '99+' : cartItems }}</text>
           </view>
-          <text class="dock-label">购物车</text>
+          <text class="dock-label">菜篮子</text>
         </button>
       </view>
 
       <view class="dock-actions">
         <template v-if="product && stockState === 'available'">
-          <button class="dock-add" :disabled="checking || purchasePending" @tap="purchase(false)">加入购物车</button>
+          <button class="dock-add" :disabled="checking || purchasePending" @tap="purchase(false)">加入菜篮</button>
           <button class="dock-buy" :disabled="checking || purchasePending" @tap="purchase(true)">
             {{ checking ? '核对中…' : purchasePending ? '处理中…' : '立即购买' }}
           </button>
